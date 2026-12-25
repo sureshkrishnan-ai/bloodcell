@@ -3,6 +3,7 @@
 #   tools/android/build-apk.sh                                   the counter proof -> build/android/bloodcell.apk
 #   CELL_APP_DIR=<blood package> CELL_APP_ROOT=<ns>.jni_step CELL_APP_ID=dev.bloodcell.calc CELL_APP_LABEL=Calculator \
 #   CELL_OUT=<dir> [CELL_ASSETS=<folder>] tools/android/build-apk.sh   any app (Bloodwork IDE's Android build uses this)
+#   CELL_APP_ID defaults to dev.bloodcell.<namespace of CELL_APP_ROOT>, so every app installs beside the others
 #   CELL_ABI=arm64-v8a (default: phones) | x86_64 (the Android emulator on a PC)
 # Needs: JDK (javac), Android SDK build-tools 35.0.1 + platform android-35, NDK 28 (for the Blood build).
 set -e
@@ -16,7 +17,11 @@ out=${CELL_OUT:-$here/build/android}
 app=$here/platforms/android
 blood_dir=${CELL_APP_DIR:-$app/blood}
 root=${CELL_APP_ROOT:-cell_android.jni_step}
-app_id=${CELL_APP_ID:-dev.bloodcell}
+# each app its own Android id (else installing one replaces the other): CELL_APP_ID, else dev.bloodcell.<name>
+# from the root's namespace (calculator.jni_step -> dev.bloodcell.calculator)
+ns=$(echo "${root%%.*}" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9_]//g')
+case "$ns" in ""|[0-9_]*) ns="app$ns" ;; esac
+app_id=${CELL_APP_ID:-dev.bloodcell.$ns}
 label=${CELL_APP_LABEL:-Bloodcell}
 abi=${CELL_ABI:-arm64-v8a}
 case "$abi" in arm64-v8a|x86_64) ;; *) echo "build-apk.sh: CELL_ABI must be arm64-v8a or x86_64" >&2; exit 2 ;; esac

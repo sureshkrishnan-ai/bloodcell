@@ -8,6 +8,9 @@ pub const MAIN_FORM_CAPTION: str = "Ledgerline"
 pub const MAIN_FORM_W: f32 = 1280.0
 pub const MAIN_FORM_H: f32 = 800.0
 
+/// The form's colours in the dark theme ("#light=#dark" pairs: the form's props.dark_colors).
+pub const MAIN_FORM_DARK_COLOURS: str = "#ffffff=#2c2c2e;color:#ffffff=#ffffff;#f5f5f7=#1c1c1e;#ececf0=#3a3a3c;#e8e8ed=#3a3a3c;#e3e3e8=#3a3a3c;#e5e5ea=#3a3a3c;#f2f2f7=#232325;#d1d1d6=#48484a;#1d1d1f=#f5f5f7;#1c1c1e=#f5f5f7;#636366=#a1a1a6;#aeaeb2=#5c5c62;#0066cc=#3b9bff;backgroundColor:#0066cc=#0a84ff;#1a7f37=#30d158;#d70015=#ff6961;#ddf1e3=#183a24;#fde2e2=#47201f;#e3eefa=#14304f;#a05a00=#ffd60a"
+
 /// What the program can change on MainForm at run time, plus your own data (`MainFormData` in main_form.blood).
 // 511 fields: too many for Blood's @derive(std.Json) (Android needs it: bloodgen_android adds it)
 pub struct MainForm {
@@ -527,6 +530,11 @@ pub struct MainForm {
     save_text: str = ""
     /// set by close(): the host closes the window (Android: finishes the screen)
     closed: bool = false
+    /// copy_to_clipboard's text and its count (Linux; the web and Android keep nothing)
+    clip_text: str = ""
+    clip_stamp: i64 = 0
+    /// the clipboard's text when OnKey gets Ctrl+V
+    clipboard: str = ""
 }
 
 /// A new MainForm, after its OnCreate handler (the host starts from this).
@@ -538,6 +546,9 @@ pub fn MainForm.close(mut f: MainForm) { f.closed = true }
 /// Keeps `text` in the file at `path` (the desktop host writes it when it changes; "" stops). Read it back in
 /// main, which has file access (std.sys.Fs), before the form runs.
 pub fn MainForm.save_file(mut f: MainForm, path: str, text: str) { f.save_path = path.clone(); f.save_text = text.clone() }
+
+/// Puts `text` on the clipboard (Linux; the web and Android keep nothing).
+pub fn MainForm.copy_to_clipboard(mut f: MainForm, text: str) { f.clip_text = text.clone(); f.clip_stamp = f.clip_stamp + 1 }
 
 /// MainForm's screen as Bloodcell operations.
 pub fn MainForm.ops(f: MainForm) -> str {

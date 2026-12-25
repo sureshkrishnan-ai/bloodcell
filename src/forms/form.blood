@@ -444,7 +444,10 @@ pub fn scale_ops(ops: str, w0: f32, h0: f32, w: f32, h: f32) -> str {
 }
 
 /// A form's screen in other colours: `pairs` is "#from=#to" pairs split by ";" (a form designed light, in its
-/// dark colours); the scheme line says dark. Colours are matched without case.
+/// dark colours); the scheme line says dark. Colours are matched without case. A pair can name the style it is
+/// for ("color:#ffffff=#ffffff": white text stays white while "#ffffff=#2c2c2e" makes white surfaces dark); such
+/// a pair wins over a plain one. Colours inside a canvas's or a chart's drawing ("$paint") change too ("paint:"
+/// pairs first).
 pub fn recolour_ops(ops: str, pairs: str) -> str {
     let map = Map.new<str, str>()
     for p in pairs.split(";") {
@@ -456,10 +459,19 @@ pub fn recolour_ops(ops: str, pairs: str) -> str {
     for line in ops.split("\n") {
         if line == "" { continue }
         if line == "M\tlight" { out.push("M\tdark\n"); continue }
+        if line.starts_with("p\t") && line.contains("\t$$paint\t") {
+            out.push(recolour_text(line, map))
+            out.push("\n")
+            continue
+        }
         let tab = line.rfind("\t") ?? line.len()
-        if tab < line.len() && line.byte(tab + 1) == 35u8 {
+        if tab + 1 < line.len() && line.byte(tab + 1) == 35u8 {
             let c = line[tab + 1..line.len()].lower()
-            if map.lookup(c) is .Some(to) {
+            let before = line[0..tab]
+            let kt = before.rfind("\t") ?? before.len()
+            let key = if kt < before.len() { before[kt + 1..before.len()].clone() } else { "" }
+            let to = map.lookup("${key}:${c}") ?? (map.lookup(c) ?? "")
+            if to != "" {
                 out.push(line[0..tab + 1])
                 out.push(to)
                 out.push("\n")
@@ -469,6 +481,36 @@ pub fn recolour_ops(ops: str, pairs: str) -> str {
         out.push(line)
         out.push("\n")
     }
+    out
+}
+
+fn is_hex_byte(b: u8) -> bool { (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8) || (b >= 65u8 && b <= 70u8) }
+
+/// `s` with every "#rrggbb" in it changed by `map` ("paint:#from" first, then "#from").
+fn recolour_text(s: str, map: Map<str, str>) -> str {
+    let out = ""
+    let n = s.len()
+    let start: u64 = 0
+    let i: u64 = 0
+    while i + 7 <= n {
+        if s.byte(i) == 35u8 {
+            let hex = true
+            for k in 1u64..7u64 { if !is_hex_byte(s.byte(i + k)) { hex = false } }
+            if hex && (i + 7 == n || !is_hex_byte(s.byte(i + 7))) {
+                let c = s[i..i + 7].lower()
+                let to = map.lookup("paint:${c}") ?? (map.lookup(c) ?? "")
+                if to != "" {
+                    out.push(s[start..i])
+                    out.push(to)
+                    start = i + 7
+                    i = i + 7
+                    continue
+                }
+            }
+        }
+        i = i + 1
+    }
+    out.push(s[start..n])
     out
 }
 
@@ -490,6 +532,17 @@ test "a form's screen in its dark colours" {
     assert d.contains("M\tdark\n")
     assert d.contains("backgroundColor\t#1c1c1e\n")
     assert !d.contains("#FFFFFF")
+    // a pair for one style wins: white text on a white form
+    o.label(1, 2000, 0.0, 0.0, 50.0, 20.0, "x", "#ffffff", 12.0, false, "left")
+    let e = recolour_ops(o.ops(), "#ffffff=#1c1c1e; color:#ffffff=#fefefe")
+    assert e.contains("backgroundColor\t#1c1c1e\n") && e.contains("\tcolor\t#fefefe\n")
+    // a canvas's drawing
+    let c = FormOps {}
+    c.canvas(1, 3000, 0.0, 0.0, 10.0, 10.0, "line 0 0 1 1 #1A7F37 2|fill #1a7f3733", "", 0.0, false)
+    let cd = recolour_ops(c.ops(), "#1a7f37=#30d158")
+    assert cd.contains("#30d158 2|") && cd.contains("#1a7f3733")
+    // a line that ends with an empty value
+    assert recolour_ops("p\t5\ttitle\t\n", "#ffffff=#000000") == "p\t5\ttitle\t\n"
 }
 
 test "long text gets a smaller size" {

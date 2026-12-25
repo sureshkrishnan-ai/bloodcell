@@ -24,7 +24,9 @@ pub fn main() -> u8 {
             let text = try { std.sys.Fs.read_text("${dir}/account.json")? } catch { _ => "" }
             if text != "" { f.data.a = std.json.decode<Account>(text) ?? Account {} }
             refresh(mut f)
-            cell.run_themed(MAIN_FORM_CAPTION, MAIN_FORM_W, MAIN_FORM_H, cell.Theme.light(), f)
+            // light or dark as the system is (CELL_SCHEME, the desktop portal, GNOME): the form's dark colours are its
+            // props.dark_colors
+            cell.run_themed(MAIN_FORM_CAPTION, MAIN_FORM_W, MAIN_FORM_H, cell.Theme.system(), f)
         }
     }
     }

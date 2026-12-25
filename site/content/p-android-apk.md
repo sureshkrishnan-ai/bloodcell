@@ -23,7 +23,7 @@
 | `BLOOD` | `blood` on `PATH` |
 | `CELL_APP_DIR` | `platforms/android/blood` |
 | `CELL_APP_ROOT` | `cell_android.jni_step` |
-| `CELL_APP_ID` | `dev.bloodcell` |
+| `CELL_APP_ID` | `dev.bloodcell.<namespace>` from `CELL_APP_ROOT` (`calculator.jni_step` → `dev.bloodcell.calculator`), so each app installs beside the others |
 | `CELL_APP_LABEL` | `Bloodcell` |
 | `CELL_ASSETS` | none |
 | `CELL_ABI` | `arm64-v8a` (phones); `x86_64` for the Android emulator (see [Building for Android](g-android.html)) |

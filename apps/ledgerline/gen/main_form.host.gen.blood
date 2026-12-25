@@ -7,7 +7,9 @@ namespace ledgerline
 /// MainForm as a Bloodcell app: its screen is the form's operations, presses and edits go to its handlers.
 impl cell.App for MainForm {
     fn view(s: MainForm, mut ui: cell.Ui) {
-        ui.screen(s.ops())
+        let ops = s.ops()
+        if ui.theme.dark { ops = cell.recolour_ops(ops, MAIN_FORM_DARK_COLOURS) }
+        ui.screen(ops)
         ui.shortcut("act_next", "down")
         ui.shortcut("act_prev", "up")
         ui.shortcut("act_buy", "mod+b")
@@ -23,6 +25,7 @@ impl cell.App for MainForm {
         ui.shortcut("act_range5", "mod+5")
         ui.shortcut("act_help", "f1")
         ui.shortcut("act_escape", "escape")
+        if s.clip_stamp > 0 { ui.copy_text(s.clip_stamp, s.clip_text) }
         if s.save_path != "" { ui.save(s.save_path, s.save_text) }
         if s.tmr_market_enabled { ui.every(100) }
     }
