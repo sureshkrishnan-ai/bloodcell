@@ -1,0 +1,148 @@
+namespace effects
+
+// Top up: type an amount, choose where the money comes from, and swipe to confirm. Digits roll in as they change
+// and the line makes room for commas; the swipe button follows the finger and, let go, springs home or (far or
+// fast enough) on to the end. Then light wells up from the button (a shader, assets/shaders/bloom.wgsl) and a card
+// springs up with the amount; it tilts toward the pointer in 3D. The balances are made up.
+
+pub struct TopUp {
+    cents: i64 = 0
+    source: i64 = 0
+    /// confirmed top-ups (each one a new run of the light and the card)
+    done: u64 = 0
+    shown: bool = false
+    /// the knob when let go: where and how fast (for the spring that takes it on)
+    knob_v: f32 = 0.0
+    knob_to: f32 = 0.0
+}
+
+const SOURCES: str = "Everyday\nSavings\nTravel\nShared"
+const BALANCES: [i64; 4] = [864000, 1250075, 318040, 72500]
+const MOST: i64 = 20000000
+const TRACK_W: f32 = 372.0
+const KNOB: f32 = 56.0
+
+/// Cents as "$1,234.50".
+pub fn money(c: i64) -> str {
+    let whole = c / 100
+    let part = c % 100
+    let digits = "${whole}"
+    let out = ""
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..i + 1])
+    }
+    "$$${out}.${if part < 10 { "0" } else { "" }}${part}"
+}
+
+pub fn topup_view(t: TopUp, p: Pal, mut ui: cell.Ui) {
+    let text = money(t.cents)
+    ui.col(cell.Layout { grow: true, pad: 20.0, gap: 14.0 }) { mut ui =>
+        ui.text("Top up", 26.0, p.fg, true)
+        ui.text("From ${ui_source(t.source)} · ${money(BALANCES[t.source.to_u64() % 4])} available", 13.0, p.muted, false)
+        // the amount: each character rolls in when it changes (counted from the right, so a new digit pushes the
+        // others left), the line's width follows on a spring
+        let w = ui.spring("amt:w", ui.text_width(text, 52.0) * 1.08, cell.Spring.smooth())
+        ui.col(cell.Layout { height: 80.0, align: "center", justify: "center" }) { mut ui =>
+            ui.col(cell.Layout { width: w, height: 70.0, cls: "overflow-hidden" }) { mut ui =>
+                let x = 0.0
+                for i in 0..text.len() {
+                    let ch = text[i..i + 1]
+                    let from_right = text.len() - i
+                    let cw = ui.text_width(ch, 52.0) * 1.08
+                    let roll = ui.play("amt:${from_right}", cell.Timeline.from(1.0).spring_to(0.0, cell.Spring.bouncy()), ch.byte(0).to_u64() * 100 + text.len())
+                    ui.at(x, 6.0 + roll * 36.0, cw + 2.0, 62.0, cell.Layout { align: "center" }) { mut ui =>
+                        ui.text(ch, 52.0, p.fg, true)
+                        ui.style("opacity", "${1.0 - (if roll > 0.0 { roll } else { -roll })}")
+                    }
+                    x = x + cw
+                }
+            }
+            ui.clip()
+        }
+        ui.segmented("source", SOURCES, t.source)
+        // the keypad: buttons that light up from where they are pressed
+        for row in 0..4 {
+            ui.row(cell.Layout { gap: 10.0 }) { mut ui =>
+                for col in 0..3 {
+                    let k = KEYS[row * 3 + col]
+                    ui.ripple("key:${k}", p.accent, cell.Layout { grow: true, height: 52.0, radius: 14.0, bg: p.surface.clone(), align: "center", justify: "center" }) { mut ui =>
+                        ui.text(k, 22.0, p.fg, false)
+                    }
+                }
+            }
+        }
+        // the swipe button
+        let ptr = ui.pointer("swipe")
+        let end = TRACK_W - KNOB - 8.0
+        let drag = if ptr.held && !t.shown { clampf(ptr.dx, 0.0, end) } else { -1.0 }
+        let kx = if drag >= 0.0 { ui.snap("knob", drag); drag } else { ui.spring_v("knob", t.knob_to * end, cell.Spring.bouncy(), t.knob_v) }
+        let hint = 1.0 - clampf(kx / end, 0.0, 1.0)
+        ui.pointer_area("swipe", "pan", cell.Layout { width: TRACK_W, height: KNOB + 8.0, radius: (KNOB + 8.0) / 2.0, bg: p.raised.clone() }) { mut ui =>
+            ui.at(0.0, 0.0, TRACK_W, KNOB + 8.0, cell.Layout { align: "center", justify: "center" }) { mut ui =>
+                ui.text("Swipe to add ${text}", 15.0, p.muted, true)
+                ui.style("opacity", "${hint}")
+            }
+            ui.blob(4.0, 4.0, kx + KNOB, KNOB, KNOB / 2.0, cell.with_alpha(p.accent, 0.18))
+            ui.dot(4.0 + kx + KNOB / 2.0, 4.0 + KNOB / 2.0, KNOB / 2.0, p.accent)
+            ui.at(4.0 + kx, 4.0, KNOB, KNOB, cell.Layout { align: "center", justify: "center" }) { mut ui => ui.text("→", 22.0, p.on_accent, true) }
+        }
+    }
+    if t.done > 0 {
+        // the light from the button, then the card
+        let grow = ui.play("bloom", cell.Timeline.from(0.0).to(1.0, 650.0, cell.Ease.OutCubic).wait(900.0).to(0.0, 400.0, cell.Ease.InOutSine), t.done)
+        if grow > 0.001 {
+            let params = Vec.new<f32>()
+            for x in [52.0f32, 700.0, 40.0 + grow * 900.0, grow, 0.0, 0.48, 1.0, 0.5] { params.push(x) }
+            ui.at(0.0, 0.0, 420.0, 780.0, cell.Layout {}) { mut ui =>
+                ui.shader("bloom", "asset:/shaders/bloom.wgsl", params, true, cell.with_alpha(p.accent, 0.3 * grow), cell.Layout { width: 420.0, height: 780.0 })
+            }
+        }
+        if t.shown {
+            let y = ui.spring_from("card:y:${t.done}", 820.0, 170.0, cell.Spring.bouncy())
+            ui.at(40.0, y, 340.0, 214.0, cell.Layout {}) { mut ui =>
+                ui.tilt("card", 12.0, cell.Layout { width: 340.0, height: 214.0, radius: 20.0, bg: "#1f2023", pad: 22.0, gap: 6.0 }) { mut ui =>
+                    ui.text("Added to ${ui_source(t.source)}", 13.0, "#ffffffb3", false)
+                    ui.text(money(t.cents), 34.0, "#ffffff", true)
+                    ui.spacer()
+                    ui.text("•••• 2048", 15.0, "#ffffffcc", true)
+                }
+            }
+            ui.at(150.0, y + 240.0, 120.0, 44.0, cell.Layout {}) { mut ui => ui.primary("topup-done", "Done") }
+        }
+    }
+}
+
+const KEYS: [str; 12] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "00", "0", "⌫"]
+
+fn ui_source(i: i64) -> str { let s = SOURCES.split("\n"); s[i.to_u64() % 4].clone() }
+
+pub fn clampf(x: f32, lo: f32, hi: f32) -> f32 { if x < lo { lo } else if x > hi { hi } else { x } }
+
+pub fn topup_on(mut t: TopUp, e: cell.Event) {
+    for k in KEYS {
+        if e.pressed("key:${k}") && !t.shown {
+            if k == "⌫" { t.cents = t.cents / 10 }
+            else if k == "00" { if t.cents * 100 <= MOST { t.cents = t.cents * 100 } }
+            else {
+                let d = std.num.parse_i64(k) ?? 0
+                if t.cents * 10 + d <= MOST { t.cents = t.cents * 10 + d }
+            }
+        }
+    }
+    if e.chosen("source") { t.source = e.index }
+    if e.pointed("swipe") && !t.shown {
+        let p = cell.Pointer.of(e.text)
+        if p.phase == "down" { t.knob_to = 0.0; t.knob_v = 0.0 }
+        if p.phase == "up" {
+            let end = TRACK_W - KNOB - 8.0
+            let x = clampf(p.dx, 0.0, end)
+            // far enough, or flung fast enough: on to the end, keeping the finger's speed
+            let go = t.cents > 0 && (x > end * 0.72 || (p.vx > 900.0 && x > end * 0.35))
+            t.knob_to = if go { 1.0 } else { 0.0 }
+            t.knob_v = p.vx
+            if go { t.done = t.done + 1; t.shown = true }
+        }
+    }
+    if e.pressed("topup-done") { t.shown = false; t.cents = 0; t.knob_to = 0.0; t.knob_v = 0.0 }
+}

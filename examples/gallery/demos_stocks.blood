@@ -1,0 +1,500 @@
+namespace cell_gallery
+
+// Stocks: a trading screen built from the components and cell.Paint: a market index, a watchlist with
+// All / Gainers / Losers / Active, the chosen stock's price and change, its day range, an intraday chart (price,
+// average, volume) with ranges, low-high ranges over several days, and an order book with its depth.
+// The prices are made up: smooth waves per company that move on with the ticks (one step a second).
+
+const ST_SYMS: [str; 16] = ["ACME", "BOLT", "CRUX", "DUNE", "EMBR", "FERN", "GLOW", "HALO", "IRIS", "JADE", "KITE", "LYNX",
+                            "MOSS", "NOVA", "ONYX", "PIKE"]
+const ST_NAMES: [str; 16] = ["Acme Tools", "Bolt Energy", "Crux Labs", "Dune Freight", "Ember Foods", "Fern Health",
+                             "Glow Media", "Halo Air", "Iris Optics", "Jade Mining", "Kite Robotics", "Lynx Security",
+                             "Moss Farms", "Nova Shipping", "Onyx Metals", "Pike Water"]
+const ST_BASE: [f64; 16] = [142.0, 38.6, 9.8, 77.2, 23.4, 61.1, 4.5, 118.7, 52.3, 33.9, 84.2, 15.9, 26.7, 47.6, 231.8, 18.3]
+const ST_SECTOR: [str; 16] = ["Industrials", "Energy", "Technology", "Transport", "Consumer", "Health", "Media", "Transport",
+                              "Technology", "Materials", "Technology", "Technology", "Consumer", "Transport", "Materials", "Utilities"]
+/// Points in a day's chart (one a minute, 09:30 to 16:00 would be 390; the demo keeps 120, one each 3.25 minutes).
+const ST_N: u64 = 120
+
+/// The price of stock `i` at step `m` of its day (m may run past ST_N: the demo moves on).
+fn st_price(i: u64, m: i64) -> f64 {
+    let x = m.to_f64()
+    let k = i.to_f64()
+    let wave = 0.011 * std.f64.sin(x * 0.052 + k * 1.3) + 0.006 * std.f64.sin(x * 0.17 + k * 2.1)
+             + 0.003 * std.f64.sin(x * 0.61 + k * 0.7) + 0.0015 * std.f64.sin(x * 1.9 + k)
+    // each company drifts its own way over the day
+    let drift = (if i % 3 == 0 { -0.012 } else if i % 3 == 1 { 0.009 } else { 0.003 }) * x / ST_N.to_f64()
+    ST_BASE[i] * (1.0 + wave + drift)
+}
+
+/// The day so far: ST_N prices ending now.
+fn st_day(i: u64, ticks: i64) -> Vec<f64> {
+    let now = ticks / 10
+    let out = Vec.new<f64>()
+    for k in 0..ST_N { out.push(st_price(i, now + k.to_i64())) }
+    out
+}
+
+fn st_open(i: u64, ticks: i64) -> f64 { st_price(i, ticks / 10) }
+fn st_last(i: u64, ticks: i64) -> f64 { st_price(i, ticks / 10 + ST_N.to_i64() - 1) }
+fn st_prev(i: u64, ticks: i64) -> f64 { st_open(i, ticks) * (1.0 + 0.004 * std.f64.sin(i.to_f64() * 3.1)) }
+fn st_change(i: u64, ticks: i64) -> f64 { (st_last(i, ticks) - st_prev(i, ticks)) / st_prev(i, ticks) * 100.0 }
+/// Shares traded in step k (made up, larger when the price moves).
+fn st_volume(i: u64, ticks: i64, k: u64) -> f64 {
+    let m = ticks / 10 + k.to_i64()
+    let d = st_price(i, m + 1) - st_price(i, m)
+    let base = 400.0 + 300.0 * std.f64.sin(m.to_f64() * 0.37 + i.to_f64())
+    let spike = if k + 3 == ST_N { 2600.0 } else { 0.0 }
+    (if base < 80.0 { 80.0 } else { base }) + std.f64.abs(d) / ST_BASE[i] * 400000.0 + spike
+}
+
+fn st_min(v: Vec<f64>) -> f64 { let m = v[0]; for x in v { if x < m { m = x } }; m }
+fn st_max(v: Vec<f64>) -> f64 { let m = v[0]; for x in v { if x > m { m = x } }; m }
+
+/// 74,512 -> "74.5K".
+fn kfmt(v: f64) -> str {
+    if v >= 1000000.0 { let t = (v / 100000.0 + 0.5).to_i64(); return "${t / 10}.${t % 10}M" }
+    if v >= 1000.0 { let t = (v / 100.0 + 0.5).to_i64(); return "${t / 10}.${t % 10}K" }
+    "${(v + 0.5).to_i64()}"
+}
+
+/// A share of a whole in two decimals and a sign: "+0.14%".
+fn pct2(p: f64) -> str {
+    let a = if p < 0.0 { -p } else { p }
+    let t = (a * 100.0 + 0.5).to_i64()
+    "${if p < 0.0 { "−" } else { "+" }}${t / 100}.${if t % 100 < 10 { "0" } else { "" }}${t % 100}%"
+}
+
+fn st_ink(d: bool, up: bool) -> str { if up { k_good(d) } else { k_bad(d) } }
+
+/// The stocks a tab lists: 0 all, 1 gainers, 2 losers, 3 the most traded (the top 6 by volume).
+fn st_rows(tab: i64, ticks: i64) -> Vec<u64> {
+    let out = Vec.new<u64>()
+    for i in 0..16u64 {
+        let up = st_change(i, ticks) >= 0.0
+        if tab == 0 || (tab == 1 && up) || (tab == 2 && !up) { out.push(i) }
+    }
+    if tab == 3 {
+        // by the day's volume: a simple selection of the six largest
+        let used = Vec.new<bool>()
+        for _ in 0..16u64 { used.push(false) }
+        for _ in 0..6u64 {
+            let best = 0u64
+            let bv = -1.0
+            for i in 0..16u64 {
+                if used[i] { continue }
+                let v = st_volume(i, ticks, ST_N - 3) * ST_BASE[i]
+                if v > bv { bv = v; best = i }
+            }
+            used[best] = true
+            out.push(best)
+        }
+    }
+    out
+}
+
+fn st_count(tab: i64, ticks: i64) -> u64 { st_rows(tab, ticks).len() }
+
+fn stocks_app(s: Gallery, mut ui: cell.Ui) {
+    let d = ui.theme.dark
+    let wide = ui.w >= 1000.0
+    let pane = if ui.w >= 700.0 { ui.w - 233.0 } else { ui.w }
+    let list_w = if wide { 340.0 } else { pane - 32.0 }
+    let detail_w = if wide { pane - list_w - 1.0 - 48.0 } else { pane - 32.0 }
+    let sel = s.xs.st_sel.to_u64() % 16
+    if wide {
+        ui.row(cell.Layout { align: "start" }) { mut ui =>
+            ui.col(cell.Layout { width: list_w, cls: "border-r border-[${k_line(d)}]" }) { mut ui => st_watch(s, mut ui, list_w) }
+            ui.col(cell.Layout { gap: 18.0, pad: 24.0, cls: "flex-1" }) { mut ui => st_detail(s, mut ui, sel, detail_w) }
+        }
+    } else {
+        ui.col(cell.Layout { gap: 18.0, pad: 16.0 }) { mut ui =>
+            st_watch(s, mut ui, list_w)
+            st_detail(s, mut ui, sel, detail_w)
+        }
+    }
+}
+
+/// The index over the list, the tabs and the list.
+fn st_watch(s: Gallery, mut ui: cell.Ui, w: f32) {
+    let d = ui.theme.dark
+    // the market index: the mean change of all sixteen
+    let sum = 0.0
+    for i in 0..16u64 { sum = sum + st_change(i, s.ticks) }
+    let idx = 4126.46 * (1.0 + sum / 16.0 / 100.0)
+    ui.col(cell.Layout { gap: 10.0, pad: 14.0 }) { mut ui =>
+        ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+            ui.text("Composite", 13.0, k_muted(d), false)
+            ui.text(money(idx), 15.0, k_ink(d), true)
+            ui.text(pct2(sum / 16.0), 13.0, st_ink(d, sum >= 0.0), false)
+            ui.spacer()
+            ui.text(st_clock(s.ticks), 12.0, k_faint(d), false)
+        }
+        ui.segmented("st_tab", "All ${st_count(0, s.ticks)}\nGainers ${st_count(1, s.ticks)}\nLosers ${st_count(2, s.ticks)}\nActive", s.xs.st_tab)
+    }
+    ui.col(cell.Layout { gap: 2.0, cls: "px-[8] pb-[12]" }) { mut ui =>
+        for i in st_rows(s.xs.st_tab, s.ticks) {
+            let on = i.to_i64() == s.xs.st_sel
+            let v = st_day(i, s.ticks)
+            let ch = st_change(i, s.ticks)
+            let spark = Vec.new<f64>()
+            let k = 0u64
+            while k < ST_N { spark.push(v[k]); k = k + 8 }
+            spark.push(v[ST_N - 1])
+            let bg = if on { "bg-[${k_sel(d)}]" } else { "hover:bg-[${k_hover(d)}]" }
+            ui.tap_row("stp${i}", cell.Layout { gap: 10.0, align: "center", cls: "px-[10] py-[8] rounded-[10] ${bg}" }) { mut ui =>
+                ui.col(cell.Layout { gap: 1.0, width: 104.0 }) { mut ui =>
+                    ui.text(ST_SYMS[i], 14.0, k_ink(d), true)
+                    ui.text(ST_NAMES[i], 12.0, k_muted(d), false)
+                }
+                ui.sparkline_in(csv(spark), 70.0, 24.0, st_ink(d, ch >= 0.0))
+                ui.spacer()
+                ui.col(cell.Layout { gap: 1.0, align: "end" }) { mut ui =>
+                    ui.text(money(v[ST_N - 1]), 14.0, k_ink(d), true)
+                    ui.text(pct2(ch), 12.0, st_ink(d, ch >= 0.0), false)
+                }
+            }
+        }
+    }
+}
+
+fn st_clock(ticks: i64) -> str {
+    let m = 10 * 60 + 12 + (ticks / 600) % 300
+    let ss = (ticks / 10) % 60
+    "${m / 60}:${if m % 60 < 10 { "0" } else { "" }}${m % 60}:${if ss < 10 { "0" } else { "" }}${ss}"
+}
+
+/// The chosen stock: header, price, range, figures, chart, ranges and the order book.
+fn st_detail(s: Gallery, mut ui: cell.Ui, i: u64, w: f32) {
+    let d = ui.theme.dark
+    let v = st_day(i, s.ticks)
+    let last = v[ST_N - 1]
+    let prev = st_prev(i, s.ticks)
+    let ch = st_change(i, s.ticks)
+    let up = ch >= 0.0
+    let lo = st_min(v)
+    let hi = st_max(v)
+    let avg = st_avg(v)
+    ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+        ui.text(ST_SYMS[i], 20.0, k_ink(d), true)
+        ui.text(ST_NAMES[i], 14.0, k_muted(d), false)
+        ui.spacer()
+        ui.text(ST_SECTOR[i], 12.5, k_muted(d), false)
+        ui.col(cell.Layout { width: 8.0, height: 8.0, cls: "rounded-[4] bg-[${k_good(d)}]" }) { mut ui => ui.spacer() }
+        ui.text(st_clock(s.ticks), 12.5, k_muted(d), false)
+    }
+    ui.row(cell.Layout { gap: 12.0, align: "center" }) { mut ui =>
+        ui.text(money(last), 34.0, st_ink(d, up), true)
+        tinted(mut ui, if up { "cell:arrow-up" } else { "cell:arrow-down" }, 20.0, st_ink(d, up))
+        ui.col(cell.Layout { gap: 0.0 }) { mut ui =>
+            ui.text(pct2(ch), 14.0, st_ink(d, up), true)
+            ui.text("${if last - prev < 0.0 { "−" } else { "+" }}${money(std.f64.abs(last - prev))} today", 12.0, st_ink(d, up), false)
+        }
+        ui.spacer()
+        ui.button("st_sell", "Sell")
+        ui.tap_col("st_buy", cell.Layout { height: 40.0, justify: "center", cls: "px-[26] rounded-[20] bg-[${k_good(d)}]" }) { mut ui =>
+            ui.text("Buy", 15.0, if d { "#04210d" } else { "#ffffff" }, true)
+        }
+    }
+    // the day's range: low and high, where the price is, the previous close
+    let rp = cell.Paint.new(w, 26.0)
+    let x0 = 52.0
+    let x1 = w - 60.0
+    rp.text(0.0, 17.0, "L ${money(lo)}", k_muted(d), 12.0)
+    rp.line(x0, 13.0, x1, 13.0, k_line(d), 2.0)
+    rp.line(x0, 13.0, st_px(last, lo, hi, x0, x1), 13.0, st_ink(d, up), 2.0)
+    rp.line(st_px(prev, lo, hi, x0, x1), 6.0, st_px(prev, lo, hi, x0, x1), 20.0, k_muted(d), 2.0)
+    rp.fill_circle(st_px(last, lo, hi, x0, x1), 13.0, 5.0, st_ink(d, up))
+    rp.text(x1 + 8.0, 17.0, "H ${money(hi)}", k_muted(d), 12.0)
+    ui.canvas("", w, 26.0, rp)
+    ui.style("backgroundColor", k_bg(d))
+    ui.row(cell.Layout { gap: 12.0 }) { mut ui =>
+        st_fig(mut ui, "Open", money(v[0]))
+        st_fig(mut ui, "Prev close", money(prev))
+        st_fig(mut ui, "Avg price", money(avg))
+        st_fig(mut ui, "Amplitude", "${pct2((hi - lo) / prev * 100.0).replace("+", "")}")
+    }
+    // the chart: range buttons and the legend, then price, average and volume
+    ui.col(cell.Layout { gap: 10.0, pad: 14.0, cls: card_cls(d) }) { mut ui =>
+        ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+            ui.segmented("st_range", "Intraday\n1m\n5m\n15m\n1D", s.xs.st_range)
+            ui.spacer()
+            st_key(mut ui, st_ink(d, up), "Price ${money(last)}")
+            st_key(mut ui, if d { "#e0b341" } else { "#a8740a" }, "Avg ${money(avg)}")
+            st_key(mut ui, k_faint(d), "Vol ${kfmt(st_volume(i, s.ticks, ST_N - 1) * 12.0)}")
+        }
+        ui.canvas("", w - 28.0, 270.0, st_chart(s, i, w - 28.0, 270.0, d))
+        ui.style("backgroundColor", k_card(d))
+    }
+    let half = if w >= 560.0 { (w - 14.0) / 2.0 } else { w }
+    ui.row(cell.Layout { gap: 14.0, align: "start", cls: if w >= 560.0 { "" } else { "flex-col" } }) { mut ui =>
+        ui.col(cell.Layout { gap: 10.0, pad: 14.0, width: half, cls: card_cls(d) }) { mut ui =>
+            ui.row(cell.Layout { align: "center" }) { mut ui =>
+                ui.text("Ranges", 15.0, k_ink(d), true)
+                ui.spacer()
+                ui.text("low → high · each second", 12.0, k_muted(d), false)
+            }
+            ui.canvas("", half - 28.0, 120.0, st_ranges(s, i, half - 28.0, d))
+            ui.style("backgroundColor", k_card(d))
+            ui.row(cell.Layout { align: "center" }) { mut ui =>
+                ui.text("Depth", 15.0, k_ink(d), true)
+                ui.spacer()
+                ui.text("±12 ticks · cumulative", 12.0, k_muted(d), false)
+            }
+            ui.canvas("", half - 28.0, 130.0, st_depth(i, s.ticks, half - 28.0, 130.0, d))
+            ui.style("backgroundColor", k_card(d))
+        }
+        ui.col(cell.Layout { gap: 10.0, pad: 14.0, width: half, cls: card_cls(d) }) { mut ui =>
+            ui.row(cell.Layout { align: "center", gap: 8.0 }) { mut ui =>
+                ui.text("Order book", 15.0, k_ink(d), true)
+                ui.spacer()
+                ui.select("st_levels", "5 levels\n8 levels", s.xs.st_levels)
+            }
+            let n = if s.xs.st_levels == 1 { 8u64 } else { 5u64 }
+            ui.canvas("", half - 28.0, 52.0 + (2 * n).to_f32() * 24.0, st_book(i, s.ticks, n, half - 28.0, d))
+            ui.style("backgroundColor", k_card(d))
+        }
+    }
+}
+
+/// Where price p lies between lo and hi on a line from x0 to x1.
+fn st_px(p: f64, lo: f64, hi: f64, x0: f32, x1: f32) -> f32 { x0 + ((p - lo) / (if hi > lo { hi - lo } else { 1.0 })).to_f32() * (x1 - x0) }
+
+/// The chart's y for price x (top, the plot's height, the range with its padding).
+fn st_y(x: f64, top: f32, ph: f32, lo: f64, hi: f64, pad: f64) -> f32 { top + ((hi + pad - x) / (hi - lo + 2.0 * pad)).to_f32() * ph }
+
+/// The chart's x for point k of the `take` shown from `first`.
+fn st_x(k: u64, first: u64, take: u64, cw: f32) -> f32 { (k - first).to_f32() / (if take > 1 { (take - 1).to_f32() } else { 1.0 }) * cw }
+
+fn st_avg(v: Vec<f64>) -> f64 { let t = 0.0; for x in v { t = t + x }; t / v.len().to_f64() }
+
+fn st_fig(mut ui: cell.Ui, cap: str, val: str) {
+    ui.col(cell.Layout { gap: 2.0, cls: "flex-1" }) { mut ui =>
+        ui.text(cap, 12.5, k_muted(ui.theme.dark), false)
+        ui.text(val, 15.0, k_ink(ui.theme.dark), false)
+    }
+}
+
+fn st_key(mut ui: cell.Ui, c: str, t: str) {
+    ui.row(cell.Layout { gap: 5.0, align: "center" }) { mut ui =>
+        ui.col(cell.Layout { width: 8.0, height: 8.0, cls: "rounded-[2] bg-[${c}]" }) { mut ui => ui.spacer() }
+        ui.text(t, 12.5, k_muted(ui.theme.dark), false)
+    }
+}
+
+/// The intraday chart: an area under the price, the price line, the running average, volume bars, the last
+/// price's tag, change against the previous close on the right and times under it.
+fn st_chart(s: Gallery, i: u64, w: f32, h: f32, d: bool) -> cell.Paint {
+    let p = cell.Paint.new(w, h)
+    let v = st_day(i, s.ticks)
+    // the range buttons show fewer points (the newest)
+    let take = if s.xs.st_range == 1 { 30u64 } else if s.xs.st_range == 2 { 60u64 } else if s.xs.st_range == 3 { 90u64 } else { ST_N }
+    let first = ST_N - take
+    let prev = st_prev(i, s.ticks)
+    let lo0 = st_min(v)
+    let hi0 = st_max(v)
+    let lo = if prev < lo0 { prev } else { lo0 }
+    let hi = if prev > hi0 { prev } else { hi0 }
+    let pad = (hi - lo) * 0.08 + 0.01
+    let top = 8.0
+    let vol_h = 44.0
+    let ph = h - top - vol_h - 26.0
+    let right = 52.0
+    let cw = w - right
+    let up = v[ST_N - 1] >= prev
+    let ink = st_ink(d, up)
+    // grid and the previous close (dashed)
+    for g in 0..4u64 {
+        let y = top + ph * g.to_f32() / 3.0
+        p.line(0.0, y, cw, y, k_line(d), 1.0)
+        let val = hi + pad - (hi - lo + 2.0 * pad) * g.to_f64() / 3.0
+        p.text(cw + 6.0, y + 4.0, pct2((val - prev) / prev * 100.0), k_faint(d), 11.0)
+    }
+    let yp = st_y(prev, top, ph, lo, hi, pad)
+    let x = 0.0
+    while x < cw { p.line(x, yp, x + 4.0, yp, k_muted(d), 1.0); x = x + 8.0 }
+    // the area under the price, then the price and the average
+    let area = Vec.new<f32>()
+    area.push(0.0)
+    area.push(top + ph)
+    for k in first..ST_N { area.push(st_x(k, first, take, cw)); area.push(st_y(v[k], top, ph, lo, hi, pad)) }
+    area.push(st_x(ST_N - 1, first, take, cw))
+    area.push(top + ph)
+    p.fill_poly(area, if up { (if d { "#30d15829" } else { "#1a7f371f" }) } else { (if d { "#ff69612e" } else { "#d700151a" }) })
+    let line = Vec.new<f32>()
+    let avg_line = Vec.new<f32>()
+    let run = 0.0
+    for k in 0..ST_N {
+        run = run + v[k]
+        if k < first { continue }
+        line.push(st_x(k, first, take, cw))
+        line.push(st_y(v[k], top, ph, lo, hi, pad))
+        avg_line.push(st_x(k, first, take, cw))
+        avg_line.push(st_y(run / (k + 1).to_f64(), top, ph, lo, hi, pad))
+    }
+    p.polyline(avg_line, if d { "#e0b341" } else { "#a8740a" }, 1.5)
+    p.polyline(line, ink, 2.0)
+    let lx = st_x(ST_N - 1, first, take, cw)
+    let ly = st_y(v[ST_N - 1], top, ph, lo, hi, pad)
+    p.fill_circle(lx, ly, 4.0, ink)
+    p.fill_rect(cw + 2.0, ly - 9.0, right - 4.0, 18.0, ink)
+    p.text(cw + 6.0, ly + 4.0, money(v[ST_N - 1]), if d { "#0a0c0c" } else { "#ffffff" }, 11.0)
+    // volume
+    let vmax = 1.0
+    for k in first..ST_N { let vv = st_volume(i, s.ticks, k); if vv > vmax { vmax = vv } }
+    let bw = cw / take.to_f32()
+    let vy = top + ph + 6.0
+    for k in first..ST_N {
+        let vv = st_volume(i, s.ticks, k)
+        let bh = (vv / vmax).to_f32() * vol_h
+        let rising = k == 0 || v[k] >= v[k - 1]
+        p.fill_rect(st_x(k, first, take, cw) - bw * 0.4, vy + vol_h - bh, bw * 0.8, bh, if rising { (if d { "#30d1588c" } else { "#1a7f3773" }) } else { (if d { "#ff69618c" } else { "#d7001566" }) })
+    }
+    // times under the chart
+    let times = ["09:30", "11:00", "12:30", "14:00", "16:00"]
+    for t in 0..5u64 {
+        let tx = cw * t.to_f32() / 4.0 - (if t == 4 { 34.0 } else if t == 0 { 0.0 } else { 16.0 })
+        p.text(tx, h - 4.0, times[t], k_faint(d), 11.0)
+    }
+    p
+}
+
+/// Low to high over 5, 20, 60 and 120 days, with where the price is now.
+fn st_ranges(s: Gallery, i: u64, w: f32, d: bool) -> cell.Paint {
+    let p = cell.Paint.new(w, 120.0)
+    let last = st_last(i, s.ticks)
+    let names = ["5d", "20d", "60d", "120d"]
+    let spans = [0.02f64, 0.05, 0.09, 0.15]
+    let x0 = 92.0
+    let x1 = w - 52.0
+    for r in 0..4u64 {
+        let y = 16.0 + r.to_f32() * 28.0
+        let lo = last * (1.0 - spans[r] * (0.6 + 0.1 * r.to_f64()))
+        let hi = last * (1.0 + spans[r] * 0.5)
+        p.text(0.0, y + 4.0, names[r], k_muted(d), 12.0)
+        p.text(34.0, y + 4.0, money(lo), k_muted(d), 12.0)
+        p.line(x0, y, x1, y, k_line(d), 2.0)
+        let f = ((last - lo) / (hi - lo)).to_f32()
+        p.fill_circle(x0, y, 4.0, k_bad(d))
+        p.fill_circle(x0 + f * (x1 - x0), y, 4.0, k_good(d))
+        p.line(x0 + f * (x1 - x0), y - 8.0, x0 + f * (x1 - x0), y + 8.0, k_muted(d), 1.0)
+        p.text(x1 + 8.0, y + 4.0, money(hi), k_muted(d), 12.0)
+    }
+    p
+}
+
+/// The order book's levels: asks (red) over bids (green), each with its size as a bar.
+fn st_levels(i: u64, ticks: i64, n: u64, ask: bool) -> Vec<f64> {
+    let out = Vec.new<f64>()
+    for l in 0..n {
+        let m = (ticks / 10 + l.to_i64() * 7 + i.to_i64() * 3 + (if ask { 11 } else { 0 })).to_f64()
+        out.push(600.0 + 4200.0 * (0.5 + 0.5 * std.f64.sin(m * 0.73)) + (if l == 2 { 6000.0 } else { 0.0 }))
+    }
+    out
+}
+
+fn st_book(i: u64, ticks: i64, n: u64, w: f32, d: bool) -> cell.Paint {
+    let rows = 2 * n
+    let h = 52.0 + rows.to_f32() * 24.0
+    let p = cell.Paint.new(w, h)
+    let last = st_last(i, ticks)
+    let tick = if last > 100.0 { 0.05 } else { 0.01 }
+    let asks = st_levels(i, ticks, n, true)
+    let bids = st_levels(i, ticks, n, false)
+    let ta = 0.0
+    let tb = 0.0
+    for x in asks { ta = ta + x }
+    for x in bids { tb = tb + x }
+    let bid_share = (tb / (ta + tb)).to_f32()
+    // bid / ask balance
+    p.fill_rect(0.0, 0.0, w * bid_share, 6.0, k_good(d))
+    p.fill_rect(w * bid_share, 0.0, w * (1.0 - bid_share), 6.0, k_bad(d))
+    p.text(0.0, 22.0, "Bid ${(bid_share * 100.0 + 0.5).to_i64()}%", k_good(d), 12.0)
+    p.text(w / 2.0 - 40.0, 22.0, "spread ${money(tick)}", k_muted(d), 12.0)
+    p.text(w - 58.0, 22.0, "${100 - (bid_share * 100.0 + 0.5).to_i64()}% Ask", k_bad(d), 12.0)
+    p.text(0.0, 44.0, "Level", k_faint(d), 11.0)
+    p.text(48.0, 44.0, "Price", k_faint(d), 11.0)
+    p.text(w - 130.0, 44.0, "Size", k_faint(d), 11.0)
+    p.text(w - 44.0, 44.0, "Total", k_faint(d), 11.0)
+    let biggest = 1.0
+    for x in asks { if x > biggest { biggest = x } }
+    for x in bids { if x > biggest { biggest = x } }
+    let cum = 0.0
+    for r in 0..rows {
+        let y = 52.0 + r.to_f32() * 24.0
+        let ask = r < n
+        let lvl = if ask { n - 1 - r } else { r - n }
+        let size = if ask { asks[lvl] } else { bids[lvl] }
+        let price = if ask { last + tick * (lvl + 1).to_f64() } else { last - tick * lvl.to_f64() }
+        let bar = (size / biggest).to_f32() * (w * 0.45)
+        p.fill_rect(w - bar, y + 2.0, bar, 20.0, if ask { (if d { "#ff696129" } else { "#d7001517" }) } else { (if d { "#30d15829" } else { "#1a7f371a" }) })
+        cum = if r == n { size } else { cum + size }
+        p.text(0.0, y + 16.0, "${if ask { "A" } else { "B" }}${lvl + 1}", k_muted(d), 12.0)
+        p.text(48.0, y + 16.0, money(price), if ask { k_bad(d) } else { k_good(d) }, 13.0)
+        p.text(w - 130.0, y + 16.0, "${(size + 0.5).to_i64()}", k_ink(d), 13.0)
+        p.text(w - 44.0, y + 16.0, kfmt(cum), k_muted(d), 11.0)
+    }
+    p
+}
+
+/// Cumulative bids left of the price, asks right of it, as two stepped areas.
+fn st_depth(i: u64, ticks: i64, w: f32, h: f32, d: bool) -> cell.Paint {
+    let p = cell.Paint.new(w, h)
+    let asks = st_levels(i, ticks, 12, true)
+    let bids = st_levels(i, ticks, 12, false)
+    let ta = 0.0
+    let tb = 0.0
+    for x in asks { ta = ta + x }
+    for x in bids { tb = tb + x }
+    let top = if ta > tb { ta } else { tb }
+    let mid = w / 2.0
+    let base = h - 18.0
+    let step = mid / 12.0
+    let bid_pts = Vec.new<f32>()
+    bid_pts.push(mid)
+    bid_pts.push(base)
+    let c = 0.0
+    for l in 0..12u64 {
+        c = c + bids[l]
+        let y = base - (c / top).to_f32() * (base - 6.0)
+        bid_pts.push(mid - l.to_f32() * step)
+        bid_pts.push(y)
+        bid_pts.push(mid - (l + 1).to_f32() * step)
+        bid_pts.push(y)
+    }
+    bid_pts.push(0.0)
+    bid_pts.push(base)
+    p.fill_poly(bid_pts, if d { "#30d1584c" } else { "#1a7f3738" })
+    let ask_pts = Vec.new<f32>()
+    ask_pts.push(mid)
+    ask_pts.push(base)
+    c = 0.0
+    for l in 0..12u64 {
+        c = c + asks[l]
+        let y = base - (c / top).to_f32() * (base - 6.0)
+        ask_pts.push(mid + l.to_f32() * step)
+        ask_pts.push(y)
+        ask_pts.push(mid + (l + 1).to_f32() * step)
+        ask_pts.push(y)
+    }
+    ask_pts.push(w)
+    ask_pts.push(base)
+    p.fill_poly(ask_pts, if d { "#ff69614c" } else { "#d700152e" })
+    let y = 0.0
+    while y < base { p.line(mid, y, mid, y + 3.0, k_muted(d), 1.0); y = y + 6.0 }
+    let last = st_last(i, ticks)
+    p.text(0.0, h - 2.0, money(last * 0.99), k_faint(d), 11.0)
+    p.text(mid - 36.0, h - 2.0, "mid ${money(last)}", k_muted(d), 11.0)
+    p.text(w - 44.0, h - 2.0, money(last * 1.01), k_faint(d), 11.0)
+    p
+}
+
+fn on_stocks(mut s: Gallery, e: cell.Event) {
+    if e.chosen("st_tab") { s.xs.st_tab = e.index }
+    if e.chosen("st_range") { s.xs.st_range = e.index }
+    if e.chosen("st_levels") { s.xs.st_levels = e.index }
+    if e.kind == "press" && e.key.starts_with("stp") { s.xs.st_sel = std.num.parse_i64(e.key[3..e.key.len()]) ?? 0 }
+    let sym = ST_SYMS[s.xs.st_sel.to_u64() % 16]
+    if e.pressed("st_buy") { show_toast(mut s, "Order sent: buy 10 ${sym} at market") }
+    if e.pressed("st_sell") { show_toast(mut s, "Order sent: sell 10 ${sym} at market") }
+}

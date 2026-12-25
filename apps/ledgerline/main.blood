@@ -1,0 +1,31 @@
+namespace ledgerline
+
+// Ledgerline: a trading desk on simulated prices. Watchlists with live sparklines, a chart per symbol with ranges,
+// order entry, positions and P&L, a news column; keyboard-first. Nothing touches the network or a broker:
+// market.blood makes the prices up.
+//
+// The screen is a form: main_form.form, designed in Bloodwork (F12 shows it); its code is main_form.blood and
+// gen/ is what the designer writes from it. This file only opens the window.
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+    provide { std.sys.SystemFs } {
+        provide { ui.WindowHost } {
+            let t = std.sys.Clock.wall()
+            let now = t.ns / 1000000000 + (try { std.sys.Clock.zone_offset(t)? } catch { _ => 0 })
+            let base = try { std.os.env("BLOODCELL_DATA")? } catch { _ => "" }
+            let home = try { std.os.env("HOME")? } catch { _ => "/tmp" }
+            let xdg = try { std.os.env("XDG_DATA_HOME")? } catch { _ => "${home}/.local/share" }
+            let dir = if base != "" { "${base}/ledgerline" } else { "${xdg}/bloodcell/ledgerline" }
+            let f = main_form_new()
+            f.data.start = now
+            f.data.dir = dir.clone()
+            // the account kept last time (main reads files; the form's code only says what to keep)
+            let text = try { std.sys.Fs.read_text("${dir}/account.json")? } catch { _ => "" }
+            if text != "" { f.data.a = std.json.decode<Account>(text) ?? Account {} }
+            refresh(mut f)
+            cell.run_themed(MAIN_FORM_CAPTION, MAIN_FORM_W, MAIN_FORM_H, cell.Theme.light(), f)
+        }
+    }
+    }
+}

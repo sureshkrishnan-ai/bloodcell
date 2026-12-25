@@ -1,0 +1,376 @@
+namespace photos
+
+// Photos: albums in a grid and a viewer, over folders of pictures. The Linux app shows the sample albums it ships
+// with and the folders in ~/Pictures (or a folder named on the command line); the web and Android builds show the
+// samples. Favourites are kept in a file. Viewer: ‹ › and the arrow keys, a slideshow, fit or fill, the details.
+
+@derive(std.Json)
+pub struct Pic {
+    /// the picture's source: a file path, or "asset:/photos/<album>/<name>.jpg"
+    src: str = ""
+    name: str = ""
+    album: str = ""
+    /// bytes (0 unknown) and the file's time (seconds since 1970; 0 unknown)
+    size: i64 = 0
+    time: i64 = 0
+}
+
+pub struct Photos {
+    pics: Vec<Pic> = samples()
+    /// the album shown: "" all, "★" favourites, or an album's name
+    album: str = ""
+    q: str = ""
+    /// the picture open in the viewer (an index into pics; -1: the grid)
+    open: i64 = -1
+    cols: i64 = 4
+    fill: bool = false
+    info: bool = true
+    show: bool = false
+    favs: str = ","
+    depth: i64 = 0
+    toast: str = ""
+    toast_age: i64 = 0
+    /// where favourites are kept ("" nowhere)
+    path: str = ""
+    gen: i64 = 0
+}
+
+const SAMPLE_ALBUMS: [str; 3] = ["Mountains", "Coast", "Patterns"]
+const SAMPLE_NAMES: [str; 12] = ["Alpenglow", "Blue ridges", "Night pass", "Green valley", "Sunset bay", "Grey morning",
+                                 "High noon", "Moonlit sea", "Rings", "Triangles", "Ribbons", "Sunburst"]
+
+/// The pictures that ship with the app.
+pub fn samples() -> Vec<Pic> {
+    let v = Vec.new<Pic>()
+    for i in 0..12u64 {
+        let album = SAMPLE_ALBUMS[i / 4].clone()
+        v.push(Pic { src: "asset:/photos/${album}/${SAMPLE_NAMES[i]}.jpg", name: SAMPLE_NAMES[i].clone(), album })
+    }
+    v
+}
+
+/// Is this file a picture the app can show?
+pub fn is_picture(name: str) -> bool {
+    let l = name.lower()
+    !l.starts_with(".") && (l.ends_with(".jpg") || l.ends_with(".jpeg") || l.ends_with(".png") || l.ends_with(".webp") || l.ends_with(".gif") || l.ends_with(".bmp"))
+}
+
+/// A file's name without its extension.
+pub fn stem(name: str) -> str {
+    let dot = name.rfind(".") ?? name.len()
+    if dot == 0 { name.clone() } else { name[0..dot].clone() }
+}
+
+/// The albums, in the order they first appear, with how many pictures each has.
+pub fn albums(pics: Vec<Pic>) -> Vec<(str, i64)> {
+    let out = Vec.new<(str, i64)>()
+    for p in pics {
+        let found = false
+        let next = Vec.new<(str, i64)>()
+        for a in out {
+            let (n, c) = a.clone()
+            if n == p.album { next.push((n, c + 1)); found = true } else { next.push((n, c)) }
+        }
+        if !found { next.push((p.album.clone(), 1)) }
+        out = next
+    }
+    out
+}
+
+/// The pictures the grid shows: the album's (all, favourites) that match the search, as indexes.
+pub fn shown(s: Photos) -> Vec<u64> {
+    let out = Vec.new<u64>()
+    let ql = s.q.trim().lower()
+    for i in 0..s.pics.len() {
+        let p = s.pics[i].clone()
+        if s.album == "★" && !s.favs.contains(",${p.src},") { continue }
+        if s.album != "" && s.album != "★" && p.album != s.album { continue }
+        if ql != "" && !p.name.lower().contains(ql) && !p.album.lower().contains(ql) { continue }
+        out.push(i)
+    }
+    out
+}
+
+impl cell.App for Photos {
+    fn view(s: Self, mut ui: cell.Ui) {
+        let lk = apply_look(mut ui)
+        if s.show || s.toast != "" { ui.every(if s.show { 3000 } else { 1000 }) }
+        if s.path != "" { ui.save(s.path, s.favs) }
+        if s.open >= 0 {
+            ui.shortcut("prev", "left")
+            ui.shortcut("next", "right")
+            ui.shortcut("fav", "f")
+            ui.shortcut("show", "space")
+            ui.shortcut("info", "i")
+            ui.shortcut("back", "escape")
+        } else {
+            ui.shortcut("bigger", "mod+plus")
+            ui.shortcut("smaller", "mod+minus")
+        }
+        let bg = ui.theme.bg.clone()
+        let w = ui.w
+        ui.col(cell.Layout { grow: true, bg }) { mut ui =>
+            if s.open >= 0 && s.open.to_u64() < s.pics.len() { viewer(s, mut ui, w) }
+            else if w >= 760.0 {
+                ui.row(cell.Layout { grow: true }) { mut ui =>
+                    ui.col(cell.Layout { width: 240.0, bg: lk.side.clone(), pad: 12.0, gap: 4.0 }) { mut ui => sidebar(s, mut ui) }
+                    ui.col(cell.Layout { grow: true }) { mut ui => grid(s, mut ui, w - 240.0) }
+                }
+            } else if s.depth == 0 {
+                ui.col(cell.Layout { grow: true, pad: 12.0, gap: 4.0 }) { mut ui => sidebar(s, mut ui) }
+            } else {
+                ui.nav_stack("nav", "Albums\n${album_title(s.album)}", 1)
+                grid(s, mut ui, w)
+            }
+        }
+        if s.toast != "" { ui.toast(s.toast, true) }
+    }
+
+    fn on(mut s: Self, e: cell.Event) { on_event(mut s, e) }
+}
+
+fn album_title(a: str) -> str { if a == "" { "All photos" } else if a == "★" { "Favourites" } else { a.clone() } }
+
+fn sidebar(s: Photos, mut ui: cell.Ui) {
+    let lk = look_of(ui.theme.dark)
+    ui.row(cell.Layout { gap: 8.0, align: "center", pad: 4.0 }) { mut ui =>
+        ui.icon("cell:image", 22.0)
+        ui.style("color", lk.accent.clone())
+        ui.label("Photos")
+        ui.class("font-bold text-lg")
+    }
+    let nfav: i64 = 0
+    for p in s.pics { if s.favs.contains(",${p.src},") { nfav = nfav + 1 } }
+    album_row(s, mut ui, "a_all", "cell:grid", "All photos", s.pics.len().to_i64(), s.album == "")
+    album_row(s, mut ui, "a_fav", "cell:heart", "Favourites", nfav, s.album == "★")
+    section(mut ui, "Albums")
+    let al = albums(s.pics)
+    for k in 0..al.len() {
+        let (n, c) = al[k].clone()
+        album_row(s, mut ui, "a${k}", "cell:folder", n, c, s.album == n)
+    }
+}
+
+fn album_row(s: Photos, mut ui: cell.Ui, key: str, icon: str, name: str, n: i64, on: bool) {
+    let lk = look_of(ui.theme.dark)
+    ui.tap_row(key, cell.Layout { gap: 10.0, pad: 9.0, radius: 8.0, align: "center", bg: if on { lk.sel.clone() } else { "" }, cls: "hover:bg-[${lk.hover}]" }) { mut ui =>
+        ui.icon(icon, 18.0)
+        if on { ui.style("color", lk.accent.clone()) }
+        ui.label(name)
+        ui.spacer()
+        ui.caption("${n}")
+    }
+}
+
+fn grid(s: Photos, mut ui: cell.Ui, w: f32) {
+    let lk = look_of(ui.theme.dark)
+    let v = shown(s)
+    let cols = if w < 500.0 { 2 } else { s.cols }
+    ui.row(cell.Layout { gap: 10.0, pad: 14.0, align: "center" }) { mut ui =>
+        if w >= 500.0 { ui.title(album_title(s.album)) }
+        ui.caption("${v.len()} photo${if v.len() == 1 { "" } else { "s" }}")
+        ui.spacer()
+        ui.col(cell.Layout { width: if w < 500.0 { 160.0 } else { 220.0 } }) { mut ui => ui.search("q", s.q, "Search") }
+        if w >= 500.0 {
+            ui.button("smaller", "−")
+            ui.button("bigger", "+")
+        }
+    }
+    fresh_ids(mut ui, (s.gen % 2) * 2000)
+    if v.len() == 0 {
+        ui.col(cell.Layout { grow: true, justify: "center" }) { mut ui =>
+            if s.album == "★" { ui.empty_state("a_all", "cell:heart", "No favourites yet", "Open a photo and press ♥ (or F) to keep it here.", "See all photos") }
+            else { ui.empty_state("clear", "cell:search", "No photos", if s.q != "" { "No photo is called “${s.q}”." } else { "This album is empty." }, if s.q != "" { "Clear the search" } else { "" }) }
+        }
+        return
+    }
+    let tile = (w - 28.0 - (cols - 1).to_f32() * 10.0) / cols.to_f32()
+    ui.scroll(cell.Layout { gap: 10.0, pad: 14.0 }) { mut ui =>
+        ui.grid(cols, 10.0) { mut ui =>
+            for i in v {
+                let p = s.pics[i].clone()
+                ui.tap_col("p${i}", cell.Layout { gap: 6.0, radius: 10.0, cls: "hover:opacity-90" }) { mut ui =>
+                    ui.picture(p.src, tile, tile * 0.68, "cover")
+                    ui.style("borderRadius", "10")
+                    ui.row(cell.Layout { gap: 6.0, align: "center" }) { mut ui =>
+                        ui.caption(p.name)
+                        ui.spacer()
+                        if s.favs.contains(",${p.src},") { ui.icon("cell:heart", 13.0); ui.style("color", lk.accent.clone()) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn viewer(s: Photos, mut ui: cell.Ui, w: f32) {
+    let lk = look_of(ui.theme.dark)
+    let i = s.open.to_u64()
+    let p = s.pics[i].clone()
+    let v = shown(s)
+    let at: i64 = 0
+    for k in 0..v.len() { if v[k] == i { at = k.to_i64() } }
+    let fav = s.favs.contains(",${p.src},")
+    let side = s.info && w >= 900.0
+    ui.row(cell.Layout { gap: 8.0, pad: 10.0, align: "center", bg: lk.side.clone() }) { mut ui =>
+        ui.button("back", "‹ ${album_title(s.album)}")
+        ui.spacer()
+        ui.col(cell.Layout { align: "center", gap: 1.0 }) { mut ui =>
+            ui.label(p.name)
+            ui.class("font-semibold")
+            ui.caption("${at + 1} of ${v.len()}")
+        }
+        ui.spacer()
+        ui.toggle("fav", if fav { "♥" } else { "♡" }, fav)
+        ui.toggle("show", if s.show { "Pause" } else { "Slideshow" }, s.show)
+        ui.toggle("fill", if s.fill { "Fill" } else { "Fit" }, s.fill)
+        if w >= 900.0 { ui.toggle("info", "Info", s.info) }
+    }
+    let ph = ui.h - 64.0
+    let pw = w - (if side { 300.0 } else { 0.0 })
+    ui.row(cell.Layout { grow: true }) { mut ui =>
+        ui.col(cell.Layout { grow: true, justify: "center", align: "center" }) { mut ui =>
+            ui.row(cell.Layout { align: "center", gap: 6.0 }) { mut ui =>
+                ui.button("prev", "‹")
+                ui.picture(p.src, pw - 120.0, ph - 30.0, if s.fill { "cover" } else { "contain" })
+                ui.button("next", "›")
+            }
+        }
+        if side {
+            ui.col(cell.Layout { width: 300.0, bg: lk.side.clone(), pad: 16.0, gap: 10.0 }) { mut ui =>
+                ui.label("Details")
+                ui.class("font-bold")
+                info_line(mut ui, "Name", p.name)
+                info_line(mut ui, "Album", p.album)
+                if p.size > 0 { info_line(mut ui, "Size", bytes_text(p.size.to_f64())) }
+                if p.time > 0 { info_line(mut ui, "Taken", long_date(day_of_secs(p.time))) }
+                info_line(mut ui, "File", if p.src.starts_with("asset:/") { "a sample that ships with Photos" } else { p.src })
+                ui.divider()
+                ui.caption("← → next / previous · F favourite · Space slideshow · I details · Esc back")
+            }
+        }
+    }
+}
+
+fn info_line(mut ui: cell.Ui, a: str, b: str) {
+    ui.col(cell.Layout { gap: 2.0 }) { mut ui =>
+        ui.caption(a)
+        ui.label(b)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- events
+
+fn say(mut s: Photos, t: str) { s.toast = t.clone(); s.toast_age = 0 }
+
+fn step(mut s: Photos, by: i64) {
+    let v = shown(s)
+    if v.len() == 0 { return }
+    let at: i64 = 0
+    for k in 0..v.len() { if v[k].to_i64() == s.open { at = k.to_i64() } }
+    let n = v.len().to_i64()
+    s.open = v[(((at + by) % n + n) % n).to_u64()].to_i64()
+}
+
+fn on_event(mut s: Photos, e: cell.Event) {
+    if e.ticked() {
+        if s.show && s.open >= 0 { step(mut s, 1) }
+        if s.toast != "" { s.toast_age = s.toast_age + 1; if s.toast_age > 1 { s.toast = "" } }
+        return
+    }
+    if e.pressed("a_all") { s.album = ""; s.depth = 1; s.gen = s.gen + 1 }
+    if e.pressed("a_fav") { s.album = "★"; s.depth = 1; s.gen = s.gen + 1 }
+    let al = albums(s.pics)
+    for k in 0..al.len() { if e.pressed("a${k}") { let (n, _c) = al[k].clone(); s.album = n; s.depth = 1; s.gen = s.gen + 1 } }
+    if e.chosen("nav") { s.depth = 0; s.gen = s.gen + 1 }
+    if e.changed("q") { s.q = e.text.clone() }
+    if e.pressed("clear") { s.q = ""; s.gen = s.gen + 1 }
+    if e.pressed("bigger") && s.cols > 2 { s.cols = s.cols - 1 }
+    if e.pressed("smaller") && s.cols < 8 { s.cols = s.cols + 1 }
+    for i in 0..s.pics.len() { if e.pressed("p${i}") { s.open = i.to_i64() } }
+    if s.open < 0 { return }
+    if e.pressed("back") { s.open = -1; s.show = false; s.gen = s.gen + 1 }
+    if e.pressed("prev") { step(mut s, -1) }
+    if e.pressed("next") { step(mut s, 1) }
+    if e.pressed("show") { s.show = !s.show; say(mut s, if s.show { "Slideshow: a photo every 3 seconds" } else { "Slideshow paused" }) }
+    if e.pressed("fill") { s.fill = !s.fill }
+    if e.pressed("info") { s.info = !s.info }
+    if e.pressed("fav") && s.open >= 0 {
+        let src = s.pics[s.open.to_u64()].src.clone()
+        if s.favs.contains(",${src},") { s.favs = s.favs.replace(",${src},", ","); say(mut s, "Removed from favourites") }
+        else { s.favs = "${s.favs}${src},"; say(mut s, "Added to favourites") }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- the desktop app
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+    provide { std.sys.SystemFs } {
+        provide { ui.WindowHost } {
+            let base = try { std.os.env("BLOODCELL_DATA")? } catch { _ => "" }
+            let home = try { std.os.env("HOME")? } catch { _ => "/tmp" }
+            let xdg = try { std.os.env("XDG_DATA_HOME")? } catch { _ => "${home}/.local/share" }
+            let path = if base != "" { "${base}/photos/favourites.txt" } else { "${xdg}/bloodcell/photos/favourites.txt" }
+            let s = Photos { path: path.clone() }
+            s.favs = try { std.sys.Fs.read_text(path)? } catch { _ => "," }
+            if !s.favs.starts_with(",") { s.favs = "," }
+            let folder = std.sys.Env.arg(1) ?? (if base != "" { "" } else { "${home}/Pictures" })
+            if folder != "" {
+                // the folder's pictures, and its folders' (one level down) as albums named after them; at most 400
+                let dirs = Vec.new<(str, str)>()
+                dirs.push((folder.clone(), folder[(folder.rfind("/") ?? 0) + 1..folder.len()].clone()))
+                let k = 0u64
+                while k < dirs.len() && s.pics.len() < 412 {
+                    let (dir, album) = dirs[k].clone()
+                    let names = try { std.sys.Fs.list(dir)? } catch { _ => Vec.new<std.sys.DirEntry>() }
+                    for en in names {
+                        let path = "${dir}/${en.name}"
+                        if en.kind is .Dir { if k == 0 && !en.name.starts_with(".") { dirs.push((path.clone(), en.name.clone())) }; continue }
+                        if !is_picture(en.name) || s.pics.len() >= 412 { continue }
+                        let (size, time) = try { let x = std.sys.Fs.stat(path)?; (x.len.to_i64(), x.modified.ns / 1000000000) } catch { _ => (0i64, 0i64) }
+                        s.pics.push(Pic { src: path, name: stem(en.name), album: album.clone(), size, time })
+                    }
+                    k = k + 1
+                }
+            }
+            // BLOODCELL_SIZE=WxH opens the window at another size (a phone-width check: 400x820)
+            let size = (try { std.os.env("BLOODCELL_SIZE")? } catch { _ => "" }).split("x")
+            let ww = if size.len() == 2 { (std.num.parse_f64(size[0]) ?? 1180.0).to_f32() } else { 1180.0 }
+            let wh = if size.len() == 2 { (std.num.parse_f64(size[1]) ?? 780.0).to_f32() } else { 780.0 }
+            cell.run_themed("Photos", ww, wh, cell.Theme.system(), s)
+        }
+    }
+    }
+}
+
+test "samples, albums and the grid's filters" {
+    let s = Photos {}
+    assert s.pics.len() == 12 && s.pics[4].album == "Coast" && s.pics[4].src == "asset:/photos/Coast/Sunset bay.jpg"
+    let a = albums(s.pics)
+    let (n0, c0) = a[0].clone()
+    assert a.len() == 3 && n0 == "Mountains" && c0 == 4
+    s.album = "Patterns"
+    assert shown(s).len() == 4
+    s.album = ""
+    s.q = "sea"
+    assert shown(s).len() == 1
+    s.q = ""
+    s.album = "★"
+    assert shown(s).len() == 0
+}
+
+test "the viewer steps round the album and favourites stick" {
+    let s = Photos {}
+    s.album = "Coast"
+    on_event(mut s, cell.Event { kind: "press", key: "p7" })
+    assert s.open == 7
+    on_event(mut s, cell.Event { kind: "press", key: "next" })
+    assert s.open == 4
+    on_event(mut s, cell.Event { kind: "press", key: "prev" })
+    assert s.open == 7
+    on_event(mut s, cell.Event { kind: "press", key: "fav" })
+    s.album = "★"
+    assert shown(s).len() == 1 && s.toast == "Added to favourites"
+    assert is_picture("a.JPG") && !is_picture(".x.png") && !is_picture("notes.txt") && stem("a.b.png") == "a.b"
+}

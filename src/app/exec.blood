@@ -1,0 +1,63 @@
+namespace cell
+
+// Programs the app runs (Ui.exec): like Ui.save and Ui.watch, the view says what it wants and the desktop host
+// does the work. `on` and `view` have no effects; the host runs the program and sends the app its output.
+//
+// Only cell.run_sys runs them (its `main` provides std.sys.Process and lists `.Process` in the package's caps);
+// cell.run and the other hosts send Event { kind: "exec", index: 127, err: "this host runs no programs" }.
+
+/// Arguments in Ui.execs are kept as one string, split by this unit separator.
+pub const EXEC_SEP: str = "\u{1f}"
+
+/// The longest a program may run (5 s); a slower one is stopped and its event says so (Event.index 124).
+pub const EXEC_TIMEOUT_NS: u64 = 5000000000u64
+
+/// The app runs `args` (the program, then its arguments; no shell) while this screen asks for it: the desktop
+/// host runs it once and sends Event { kind: "exec", key, text: standard output, err: standard error, index:
+/// exit code }. It runs again when `args` change for `key`, or when a screen asks for `key` again after one that
+/// did not (so an action runs once: ask for it until its event comes, then stop asking).
+pub fn Ui.exec(mut u: Ui, key: str, args: Vec<str>) {
+    if key == "" || args.len() == 0 { return }
+    u.execs.insert(key.clone(), std.text.join(args, EXEC_SEP))
+}
+
+/// A program the app ran (Ui.exec) finished: Event.text is its output, Event.index its exit code (0: it worked).
+pub fn Event.exec(e: Event, key: str) -> bool { e.kind == "exec" && e.key == key }
+
+/// A program's exit code as a number (a signal is 128 + its number; unknown 255).
+pub fn exit_code_of(status: std.sys.Exit) -> i64 {
+    match status {
+        std.sys.Exit.Code { code } => code.to_i64()
+        std.sys.Exit.Signal { number } => 128 + number.to_i64()
+        std.sys.Exit.Unknown => 255
+    }
+}
+
+/// Runs one program for Ui.exec and turns what happened into the app's event.
+pub fn exec_event(key: str, joined: str) -> Event needs { std.sys.Process } {
+    let args = joined.split(EXEC_SEP)
+    let cmd = std.sys.command(args[0])
+    for k in 1..args.len() { std.sys.arg(mut cmd, args[k]) }
+    cmd.stdout = std.sys.Stream.Capture
+    cmd.stderr = std.sys.Stream.Capture
+    std.sys.timeout(mut cmd, EXEC_TIMEOUT_NS)
+    try {
+        let out = std.sys.Process.run_status(cmd)?
+        let code = if out.timed_out { 124 } else { exit_code_of(out.status) }
+        Event { kind: "exec", key: key.clone(), text: out.stdout.clone(), err: if out.timed_out { "${args[0]} took too long" } else { out.stderr.clone() }, index: code }
+    } catch {
+        std.sys.IoError { kind, .. } => Event { kind: "exec", key: key.clone(), index: 127, err: "${args[0]}: ${std.sys.IoKind.message(kind)}" }
+    }
+}
+
+/// The hosts that run no programs (cell.run): every Ui.exec gets index 127.
+pub layer NoPrograms: std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        fail std.sys.io(std.sys.IoKind.Denied, "this host runs no programs (use cell.run_sys)")
+    }
+    fn self_path() -> str fails { std.sys.IoError } { fail std.sys.io(std.sys.IoKind.Denied, "") }
+    fn pid() -> u32 { 0u32 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(_code: u8) { () }
+}

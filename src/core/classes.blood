@@ -1,0 +1,137 @@
+namespace cell
+
+// Utility classes in the manner of Tailwind: "p-4 gap-2 flex-row items-center bg-[#1c1c1e] rounded-lg".
+// The tree turns the style key `class` (TSX `class` / `className`, cell.Layout.cls, Ui.class, or
+// FormOps.style(id, "class", ...)) into ordinary style keys when it applies the operation, so every host gets
+// them. Numbers are Tailwind's 4-point steps (p-4 = 16 points); [..] gives any value (w-[120], bg-[#0a84ff]);
+// `hover:` and `active:` put a class into those style groups. Unknown classes set nothing.
+
+/// "g\tkey\tvalue" for every style key the classes set (g: "s" style, "h" hover, "a" active).
+pub fn class_styles(cls: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    for raw in cls.split(" ") {
+        let c0 = raw.trim()
+        if c0 == "" { continue }
+        let group = if c0.starts_with("hover:") { "h" } else if c0.starts_with("active:") { "a" } else { "s" }
+        let c = if group == "h" { c0[6..c0.len()].clone() } else if group == "a" { c0[7..c0.len()].clone() } else { c0.clone() }
+        for kv in class_keys(c) { out.push("${group}\t${kv}") }
+    }
+    out
+}
+
+/// A length: "4" -> 16 points (steps of 4), "0.5" -> 2, "[120px]" -> "120px", "full" -> "100%", "px" -> "1",
+/// "1/2" -> "50%"; "" when it is not one.
+fn tw_len(v: str) -> str {
+    if v.starts_with("[") && v.ends_with("]") { return v[1..v.len() - 1].clone() }
+    if v == "full" { return "100%" }
+    if v == "px" { return "1" }
+    if v == "1/2" { return "50%" }
+    if v == "1/3" { return "33.333%" }
+    if v == "2/3" { return "66.667%" }
+    if v == "1/4" { return "25%" }
+    if v == "3/4" { return "75%" }
+    let n = std.num.parse_f64(v) ?? -1.0
+    if n < 0.0 { return "" }
+    "${n * 4.0}"
+}
+
+/// A colour: "[#0a84ff]" -> "#0a84ff", and white, black, transparent; "" when it is not one.
+fn tw_colour(v: str) -> str {
+    if v.starts_with("[") && v.ends_with("]") { return v[1..v.len() - 1].clone() }
+    if v == "white" { return "#ffffff" }
+    if v == "black" { return "#000000" }
+    if v == "transparent" { return "transparent" }
+    ""
+}
+
+fn is_colour(v: str) -> bool { v.starts_with("#") || v.starts_with("rgb") || v == "transparent" }
+
+/// One key, or none when the value is "".
+fn kv1(mut out: Vec<str>, key: str, v: str) { if v != "" { out.push("${key}\t${v}") } }
+
+/// The keys one class (without hover: / active:) sets, "key\tvalue" each.
+fn class_keys(c: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    // ---- classes without a value
+    if c == "flex-row" { kv1(mut out, "flexDirection", "row"); return out }
+    if c == "flex-col" { kv1(mut out, "flexDirection", "column"); return out }
+    if c == "flex-wrap" { kv1(mut out, "flexWrap", "wrap"); return out }
+    if c == "flex-1" { kv1(mut out, "flex", "1"); return out }
+    if c == "grow" || c == "flex-grow" { kv1(mut out, "flexGrow", "1"); return out }
+    if c == "shrink-0" { kv1(mut out, "flexShrink", "0"); return out }
+    if c == "absolute" || c == "relative" { kv1(mut out, "position", c.clone()); return out }
+    if c == "hidden" { kv1(mut out, "display", "none"); return out }
+    if c == "font-bold" { kv1(mut out, "fontWeight", "bold"); return out }
+    if c == "font-semibold" { kv1(mut out, "fontWeight", "600"); return out }
+    if c == "font-medium" { kv1(mut out, "fontWeight", "500"); return out }
+    if c == "font-normal" { kv1(mut out, "fontWeight", "normal"); return out }
+    if c == "font-mono" { kv1(mut out, "fontFamily", "monospace"); return out }
+    if c == "rounded" { kv1(mut out, "borderRadius", "4"); return out }
+    if c == "border" { kv1(mut out, "borderWidth", "1"); return out }
+    if c == "shadow-sm" { kv1(mut out, "boxShadow", "0 1px 2px #0000004d"); return out }
+    if c == "shadow" { kv1(mut out, "boxShadow", "0 1px 3px #0000004d"); return out }
+    if c == "shadow-md" { kv1(mut out, "boxShadow", "0 4px 6px #0000004d"); return out }
+    if c == "shadow-lg" { kv1(mut out, "boxShadow", "0 10px 15px #0000004d"); return out }
+    if c == "shadow-xl" { kv1(mut out, "boxShadow", "0 20px 25px #0000004d"); return out }
+    if c == "shadow-none" { kv1(mut out, "boxShadow", "none"); return out }
+    if c.starts_with("items-") { kv1(mut out, "alignItems", tw_align(c[6..c.len()].clone())); return out }
+    if c.starts_with("self-") { kv1(mut out, "alignSelf", tw_align(c[5..c.len()].clone())); return out }
+    if c.starts_with("justify-") { kv1(mut out, "justifyContent", tw_justify(c[8..c.len()].clone())); return out }
+    if c.starts_with("rounded-") {
+        let v = c[8..c.len()].clone()
+        let r = if v == "none" { "0" } else if v == "sm" { "2" } else if v == "md" { "6" } else if v == "lg" { "8" }
+            else if v == "xl" { "12" } else if v == "2xl" { "16" } else if v == "3xl" { "24" } else if v == "full" { "9999" }
+            else if v.starts_with("[") && v.ends_with("]") { v[1..v.len() - 1].clone() } else { "" }
+        kv1(mut out, "borderRadius", r)
+        return out
+    }
+    if c.starts_with("text-") {
+        let v = c[5..c.len()].clone()
+        let size = if v == "xs" { "12" } else if v == "sm" { "14" } else if v == "base" { "16" } else if v == "lg" { "18" }
+            else if v == "xl" { "20" } else if v == "2xl" { "24" } else if v == "3xl" { "30" } else if v == "4xl" { "36" }
+            else if v == "5xl" { "48" } else { "" }
+        if size != "" { kv1(mut out, "fontSize", size); return out }
+        if v == "left" || v == "center" || v == "right" { kv1(mut out, "textAlign", v); return out }
+        let col = tw_colour(v)
+        if is_colour(col) { kv1(mut out, "color", col) } else { kv1(mut out, "fontSize", col) }
+        return out
+    }
+    if c.starts_with("bg-") { kv1(mut out, "backgroundColor", tw_colour(c[3..c.len()].clone())); return out }
+    if c.starts_with("border-") {
+        let v = c[7..c.len()].clone()
+        let col = tw_colour(v)
+        if is_colour(col) { kv1(mut out, "borderColor", col); return out }
+        let w = if col != "" { col.clone() } else if v == "0" || v == "2" || v == "4" || v == "8" { v.clone() } else { "" }
+        kv1(mut out, "borderWidth", w)
+        return out
+    }
+    if c.starts_with("opacity-") {
+        let n = std.num.parse_f64(c[8..c.len()].clone()) ?? -1.0
+        if n >= 0.0 { kv1(mut out, "opacity", "${n / 100.0}") }
+        return out
+    }
+    // ---- lengths: the longest prefix first
+    let names = "gap-x-:columnGap gap-y-:rowGap gap-:gap px-:paddingHorizontal py-:paddingVertical pt-:paddingTop pr-:paddingRight pb-:paddingBottom pl-:paddingLeft p-:padding mx-:marginHorizontal my-:marginVertical mt-:marginTop mr-:marginRight mb-:marginBottom ml-:marginLeft m-:margin min-w-:minWidth max-w-:maxWidth min-h-:minHeight max-h-:maxHeight w-:width h-:height top-:top right-:right bottom-:bottom left-:left basis-:flexBasis"
+    for pair in names.split(" ") {
+        let pk = pair.split(":")
+        if c.starts_with(pk[0]) {
+            kv1(mut out, pk[1], tw_len(c[pk[0].len()..c.len()].clone()))
+            return out
+        }
+    }
+    if c.starts_with("size-") {
+        let v = tw_len(c[5..c.len()].clone())
+        kv1(mut out, "width", v)
+        kv1(mut out, "height", v)
+    }
+    out
+}
+
+fn tw_align(v: str) -> str {
+    if v == "start" { "flex-start" } else if v == "end" { "flex-end" } else if v == "center" || v == "stretch" || v == "baseline" { v.clone() } else { "" }
+}
+
+fn tw_justify(v: str) -> str {
+    if v == "start" { "flex-start" } else if v == "end" { "flex-end" } else if v == "center" { "center" }
+    else if v == "between" { "space-between" } else if v == "around" { "space-around" } else if v == "evenly" { "space-evenly" } else { "" }
+}

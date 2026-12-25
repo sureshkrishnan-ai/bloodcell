@@ -1,0 +1,1043 @@
+namespace celltui
+
+// ---------------------------------------------------------------------------------- small helpers
+pub fn put(mut b: batatui.Buffer, x: u64, y: u64, w: u64, s: str, st: batatui.Style) -> u64 {
+    if w == 0 { return 0 }
+    b.write(batatui.rect(x,y,w,1),s,st)
+}
+pub fn fill(mut b: batatui.Buffer, r: batatui.Rect, st: batatui.Style) {
+    batatui.Fill { symbol: " ", style: st }.render(r,mut b)
+}
+pub fn border_kind(s: str) -> batatui.BorderType {
+    match s { "Plain" => .Plain, "Double" => .Double, "Thick" => .Thick, _ => .Rounded }
+}
+/// A bordered box with a title (accent when focused); returns the inside. Style "None": no border.
+pub fn frame(mut b: batatui.Buffer, r: batatui.Rect, title: str, kind: str, focused: bool, t: Theme) -> batatui.Rect {
+    if kind == "None" {
+        if title.is_empty() { return r }
+        let _ = put(mut b,r.x,r.y,r.w,title,batatui.Style { fg: t.text, add: batatui.BOLD })
+        return batatui.rect(r.x,r.y+1,r.w,batatui.sub(r.h,1))
+    }
+    let blk = batatui.Block {
+        kind: border_kind(kind)
+        border_style: batatui.fg(if focused { t.accent } else { t.border })
+        title_style: batatui.Style { fg: if focused { t.accent } else { t.text }, add: batatui.BOLD }
+    }
+    if !title.is_empty() { blk.title = " $title " }
+    blk.render(r,mut b)
+    blk.inner(r)
+}
+priv fn align_of(s: str) -> batatui.Alignment { match s { "Center" => .Center, "Right" => .Right, _ => .Left } }
+priv fn pad_to(s: str, w: u64) -> str {
+    let out = s.clone()
+    let n = batatui.width(s)
+    for _ in n..w { out.push(" ") }
+    out
+}
+/// The part of `s` from display column `from`, at most `w` columns.
+priv fn cols(s: str, from: u64, w: u64) -> str {
+    let out = ""
+    let col: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let end = std.text.next_grapheme(s,i)
+        let g = s[i..end].clone()
+        let gw = batatui.width(g)
+        if col >= from && col+gw <= from+w { out.push(g) }
+        col += gw
+        i = end
+        if col >= from+w { break }
+    }
+    out
+}
+pub fn list_style(t: Theme, focused: bool) -> batatui.Style { if focused { t.focus() } else { t.selected() } }
+priv fn ratio(v: i64, lo: i64, hi: i64) -> f64 {
+    if hi <= lo { return 0.0 }
+    std.num.clamp((v-lo).to_f64()/(hi-lo).to_f64(),0.0,1.0)
+}
+priv fn level_color(line: str, t: Theme) -> batatui.Color {
+    if line.contains("ERROR") || line.contains("FAIL") || line.contains("CRIT") { return t.err }
+    if line.contains("WARN") { return t.warn }
+    if line.contains("INFO") { return t.info }
+    if line.contains("DEBUG") || line.contains("TRACE") { return t.muted }
+    if line.contains(" OK") || line.starts_with("OK") || line.contains("DONE") { return t.ok }
+    t.text
+}
+
+// ---------------------------------------------------------------------------------- the form
+/// Lays the form out on `b`'s area and draws every shown control, then the open overlay and toasts.
+pub fn Form.render(mut f: Form, mut b: batatui.Buffer) {
+    let area = b.area
+    f.layout(area)
+    f.cursor = .None
+    fill(mut b,area,f.theme.base())
+    for i in 0..f.controls.len() {
+        if !f.shown[i] { continue }
+        let cur = draw_control(f,i,mut b)
+        if cur is .Some(p) { f.cursor = .Some(p) }
+    }
+    if f.overlay != NONE {
+        let cur = draw_overlay(f,f.overlay,mut b)
+        f.cursor = cur
+    }
+    draw_toasts(f,mut b)
+}
+
+priv fn sheet_titles(f: Form, tabs: u64) -> Vec<batatui.Line> {
+    let out: Vec<batatui.Line> = []
+    for c in f.controls { if c.parent == tabs && c.kind == .TabSheet { out.push(batatui.line(c.text)) } }
+    out
+}
+
+/// Draws control `i` into its laid-out rectangle; returns where the text cursor goes when it has focus.
+pub fn draw_control(f: Form, i: u64, mut b: batatui.Buffer) -> Option<(u64,u64)> {
+    let c = f.controls[i]
+    let r = f.rects[i].intersection(b.area)
+    if r.empty() { return .None }
+    let t = f.theme
+    let focused = f.focus == i
+    let on = c.enabled
+    let text_st = if on { batatui.fg(color_of(c.color,t.text)) } else { batatui.fg(t.muted) }
+    match c.kind {
+        .Label => {
+            let st = text_st
+            if c.has(F_BOLD) { st.add |= batatui.BOLD }
+            batatui.Paragraph { content: batatui.text(c.text), style: st, alignment: align_of(c.style), wrap: true }.render(r,mut b)
+        }
+        .Button => {
+            let st = if !on { batatui.Style { fg: t.muted, bg: t.surface } }
+                else if focused { t.focus() }
+                else if c.has(F_DEFAULT) { batatui.Style { fg: t.accent_text, bg: color_of(c.color,t.accent) } }
+                else { batatui.Style { fg: t.text, bg: t.border } }
+            fill(mut b,r,st)
+            b.label(batatui.rect(r.x,r.y+batatui.sub(r.h,1)/2,r.w,1)," ${c.text} ",.Center,st)
+        }
+        .Edit | .MaskedEdit | .NumberEdit | .DateEdit => { return draw_field(c,r,focused,t,mut b) }
+        .Memo => { return draw_memo(c,r,focused,t,mut b) }
+        .CheckBox | .Switch => {
+            let mark = if c.kind == .CheckBox { if c.checked { "[x] " } else { "[ ] " } }
+                else { if c.checked { "[━━●] " } else { "[●━━] " } }
+            let ms = if c.checked { batatui.Style { fg: if c.kind == .Switch { t.ok } else { t.accent }, add: batatui.BOLD } } else { batatui.fg(t.muted) }
+            if !on { ms = batatui.fg(t.muted) }
+            let x = r.x+put(mut b,r.x,r.y,r.w,mark,ms)
+            let _ = put(mut b,x,r.y,r.right()-x,c.text,if focused { t.focus() } else { text_st })
+        }
+        .RadioGroup => {
+            let inner = frame(mut b,r,c.text,c.style,focused,t)
+            for k in 0..std.num.min(c.items.len(),inner.h) {
+                let sel = c.index == k.to_i64()
+                let mark = if sel { "(•) " } else { "( ) " }
+                let st = if sel && focused { t.focus() } else if sel { batatui.Style { fg: t.accent, add: batatui.BOLD } } else { text_st }
+                let x = inner.x+put(mut b,inner.x,inner.y+k,inner.w,mark,st)
+                let _ = put(mut b,x,inner.y+k,inner.right()-x,c.items[k],st)
+            }
+        }
+        .ComboBox => {
+            let st = if focused { t.focus() } else { t.input() }
+            fill(mut b,r.row(0),st)
+            let cur = if c.index >= 0 && c.index.to_u64() < c.items.len() { c.items[c.index.to_u64()].clone() } else { c.text2.clone() }
+            let _ = put(mut b,r.x+1,r.y,batatui.sub(r.w,3),cur,st)
+            let _ = put(mut b,r.right()-2,r.y,2,"▾",st)
+        }
+        .ListBox | .FilePicker => {
+            let title = if c.kind == .FilePicker { if c.filter.is_empty() { c.text.clone() } else { "${c.filter}  ${c.text}" } } else { c.text.clone() }
+            let inner = frame(mut b,r,title,c.style,focused,t)
+            let rows: Vec<batatui.Text> = []
+            for it in c.items {
+                let tx = batatui.text(it)
+                if c.kind == .FilePicker && it.ends_with("/") { tx.style = batatui.Style { fg: t.info, add: batatui.BOLD } }
+                rows.push(tx)
+            }
+            let sel = batatui.Selection { selected: if c.index >= 0 { .Some(c.index.to_u64()) } else { .None }, offset: c.scroll }
+            batatui.List { items: rows, style: text_st, highlight: list_style(t,focused), symbol: batatui.plain("› "), spacing: .Always }.render(inner,mut b,mut sel)
+        }
+        .Table | .DataGrid => { draw_table(c,r,focused,t,mut b) }
+        .Tree => { draw_tree(c,r,focused,t,mut b) }
+        .Tabs => {
+            if c.style == "Wizard" { return .None }
+            let titles = sheet_titles(f,i)
+            batatui.Tabs { titles, selected: .Some(std.num.max(0i64,c.index).to_u64()), style: batatui.fg(t.muted),
+                highlight: if focused { t.focus() } else { batatui.Style { fg: t.accent, add: batatui.BOLD | batatui.UNDERLINED } } }.render(r.row(0),mut b)
+            let _ = frame(mut b,batatui.rect(r.x,r.y+1,r.w,batatui.sub(r.h,1)),"",c.style,false,t)
+        }
+        .TabSheet => {}
+        .Panel | .ScrollBox => {
+            let inner = frame(mut b,r,c.text,c.style,false,t)
+            if c.kind == .ScrollBox {
+                let content = f.content_height(i)
+                if content > inner.h {
+                    let st = batatui.ScrollbarState { length: content-inner.h+1, position: c.scroll, viewport: inner.h }
+                    batatui.Scrollbar {}.render(batatui.rect(r.right()-1,r.y+1,1,batatui.sub(r.h,2)),mut b,st)
+                }
+            }
+        }
+        .SplitPane => {
+            let st = batatui.fg(t.border)
+            if c.has(F_HORIZONTAL) {
+                let y = r.y+(r.h.to_i64()*c.value/100).to_u64()
+                for x in r.x..r.right() { b.set(x,y,"─",st) }
+            } else {
+                let x = r.x+(r.w.to_i64()*c.value/100).to_u64()
+                for y in r.y..r.bottom() { b.set(x,y,"│",st) }
+            }
+        }
+        .Collapsible => {
+            let st = if focused { t.focus() } else { batatui.Style { fg: t.text, add: batatui.BOLD } }
+            let head = if c.checked { "▾ ${c.text}" } else { "▸ ${c.text}" }
+            let x = r.x+put(mut b,r.x,r.y,r.w,head,st)
+            for xx in x+1..r.right() { b.set(xx,r.y,"─",batatui.fg(t.border)) }
+        }
+        .MenuBar => {
+            let st = batatui.Style { fg: t.text, bg: t.surface }
+            fill(mut b,r.row(0),st)
+            let x = r.x+1
+            for k in 0..c.items.len() {
+                let open = f.overlay == i && c.index == k.to_i64()
+                let ist = if open { t.focus() } else { st }
+                x += put(mut b,x,r.y,batatui.sub(r.right(),x)," ${c.items[k]} ",ist)
+            }
+            if !c.text2.is_empty() { b.label(r.row(0),"${c.text2} ",.Right,batatui.Style { fg: t.muted, bg: t.surface }) }
+        }
+        .StatusBar => {
+            let st = batatui.Style { fg: t.text, bg: t.surface }
+            fill(mut b,r.row(0),st)
+            let x = r.x
+            let parts = c.text.split("|")
+            for k in 0..parts.len() {
+                if k > 0 { x += put(mut b,x,r.y,batatui.sub(r.right(),x)," │",batatui.Style { fg: t.border, bg: t.surface }) }
+                x += put(mut b,x,r.y,batatui.sub(r.right(),x)," ${parts[k].trim()}",st)
+            }
+        }
+        .KeyHelp => {
+            let x = r.x
+            for part in c.text.split(",") {
+                let kv = part.trim().split("=")
+                if kv.len() < 2 { continue }
+                x += put(mut b,x,r.y,batatui.sub(r.right(),x)," ${kv[0]} ",batatui.Style { fg: t.accent_text, bg: t.accent, add: batatui.BOLD })
+                x += put(mut b,x,r.y,batatui.sub(r.right(),x)," ${kv[1]}  ",batatui.fg(t.muted))
+            }
+        }
+        .Gauge => {
+            let inner = if c.text2.is_empty() { r } else { frame(mut b,r,c.text2,c.style,false,t) }
+            let pct = (ratio(c.value,c.min,c.max)*100.0).round().to_u64()
+            let label = if c.text.is_empty() { "$pct%" } else { "${c.text} $pct%" }
+            batatui.Gauge { ratio: ratio(c.value,c.min,c.max), gauge_style: batatui.Style { fg: color_of(c.color,t.accent), bg: t.field },
+                label: .Some(batatui.span(label,batatui.Style { fg: t.text, add: batatui.BOLD })), unicode: true }.render(inner,mut b)
+        }
+        .LineGauge => {
+            let pct = (ratio(c.value,c.min,c.max)*100.0).round().to_u64()
+            let label = if c.text2.is_empty() { "$pct%" } else { "${c.text2} $pct%" }
+            batatui.LineGauge { ratio: ratio(c.value,c.min,c.max), label: .Some(batatui.line(label)), style: text_st,
+                filled: batatui.fg(color_of(c.color,t.accent)), unfilled: batatui.fg(t.border), full: "━", empty: "─" }.render(r.row(0),mut b)
+        }
+        .Sparkline => {
+            let inner = if c.text.is_empty() { r } else { frame(mut b,r,c.text,c.style,false,t) }
+            let bars: Vec<batatui.SparklineBar> = []
+            let n = c.values.len()
+            let from = batatui.sub(n,inner.w)
+            for k in from..n { bars.push(batatui.SparklineBar { value: .Some((std.num.max(0.0f64,c.values[k])*100.0).round().to_u64()) }) }
+            batatui.Sparkline { data: bars, style: batatui.fg(color_of(c.color,t.ok)) }.render(inner,mut b)
+        }
+        .BarChart => { draw_bars(c,r,t,mut b) }
+        .Chart => { draw_chart(c,r,t,mut b) }
+        .PieChart => { draw_pie(c,r,t,mut b) }
+        .Canvas => { draw_canvas(c,r,t,mut b) }
+        .Calendar => { draw_calendar(c,r,focused,t,f.now,mut b) }
+        .Spinner => {
+            let frames: Vec<str> = if c.style == "Line" { ["|","/","-","\\"] } else { ["⠋","⠙","⠹","⠸","⠼","⠴","⠦","⠧","⠇","⠏"] }
+            let k = (f.now/(std.num.max(c.interval,20)*1000000))%frames.len()
+            let sym = if c.checked { frames[k].clone() } else { "✓" }
+            let x = r.x+put(mut b,r.x,r.y,r.w,"$sym ",batatui.Style { fg: color_of(c.color,t.accent), add: batatui.BOLD })
+            let _ = put(mut b,x,r.y,r.right()-x,c.text,text_st)
+        }
+        .Slider => {
+            let label = " ${c.value}"
+            let lw = if c.checked { batatui.width(label) } else { 0 }
+            let track = batatui.sub(r.w,lw)
+            let pos = if track == 0 { 0 } else { (ratio(c.value,c.min,c.max)*(track-1).to_f64()).round().to_u64() }
+            let accent = if focused { t.accent } else { color_of(c.color,t.info) }
+            for k in 0..track {
+                let sym = if k == pos { "●" } else if k < pos { "━" } else { "─" }
+                b.set(r.x+k,r.y,sym,batatui.fg(if k <= pos { accent } else { t.border }))
+            }
+            if c.checked { let _ = put(mut b,r.x+track,r.y,lw,label,text_st) }
+        }
+        .Scrollbar => {
+            let st = batatui.ScrollbarState { length: std.num.max(1i64,c.max).to_u64(), position: std.num.max(0i64,c.value).to_u64(), viewport: c.step.to_u64() }
+            let sb = if c.has(F_HORIZONTAL) { batatui.Scrollbar { orientation: .HorizontalBottom, begin: batatui.plain("◄"), end: batatui.plain("►"), track: batatui.plain("═") } } else { batatui.Scrollbar {} }
+            sb.render(r,mut b,st)
+        }
+        .Log | .Terminal => {
+            let title = if c.kind == .Terminal { if c.text2.is_empty() { "Terminal" } else { c.text2.clone() } } else { c.text.clone() }
+            let inner = frame(mut b,r,title,c.style,focused,t)
+            let lines: Vec<str> = []
+            if c.kind == .Terminal && !c.text.is_empty() { lines.push("$ ${c.text}") }
+            for it in c.items { lines.push(it.clone()) }
+            let n = lines.len()
+            let top = if c.scroll == NONE || c.scroll+inner.h > n { batatui.sub(n,inner.h) } else { c.scroll }
+            for k in 0..inner.h {
+                if top+k >= n { break }
+                let ln = lines[top+k]
+                let st = if c.kind == .Terminal { batatui.fg(if ln.starts_with("$ ") { t.ok } else { t.text }) } else { batatui.fg(level_color(ln,t)) }
+                let _ = put(mut b,inner.x,inner.y+k,inner.w,ln,st)
+            }
+            if n > inner.h {
+                let st = batatui.ScrollbarState { length: n-inner.h+1, position: top, viewport: inner.h }
+                batatui.Scrollbar { begin: batatui.plain(""), end: batatui.plain(""), track: batatui.plain("│") }.render(batatui.rect(r.right()-1,r.y+1,1,batatui.sub(r.h,2)),mut b,st)
+            }
+        }
+        .MessageList => { draw_messages(c,r,focused,t,mut b) }
+        .Markdown => {
+            let inner = frame(mut b,r,c.text2,c.style,focused,t)
+            batatui.Paragraph { content: markdown(c.text,t), style: batatui.fg(t.text), wrap: true, scroll_y: c.scroll }.render(inner,mut b)
+        }
+        .BigText => { draw_big(c.text,r,c.style,color_of(c.color,t.accent),mut b) }
+        .QrCode => { draw_qr(c.text,r,mut b) }
+        .Image => { draw_image(c,r,t,mut b) }
+        .Link => {
+            let n = put(mut b,r.x,r.y,r.w,c.text,batatui.Style { fg: if focused { t.accent } else { t.info }, add: batatui.UNDERLINED })
+            for x in r.x..r.x+n { let k = b.index(x,r.y); b.cells[k].link = c.text2.clone() }
+        }
+        .StatusDot => {
+            let col = match c.style { "Warn" | "Warning" => t.warn, "Error" | "Down" => t.err, "Off" => t.muted, "Busy" => t.info, _ => t.ok }
+            let x = r.x+put(mut b,r.x,r.y,r.w,"● ",batatui.fg(col))
+            let _ = put(mut b,x,r.y,r.right()-x,c.text,text_st)
+        }
+        .AlarmBanner => {
+            let bg = match c.style { "Info" => t.info, "Warning" => t.warn, _ => t.err }
+            let st = if c.checked { batatui.Style { fg: t.muted, bg: t.surface } } else { batatui.Style { fg: hex(0xffffff), bg, add: batatui.BOLD } }
+            if !c.checked && c.style != "Info" && c.style != "Warning" { st.add |= batatui.SLOW_BLINK }
+            if focused { st.add |= batatui.REVERSED }
+            fill(mut b,r,st)
+            let msg = if c.checked { " ✓ ${c.text}  (acknowledged)" } else { " ⚠ ${c.text}" }
+            let _ = put(mut b,r.x,r.y+batatui.sub(r.h,1)/2,r.w,msg,st)
+        }
+        .PopupMenu | .ConfirmDialog | .InputDialog | .CommandPalette | .Toast | .Shortcuts | .Timer => {}
+    }
+    .None
+}
+
+// ---------------------------------------------------------------------------------- inputs
+/// The text a mask shows: 9 = digit, A = letter, * = anything; other mask characters are literal.
+pub fn mask_text(mask: str, entered: str) -> (str,u64) {
+    let out = ""
+    let k: u64 = 0
+    let caret_col: u64 = 0
+    let placed: u64 = 0
+    let total = std.text.grapheme_count(entered)
+    let ents: Vec<str> = []
+    let i: u64 = 0
+    while i < entered.len() { let e = std.text.next_grapheme(entered,i); ents.push(entered[i..e].clone()); i = e }
+    let found = false
+    for ch in mask.chars() {
+        let s = ""
+        std.text.push_char(mut s,std.text.Char(ch))
+        if s == "9" || s == "A" || s == "*" {
+            if placed == total && !found { caret_col = k; found = true }
+            if placed < total { out.push(ents[placed]); placed += 1 } else { out.push("_") }
+        } else { out.push(s) }
+        k += 1
+    }
+    if !found { caret_col = k }
+    (out,caret_col)
+}
+priv fn draw_field(c: Control, r: batatui.Rect, focused: bool, t: Theme, mut b: batatui.Buffer) -> Option<(u64,u64)> {
+    let st = if !c.enabled { batatui.Style { fg: t.muted, bg: t.field } } else if focused { batatui.Style { fg: t.text, bg: t.field, add: batatui.BOLD } } else { t.input() }
+    let row = r.row(0)
+    fill(mut b,row,st)
+    if focused && row.w > 0 { b.set(row.x,row.y,"▌",batatui.Style { fg: t.accent, bg: t.field }) }
+    let shown = ""
+    let caret_col: u64 = 0
+    match c.kind {
+        .MaskedEdit => { let (s,cc) = mask_text(c.text2,c.text); shown = s; caret_col = cc }
+        .NumberEdit => {
+            shown = if focused && !c.filter.is_empty() { c.filter.clone() } else { fmt_fixed(if c.values.is_empty() { 0.0 } else { c.values[0] },c.value.to_u64()) }
+            caret_col = batatui.width(shown)
+        }
+        .DateEdit => { shown = c.text.clone() }
+        _ => {
+            shown = if c.has(F_PASSWORD) { batatui.masked(c.text,"•") } else { c.text.clone() }
+            caret_col = batatui.width(if c.has(F_PASSWORD) { batatui.masked(c.text[0..c.caret].clone(),"•") } else { c.text[0..c.caret].clone() })
+        }
+    }
+    let room = batatui.sub(row.w,if c.kind == .NumberEdit || c.kind == .DateEdit { 4 } else { 2 })
+    let scroll = batatui.sub(caret_col+1,room)
+    if shown.is_empty() && c.kind == .Edit && !c.text2.is_empty() {
+        let _ = put(mut b,row.x+1,row.y,room,c.text2,batatui.Style { fg: t.muted, bg: t.field, add: batatui.ITALIC })
+    } else if c.kind == .DateEdit {
+        let parts = shown.split("-")
+        let x = row.x+1
+        for k in 0..parts.len() {
+            if k > 0 { x += put(mut b,x,row.y,1,"-",st) }
+            let pst = if focused && c.sub == k { t.focus() } else { st }
+            x += put(mut b,x,row.y,batatui.sub(row.right(),x),parts[k],pst)
+        }
+    } else {
+        let _ = put(mut b,row.x+1,row.y,room,cols(shown,scroll,room),st)
+    }
+    if c.kind == .NumberEdit { let _ = put(mut b,row.right()-3,row.y,3,"▲▼ ",batatui.Style { fg: t.muted, bg: t.field }) }
+    if c.kind == .DateEdit { let _ = put(mut b,row.right()-3,row.y,3,"▾▴ ",batatui.Style { fg: t.muted, bg: t.field }) }
+    if focused && c.kind != .DateEdit { return .Some((row.x+1+caret_col-scroll,row.y)) }
+    .None
+}
+/// A memo's text split into display rows (wrapped at `w` columns when wrapping): (row text, byte start).
+pub fn memo_rows(s: str, w: u64, wrap: bool) -> Vec<(str,u64)> {
+    let out: Vec<(str,u64)> = []
+    let start: u64 = 0
+    let i: u64 = 0
+    let col: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == 10 {
+            out.push((s[start..i].clone(),start))
+            i += 1
+            start = i
+            col = 0
+            continue
+        }
+        let e = std.text.next_grapheme(s,i)
+        let gw = batatui.width(s[i..e].clone())
+        if wrap && w > 0 && col+gw > w {
+            out.push((s[start..i].clone(),start))
+            start = i
+            col = 0
+        }
+        col += gw
+        i = e
+    }
+    out.push((s[start..s.len()].clone(),start))
+    out
+}
+/// The display row and column of byte offset `caret`.
+pub fn memo_caret(rows: Vec<(str,u64)>, caret: u64) -> (u64,u64) {
+    let row: u64 = 0
+    for k in 0..rows.len() {
+        let (_,start) = rows[k].clone()
+        if start <= caret { row = k }
+    }
+    let (text,start) = rows[row].clone()
+    let upto = std.num.min(batatui.sub(caret,start),text.len())
+    (row,batatui.width(text[0..upto].clone()))
+}
+priv fn draw_memo(c: Control, r: batatui.Rect, focused: bool, t: Theme, mut b: batatui.Buffer) -> Option<(u64,u64)> {
+    let inner = frame(mut b,r,c.text2,c.style,focused,t)
+    if inner.empty() { return .None }
+    let rows = memo_rows(c.text,inner.w,c.has(F_WRAP))
+    let (crow,ccol) = memo_caret(rows,c.caret)
+    let top = if crow < c.scroll { crow } else if crow >= c.scroll+inner.h { crow+1-inner.h } else { c.scroll }
+    let st = if c.enabled { batatui.fg(t.text) } else { batatui.fg(t.muted) }
+    for k in 0..inner.h {
+        if top+k >= rows.len() { break }
+        let (line,_) = rows[top+k].clone()
+        let _ = put(mut b,inner.x,inner.y+k,inner.w,line,st)
+    }
+    if focused && !c.has(F_READONLY) { return .Some((inner.x+std.num.min(ccol,batatui.sub(inner.w,1)),inner.y+crow-top)) }
+    .None
+}
+
+// ---------------------------------------------------------------------------------- data
+/// "Name:16" -> ("Name", 16); a column without a width gets 12.
+pub fn column_spec(s: str) -> (str,u64) {
+    let parts = s.split(":")
+    let w = if parts.len() > 1 { std.num.parse_u64(parts[1].trim()) ?? 12 } else { 12 }
+    (parts[0].trim(),w)
+}
+priv fn draw_table(c: Control, r: batatui.Rect, focused: bool, t: Theme, mut b: batatui.Buffer) {
+    let inner = frame(mut b,r,c.text,c.style,focused,t)
+    let widths: Vec<batatui.Constraint> = []
+    let head = batatui.Row { style: batatui.Style { fg: t.accent, add: batatui.BOLD }, bottom: 0 }
+    let signed: Vec<bool> = []
+    for k in 0..c.columns.len() {
+        let (name,w) = column_spec(c.columns[k])
+        widths.push(.Length(w))
+        let mark = if c.kind == .DataGrid && c.value == k.to_i64() { if c.has(F_DESC) { " ▼" } else { " ▲" } } else { "" }
+        head.cells.push(batatui.TableCell { content: batatui.text("$name$mark") })
+        signed.push(c.kind == .DataGrid && (c.text2.contains(name) && !name.is_empty()))
+    }
+    let rows: Vec<batatui.Row> = []
+    for it in c.items {
+        let row = batatui.Row {}
+        let cells = it.split("|")
+        for k in 0..cells.len() {
+            let v = cells[k].trim()
+            let tx = batatui.text(v)
+            if k < signed.len() && signed[k] {
+                if v.starts_with("+") { tx.style = batatui.fg(t.ok) } else if v.starts_with("-") { tx.style = batatui.fg(t.err) }
+            }
+            row.cells.push(batatui.TableCell { content: tx })
+        }
+        rows.push(row)
+    }
+    let sel = batatui.Selection { selected: if c.index >= 0 { .Some(c.index.to_u64()) } else { .None }, offset: c.scroll }
+    batatui.Table { rows, widths, header: .Some(head), style: batatui.fg(t.text), row_highlight: list_style(t,focused),
+        symbol: batatui.plain("› "), spacing: .Always }.render(inner,mut b,mut sel)
+}
+/// The items a tree shows (parents expanded), as item indices.
+pub fn tree_visible(c: Control) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let hide_below: u64 = NONE
+    for k in 0..c.items.len() {
+        let d = tree_depth(c.items[k])
+        if hide_below != NONE {
+            if d > hide_below { continue }
+            hide_below = NONE
+        }
+        out.push(k)
+        let open = k >= c.marks.len() || c.marks[k]
+        if !open && tree_has_children(c,k) { hide_below = d }
+    }
+    out
+}
+pub fn tree_has_children(c: Control, k: u64) -> bool {
+    k+1 < c.items.len() && tree_depth(c.items[k+1]) > tree_depth(c.items[k])
+}
+priv fn draw_tree(c: Control, r: batatui.Rect, focused: bool, t: Theme, mut b: batatui.Buffer) {
+    let inner = frame(mut b,r,c.text,c.style,focused,t)
+    let vis = tree_visible(c)
+    let rows: Vec<batatui.Text> = []
+    let sel_row: Option<u64> = .None
+    for n in 0..vis.len() {
+        let k = vis[n]
+        if c.index == k.to_i64() { sel_row = .Some(n) }
+        let open = k >= c.marks.len() || c.marks[k]
+        let icon = if tree_has_children(c,k) { if open { "▾ " } else { "▸ " } } else { "  " }
+        let folder = c.items[k].trim().starts_with("folder:") || tree_has_children(c,k)
+        let ln = batatui.rich([batatui.plain(batatui.repeat("  ",tree_depth(c.items[k]))),batatui.span(icon,batatui.fg(t.muted)),
+            batatui.span(tree_label(c.items[k]),if folder { batatui.Style { fg: t.info, add: batatui.BOLD } } else { batatui.fg(t.text) })])
+        rows.push(batatui.Text { lines: [ln] })
+    }
+    let sel = batatui.Selection { selected: sel_row, offset: c.scroll }
+    batatui.List { items: rows, highlight: list_style(t,focused) }.render(inner,mut b,mut sel)
+}
+priv fn draw_messages(c: Control, r: batatui.Rect, focused: bool, t: Theme, mut b: batatui.Buffer) {
+    let inner = frame(mut b,r,c.text,c.style,focused,t)
+    let rows: Vec<batatui.Text> = []
+    let fw = std.num.min(18,inner.w/4)
+    let dw: u64 = 7
+    for it in c.items {
+        let p = it.split("|")
+        let from = if p.len() > 0 { p[0].trim() } else { "" }
+        let subj = if p.len() > 1 { p[1].trim() } else { "" }
+        let date = if p.len() > 2 { p[2].trim() } else { "" }
+        let flags = if p.len() > 3 { p[3].trim() } else { "" }
+        let unread = flags.contains("u")
+        let st = if unread { batatui.Style { fg: t.text, add: batatui.BOLD } } else if c.has(F_DIM_READ) { batatui.fg(t.muted) } else { batatui.fg(t.text) }
+        let dot = if unread { batatui.span("● ",batatui.fg(t.info)) } else if flags.contains("s") { batatui.span("★ ",batatui.fg(t.warn)) } else { batatui.plain("  ") }
+        let sw = batatui.sub(inner.w,fw+dw+6)
+        rows.push(batatui.Text { lines: [batatui.rich([dot,batatui.span(pad_to(cols(from,0,fw),fw+1),st),
+            batatui.span(pad_to(cols(subj,0,sw),sw+1),st),batatui.span(date,batatui.fg(t.muted))])] })
+    }
+    let sel = batatui.Selection { selected: if c.index >= 0 { .Some(c.index.to_u64()) } else { .None }, offset: c.scroll }
+    batatui.List { items: rows, highlight: list_style(t,focused) }.render(inner,mut b,mut sel)
+}
+
+// ---------------------------------------------------------------------------------- charts
+/// "Mon:4" -> ("Mon", 4.0).
+pub fn label_value(s: str) -> (str,f64) {
+    let at = s.find(":") ?? s.len()
+    if at >= s.len() { return ("",std.num.parse_f64(s.trim()) ?? 0.0) }
+    (s[0..at].trim(),std.num.parse_f64(s[at+1..s.len()].clone().trim()) ?? 0.0)
+}
+priv fn draw_bars(c: Control, r: batatui.Rect, t: Theme, mut b: batatui.Buffer) {
+    let inner = frame(mut b,r,c.text2,c.style,false,t)
+    let group = batatui.BarGroup {}
+    for k in 0..c.items.len() {
+        let (label,v) = label_value(c.items[k])
+        group.bars.push(batatui.Bar { value: std.num.max(0.0f64,v).round().to_u64(), label: label.clone(),
+            style: batatui.fg(if c.color.is_empty() { series_color(t,k) } else { color_of(c.color,t.accent) }),
+            value_style: batatui.Style { fg: t.bg, bg: if c.color.is_empty() { series_color(t,k) } else { color_of(c.color,t.accent) }, add: batatui.BOLD } })
+    }
+    batatui.BarChart { groups: [group], direction: if c.has(F_HORIZONTAL) { .Horizontal } else { .Vertical },
+        bar_width: std.num.max(1i64,c.value).to_u64(), bar_gap: c.step.to_u64(), label_style: batatui.fg(t.muted),
+        maximum: if c.max > 0 { .Some(c.max.to_u64()) } else { .None } }.render(inner,mut b)
+}
+/// A chart series line "CPU: 10 20 35" -> ("CPU", [10, 20, 35]).
+pub fn series_of(s: str) -> (str,Vec<f64>) {
+    let at = s.find(":") ?? s.len()
+    let name = if at < s.len() { s[0..at].trim() } else { "" }
+    let rest = if at < s.len() { s[at+1..s.len()].clone() } else { s.clone() }
+    let vals: Vec<f64> = []
+    for p in rest.replace(","," ").split(" ") {
+        if p.trim().is_empty() { continue }
+        vals.push(std.num.parse_f64(p.trim()) ?? 0.0)
+    }
+    (name,vals)
+}
+priv fn draw_chart(c: Control, r: batatui.Rect, t: Theme, mut b: batatui.Buffer) {
+    let inner = frame(mut b,r,c.text2,c.style,false,t)
+    let sets: Vec<batatui.Dataset> = []
+    let lo: f64 = 0.0
+    let hi: f64 = 1.0
+    let longest: u64 = 2
+    let first = true
+    let lines: Vec<str> = c.items.clone()
+    if !c.values.is_empty() {
+        let s = "${if lines.is_empty() { "Value" } else { "" }}:"
+        for v in c.values { s.push(" $v") }
+        if lines.is_empty() { lines.push(s) }
+    }
+    let graph: batatui.GraphType = match c.style { "Scatter" => .Scatter, "Bar" => .Bar, "Area" => .Area, _ => .Line }
+    for k in 0..lines.len() {
+        let (name,vals) = series_of(lines[k])
+        if k == 0 && !c.values.is_empty() { vals = c.values.clone() }
+        let pts: Vec<batatui.Point> = []
+        for j in 0..vals.len() {
+            pts.push(batatui.point(j.to_f64(),vals[j]))
+            if first { lo = vals[j]; hi = vals[j]; first = false }
+            if vals[j] < lo { lo = vals[j] }
+            if vals[j] > hi { hi = vals[j] }
+        }
+        longest = std.num.max(longest,vals.len())
+        sets.push(batatui.Dataset { name: if name.is_empty() { .None } else { .Some(batatui.line(name)) }, data: pts,
+            marker: .Braille, graph, style: batatui.fg(series_color(t,k)) })
+    }
+    if lo > 0.0 { lo = 0.0 }
+    if hi <= lo { hi = lo+1.0 }
+    let ax = batatui.Axis { min: 0.0, max: (longest-1).to_f64(), style: batatui.fg(t.border),
+        labels: [batatui.line("0"),batatui.line("${longest-1}")] }
+    let ay = batatui.Axis { min: lo, max: hi, style: batatui.fg(t.border),
+        labels: [batatui.line(fmt_fixed(lo,0)),batatui.line(fmt_fixed(hi,0))] }
+    batatui.Chart { x: ax, y: ay, datasets: sets, style: batatui.fg(t.muted), legend: if lines.len() > 1 || !c.values.is_empty() { .Some(.TopRight) } else { .None } }.render(inner,mut b)
+}
+priv fn draw_pie(c: Control, r: batatui.Rect, t: Theme, mut b: batatui.Buffer) {
+    let inner = frame(mut b,r,c.text2,c.style,false,t)
+    if inner.empty() { return }
+    let total: f64 = 0.0
+    let vals: Vec<f64> = []
+    let names: Vec<str> = []
+    for it in c.items { let (n,v) = label_value(it); vals.push(std.num.max(0.0f64,v)); names.push(n); total += std.num.max(0.0f64,v) }
+    let legend = !c.has(F_NO_LEGEND)
+    let lw: u64 = if legend { std.num.min(inner.w/2,22) } else { 0 }
+    let pw = batatui.sub(inner.w,lw)
+    let pie = batatui.rect(inner.x,inner.y,pw,inner.h)
+    let cv = batatui.Canvas.new(pie,batatui.Bounds { left: 0.0, right: (pw*2).to_f64(), bottom: 0.0, top: (inner.h*4).to_f64() },.Braille)
+    let cx = pw.to_f64()
+    let cy = (inner.h*2).to_f64()
+    let rad = std.num.min(cx,cy)-0.5
+    let two_pi = 6.283185307179586
+    if total > 0.0 {
+        for yy in 0..inner.h*4 {
+            for xx in 0..pw*2 {
+                let dx = xx.to_f64()+0.5-cx
+                let dy = cy-yy.to_f64()-0.5
+                let d = (dx*dx+dy*dy).sqrt()
+                if d > rad || (c.has(F_DONUT) && d < rad*0.5) { continue }
+                let a = dx.atan2(dy)
+                if a < 0.0 { a += two_pi }
+                let at = a/two_pi*total
+                let acc: f64 = 0.0
+                let slice: u64 = 0
+                for k in 0..vals.len() { acc += vals[k]; if at <= acc { slice = k; break } }
+                cv.dot(batatui.point(xx.to_f64()+0.5,(inner.h*4).to_f64()-yy.to_f64()-0.5),series_color(t,slice))
+            }
+        }
+    }
+    cv.finish(mut b)
+    if legend {
+        for k in 0..std.num.min(names.len(),inner.h) {
+            let pct = if total > 0.0 { (vals[k]/total*100.0).round().to_u64() } else { 0 }
+            let x = inner.x+pw+put(mut b,inner.x+pw,inner.y+k,lw,"■ ",batatui.fg(series_color(t,k)))
+            let _ = put(mut b,x,inner.y+k,batatui.sub(inner.right(),x),"${names[k]} $pct%",batatui.fg(t.text))
+        }
+    }
+}
+priv fn num_at(p: Vec<str>, k: u64) -> f64 { if k < p.len() { std.num.parse_f64(p[k]) ?? 0.0 } else { 0.0 } }
+/// Canvas shapes, one a line, in a 0..100 world: "rect x y w h color", "line x1 y1 x2 y2 color",
+/// "circle x y r color", "point x y color", "label x y text".
+priv fn draw_canvas(c: Control, r: batatui.Rect, t: Theme, mut b: batatui.Buffer) {
+    let inner = frame(mut b,r,c.text2,c.style,false,t)
+    if inner.empty() { return }
+    let cv = batatui.Canvas.new(inner,batatui.Bounds { left: 0.0, right: 100.0, bottom: 0.0, top: 100.0 },.Braille)
+    for ln in c.items {
+        let p: Vec<str> = []
+        for w in ln.trim().split(" ") { if !w.is_empty() { p.push(w.clone()) } }
+        if p.is_empty() { continue }
+        match p[0] {
+            "rect" => cv.rectangle(batatui.point(num_at(p,1),num_at(p,2)),num_at(p,3),num_at(p,4),color_of(if p.len() > 5 { p[5].clone() } else { "" },t.text))
+            "line" => cv.segment(batatui.point(num_at(p,1),num_at(p,2)),batatui.point(num_at(p,3),num_at(p,4)),color_of(if p.len() > 5 { p[5].clone() } else { "" },t.text),.None)
+            "circle" => cv.circle(batatui.point(num_at(p,1),num_at(p,2)),num_at(p,3),color_of(if p.len() > 4 { p[4].clone() } else { "" },t.text))
+            "point" => cv.dot(batatui.point(num_at(p,1),num_at(p,2)),color_of(if p.len() > 3 { p[3].clone() } else { "" },t.text))
+            "label" => {
+                let words: Vec<str> = []
+                for k in 3..p.len() { words.push(p[k].clone()) }
+                cv.print(batatui.point(num_at(p,1),num_at(p,2)),batatui.Line { spans: [batatui.span(std.text.join(words," "),batatui.fg(t.text))] })
+            }
+            _ => {}
+        }
+    }
+    cv.finish(mut b)
+}
+
+// ---------------------------------------------------------------------------------- dates
+pub fn days_from_ymd(y0: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y0-1 } else { y0 }
+    let era = (if y >= 0 { y } else { y-399 })/400
+    let yoe = y-era*400
+    let mp = (m+9)%12
+    let doy = (153*mp+2)/5+d-1
+    let doe = yoe*365+yoe/4-yoe/100+doy
+    era*146097+doe-719468
+}
+pub fn month_days(y: i64, m: i64) -> i64 {
+    if m == 2 { return if (y%4 == 0 && y%100 != 0) || y%400 == 0 { 29 } else { 28 } }
+    if m == 4 || m == 6 || m == 9 || m == 11 { 30 } else { 31 }
+}
+/// "2026-12-24" -> (2026, 12, 24); "" or a bad date -> today (from `now`, wall-clock ns).
+pub fn parse_date(s: str, now: u64) -> (i64,i64,i64) {
+    let p = s.trim().split("-")
+    if p.len() == 3 {
+        let y = std.num.parse_i64(p[0]) ?? 0
+        let m = std.num.parse_i64(p[1]) ?? 0
+        let d = std.num.parse_i64(p[2]) ?? 0
+        if y > 0 && m >= 1 && m <= 12 && d >= 1 && d <= month_days(y,m) { return (y,m,d) }
+    }
+    let dt = std.time.civil_from_days((now/86400000000000).to_i64())
+    (dt.year.to_i64(),dt.month.to_i64(),dt.day.to_i64())
+}
+pub fn date_text(y: i64, m: i64, d: i64) -> str {
+    let mm = if m < 10 { "0$m" } else { "$m" }
+    let dd = if d < 10 { "0$d" } else { "$d" }
+    "$y-$mm-$dd"
+}
+/// Moves a date by `days`.
+pub fn add_days(s: str, days: i64, now: u64) -> str {
+    let (y,m,d) = parse_date(s,now)
+    let dt = std.time.civil_from_days(days_from_ymd(y,m,d)+days)
+    date_text(dt.year.to_i64(),dt.month.to_i64(),dt.day.to_i64())
+}
+priv fn draw_calendar(c: Control, r: batatui.Rect, focused: bool, t: Theme, now: u64, mut b: batatui.Buffer) {
+    let inner = frame(mut b,r,c.text2,c.style,focused,t)
+    let (y,m,d) = parse_date(c.text,now)
+    let date = std.time.civil_from_days(days_from_ymd(y,m,d))
+    let ev = batatui.CalendarEventStore {}
+    ev.add(date,if focused { t.focus() } else { t.selected() })
+    let today_n = (now/86400000000000).to_i64()
+    if now > 0 && today_n != days_from_ymd(y,m,d) { ev.add(std.time.civil_from_days(today_n),batatui.Style { fg: t.accent, add: batatui.BOLD | batatui.UNDERLINED }) }
+    batatui.Monthly { date, events: ev, style: batatui.fg(t.text), month_header: .Some(batatui.Style { fg: t.accent, add: batatui.BOLD }),
+        weekdays: .Some(batatui.fg(t.muted)), surrounding: if c.checked { .Some(batatui.fg(t.border)) } else { .None } }.render(inner,mut b)
+}
+
+// ---------------------------------------------------------------------------------- markdown
+priv fn md_inline(s: str, base: batatui.Style, t: Theme) -> Vec<batatui.Span> {
+    let out: Vec<batatui.Span> = []
+    let cur = ""
+    let bold = false
+    let ital = false
+    let code = false
+    let i: u64 = 0
+    while i < s.len() {
+        let two_star = i+1 < s.len() && s.byte(i) == 42 && s.byte(i+1) == 42
+        let ch = s.byte(i)
+        if !code && two_star {
+            if !cur.is_empty() { out.push(batatui.span(cur,md_style(base,bold,ital,code,t))); cur = "" }
+            bold = !bold
+            i += 2
+            continue
+        }
+        if (!code && (ch == 42 || ch == 95)) || ch == 96 {
+            if !cur.is_empty() { out.push(batatui.span(cur,md_style(base,bold,ital,code,t))); cur = "" }
+            if ch == 96 { code = !code } else { ital = !ital }
+            i += 1
+            continue
+        }
+        let e = std.text.next_grapheme(s,i)
+        cur.push(s[i..e].clone())
+        i = e
+    }
+    if !cur.is_empty() { out.push(batatui.span(cur,md_style(base,bold,ital,code,t))) }
+    out
+}
+priv fn md_style(base: batatui.Style, bold: bool, ital: bool, code: bool, t: Theme) -> batatui.Style {
+    let st = base
+    if bold { st.add |= batatui.BOLD }
+    if ital { st.add |= batatui.ITALIC }
+    if code { st.fg = t.warn; st.bg = t.field }
+    st
+}
+/// Markdown (headings, lists, quotes, code blocks, **bold**, *italic*, `code`) as styled text.
+pub fn markdown(s: str, t: Theme) -> batatui.Text {
+    let out = batatui.Text {}
+    let fence = false
+    for raw in s.split("\n") {
+        let ln = raw.clone()
+        if ln.trim().starts_with("```") { fence = !fence; continue }
+        if fence { out.lines.push(batatui.Line { spans: [batatui.span("  $ln",batatui.Style { fg: t.warn, bg: t.field })] }); continue }
+        if ln.starts_with("# ") {
+            out.lines.push(batatui.Line { spans: [batatui.span(ln[2..ln.len()].clone(),batatui.Style { fg: t.accent, add: batatui.BOLD | batatui.UNDERLINED })] })
+        } else if ln.starts_with("## ") || ln.starts_with("### ") {
+            let at = ln.find(" ") ?? 0
+            out.lines.push(batatui.Line { spans: [batatui.span(ln[at+1..ln.len()].clone(),batatui.Style { fg: t.info, add: batatui.BOLD })] })
+        } else if ln.trim().starts_with("- ") || ln.trim().starts_with("* ") {
+            let body = ln.trim()
+            let spans = md_inline(body[2..body.len()].clone(),batatui.fg(t.text),t)
+            let line = batatui.Line { spans: [batatui.span("${batatui.repeat(" ",batatui.sub(ln.len(),body.len()))}  • ",batatui.fg(t.accent))] }
+            for sp in move spans { line.spans.push(sp) }
+            out.lines.push(line)
+        } else if ln.starts_with("> ") {
+            let line = batatui.Line { spans: [batatui.span("▌ ",batatui.fg(t.border))] }
+            for sp in md_inline(ln[2..ln.len()].clone(),batatui.Style { fg: t.muted, add: batatui.ITALIC },t) { line.spans.push(sp.clone()) }
+            out.lines.push(line)
+        } else {
+            out.lines.push(batatui.Line { spans: md_inline(ln,batatui.fg(t.text),t) })
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------- pictures
+/// A 3x5 pixel font: 15 characters a glyph, row by row ('#' on).
+pub fn glyph(ch: str) -> str {
+    match ch {
+        "0" => "####.##.##.####", "1" => ".#.##..#..#.###", "2" => "###..#####..###", "3" => "###..####..####",
+        "4" => "#.##.####..#..#", "5" => "####..###..####", "6" => "####..####.####", "7" => "###..#..#..#..#",
+        "8" => "####.#####.####", "9" => "####.####..####", "A" => ".#.#.####.##.#", "B" => "##.#.###.#.###.",
+        "C" => ".###..#..#...##", "D" => "##.#.##.##.###.", "E" => "####..##.#..###", "F" => "####..##.#..#..",
+        "G" => ".###..#.##.#.##", "H" => "#.##.####.##.##", "I" => "###.#..#..#.###", "J" => "..#..#..##.#.#.",
+        "K" => "#.##.###.#.##.#", "L" => "#..#..#..#..###", "M" => "#.#######.##.##", "N" => "##.#.##.##.##.#",
+        "O" => ".#.#.##.##.#.#.", "P" => "##.#.###.#..#..", "Q" => ".#.#.##.###..##", "R" => "##.#.###.#.##.#",
+        "S" => ".###...#...###.", "T" => "###.#..#..#..#.", "U" => "#.##.##.##.####", "V" => "#.##.##.##.#.#.",
+        "W" => "#.##.#######.##", "X" => "#.##.#.#.#.##.#", "Y" => "#.##.#.#..#..#.", "Z" => "###..#.#.#..###",
+        ":" => "....#.....#....", "." => "............#..", "-" => "......###......", "%" => "#.#..#.#.#..#.#",
+        "/" => "..#..#.#.#..#..", "!" => ".#..#..#.....#.", "?" => "##...#.#.....#.", "+" => "....#.###.#....",
+        _ => "..............."
+    }
+}
+priv fn upper(ch: str) -> str {
+    if ch.len() == 1 && ch.byte(0) >= 97 && ch.byte(0) <= 122 {
+        let out = ""
+        std.text.push_char(mut out,std.text.Char((ch.byte(0)-32).to_u32()))
+        return out
+    }
+    ch.clone()
+}
+priv fn lit(g: str, x: u64, y: u64) -> bool { y < 5 && x < 3 && g.byte(y*3+x) == 35 }
+/// Big text: half-block glyphs 3 cells wide and 3 rows tall ("Large": full blocks, 6 x 5).
+pub fn draw_big(s: str, r: batatui.Rect, style: str, color: batatui.Color, mut b: batatui.Buffer) {
+    let large = style == "Large"
+    let st = batatui.fg(color)
+    let x = r.x
+    let i: u64 = 0
+    while i < s.len() {
+        let e = std.text.next_grapheme(s,i)
+        let g = glyph(upper(s[i..e].clone()))
+        i = e
+        if large {
+            for yy in 0..5 { for xx in 0..3 { if lit(g,xx,yy) { b.set(x+xx*2,r.y+yy,"█",st); b.set(x+xx*2+1,r.y+yy,"█",st) } } }
+            x += 8
+        } else {
+            for row in 0..3 {
+                for xx in 0..3 {
+                    let top = lit(g,xx,row*2)
+                    let bot = lit(g,xx,row*2+1)
+                    let sym = if top && bot { "█" } else if top { "▀" } else if bot { "▄" } else { " " }
+                    if sym != " " { b.set(x+xx,r.y+row,sym,st) }
+                }
+            }
+            x += 4
+        }
+        if x >= r.right() { break }
+    }
+}
+priv fn hexval(s: str, at: u64) -> u64 {
+    let v: u64 = 0
+    for k in at..at+6 {
+        if k >= s.len() { return v }
+        let c = s.byte(k).to_u64()
+        v = v*16+(if c >= 97 { c-87 } else if c >= 65 { c-55 } else { c-48 })
+    }
+    v
+}
+/// An image as true-colour half blocks: `pixels` is "W H rrggbb..." (W x 2H pixels; Bloodwork writes it from
+/// the picture at design time). Without pixels: a placeholder with the path.
+priv fn draw_image(c: Control, r: batatui.Rect, t: Theme, mut b: batatui.Buffer) {
+    let head = c.pixels.split(" ")
+    if head.len() >= 3 {
+        let w = std.num.parse_u64(head[0]) ?? 0
+        let h = std.num.parse_u64(head[1]) ?? 0
+        let data = head[2]
+        for yy in 0..std.num.min(r.h,h/2) {
+            for xx in 0..std.num.min(r.w,w) {
+                let top = hexval(data,((yy*2)*w+xx)*6)
+                let bot = hexval(data,((yy*2+1)*w+xx)*6)
+                b.set(r.x+xx,r.y+yy,"▀",batatui.Style { fg: hex(top), bg: hex(bot) })
+            }
+        }
+        return
+    }
+    let inner = frame(mut b,r,"Image",c.style,false,t)
+    b.label(inner.row(inner.h/2),"🖼 ${c.text}",.Center,batatui.fg(t.muted))
+}
+/// A QR code (byte mode, error correction L, versions 1-5: up to 106 bytes) in half blocks with a quiet zone.
+pub fn draw_qr(s: str, r: batatui.Rect, mut b: batatui.Buffer) {
+    let m = qr_matrix(s)
+    let n = qr_size(m)
+    if n == 0 {
+        let _ = put(mut b,r.x,r.y,r.w,"QR: text too long",batatui.fg(.Red))
+        return
+    }
+    let q: u64 = 2
+    let total = n+2*q
+    for row in 0..(total+1)/2 {
+        if row >= r.h { break }
+        for col in 0..total {
+            if col >= r.w { break }
+            let top = qr_dark(m,n,col,row*2,q)
+            let bot = qr_dark(m,n,col,row*2+1,q)
+            let fgc = if top { batatui.Color.Black } else { batatui.Color.White }
+            let bgc = if bot { batatui.Color.Black } else { batatui.Color.White }
+            b.set(r.x+col,r.y+row,"▀",batatui.Style { fg: fgc, bg: bgc })
+        }
+    }
+}
+priv fn qr_dark(m: Vec<bool>, n: u64, x: u64, y: u64, q: u64) -> bool {
+    if x < q || y < q || x >= n+q || y >= n+q { return false }
+    m[(y-q)*n+x-q]
+}
+
+// ---------------------------------------------------------------------------------- overlays
+priv fn menu_box(mut b: batatui.Buffer, x: u64, y: u64, items: Vec<str>, sel: i64, t: Theme) {
+    let w: u64 = 8
+    for it in items {
+        let parts = it.split("\t")
+        let extra: u64 = if parts.len() > 1 { batatui.width(parts[1])+2 } else { 0 }
+        let need = batatui.width(parts[0])+4+extra
+        w = std.num.max(w,need)
+    }
+    let r = batatui.rect(x,y,w,items.len()+2).intersection(b.area)
+    fill(mut b,r,batatui.Style { fg: t.text, bg: t.surface })
+    batatui.Block { kind: .Rounded, border_style: batatui.Style { fg: t.border, bg: t.surface } }.render(r,mut b)
+    for k in 0..items.len() {
+        if k+1 >= r.h { break }
+        if items[k] == "-" {
+            for xx in r.x+1..batatui.sub(r.right(),1) { b.set(xx,r.y+1+k,"─",batatui.Style { fg: t.border, bg: t.surface }) }
+            continue
+        }
+        let st = if sel == k.to_i64() { t.focus() } else { batatui.Style { fg: t.text, bg: t.surface } }
+        let label = items[k].clone()
+        let parts = label.split("\t")
+        fill(mut b,batatui.rect(r.x+1,r.y+1+k,batatui.sub(r.w,2),1),st)
+        let _ = put(mut b,r.x+2,r.y+1+k,batatui.sub(r.w,4),parts[0],st)
+        if parts.len() > 1 { b.label(batatui.rect(r.x+1,r.y+1+k,batatui.sub(r.w,3),1),parts[1],.Right,st) }
+    }
+    batatui.Shadow { style: batatui.Style { bg: hex(0x000000) }, dimmed: true }.render(r,mut b)
+}
+/// The centred rectangle of a dialog `w` x `h` on the screen.
+pub fn centered(screen: batatui.Rect, w: u64, h: u64) -> batatui.Rect { screen.centered(std.num.min(w,screen.w),std.num.min(h,screen.h)) }
+priv fn dialog_buttons(mut b: batatui.Buffer, r: batatui.Rect, y: u64, ok: str, cancel: str, sel: u64, t: Theme) {
+    let a = " $ok "
+    let c = " $cancel "
+    let total = batatui.width(a)+batatui.width(c)+4
+    let x = r.x+batatui.sub(r.w,total)/2
+    x += put(mut b,x,y,r.right()-x,"[$a]",if sel == 0 { t.focus() } else { batatui.Style { fg: t.text, bg: t.surface } })
+    x += 2
+    let _ = put(mut b,x,y,batatui.sub(r.right(),x),"[$c]",if sel == 1 { t.focus() } else { batatui.Style { fg: t.text, bg: t.surface } })
+}
+/// Command palette entries "id=Label|key" -> (id, label, key).
+pub fn command_of(s: str) -> (str,str,str) {
+    let eq = s.find("=") ?? s.len()
+    let id = s[0..eq].trim()
+    let rest = if eq < s.len() { s[eq+1..s.len()].clone() } else { id.clone() }
+    let p = rest.split("|")
+    (id,p[0].trim(),if p.len() > 1 { p[1].trim() } else { "" })
+}
+/// The commands whose label contains `filter` (any case), as indices into `items`.
+pub fn command_matches(items: Vec<str>, filter: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let f = lower(filter)
+    for k in 0..items.len() {
+        let (_,label,_) = command_of(items[k])
+        if f.is_empty() || lower(label).contains(f) { out.push(k) }
+    }
+    out
+}
+pub fn lower(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let e = std.text.next_grapheme(s,i)
+        let g = s[i..e].clone()
+        if g.len() == 1 && g.byte(0) >= 65 && g.byte(0) <= 90 {
+            std.text.push_char(mut out,std.text.Char((g.byte(0)+32).to_u32()))
+        } else { out.push(g) }
+        i = e
+    }
+    out
+}
+priv fn draw_overlay(f: Form, i: u64, mut b: batatui.Buffer) -> Option<(u64,u64)> {
+    let c = f.controls[i]
+    let t = f.theme
+    let r = f.rects[i]
+    match c.kind {
+        .ComboBox => {
+            let items: Vec<str> = c.items.clone()
+            menu_box(mut b,r.x,r.y+1,items,c.sub.to_i64(),t)
+        }
+        .MenuBar => {
+            let x = r.x+1
+            for k in 0..c.items.len() {
+                if k.to_i64() == c.index { break }
+                x += batatui.width(c.items[k])+2
+            }
+            menu_box(mut b,x,r.y+1,menu_items(c.text,std.num.max(0i64,c.index).to_u64()),c.sub.to_i64(),t)
+        }
+        .PopupMenu => { menu_box(mut b,c.x,c.y,popup_items(c.text),c.sub.to_i64(),t) }
+        .ConfirmDialog => {
+            let w = std.num.max(36,batatui.width(c.text)+6)
+            let d = centered(f.screen,w,7)
+            fill(mut b,d,batatui.Style { fg: t.text, bg: t.surface })
+            let inner = frame(mut b,d,c.text2,"Rounded",true,Theme { bg: t.surface, ..t.clone() })
+            b.label(inner.row(1),c.text,.Center,batatui.Style { fg: t.text, bg: t.surface })
+            dialog_buttons(mut b,inner,inner.y+3,if c.items.len() > 0 { c.items[0].clone() } else { "OK" },if c.items.len() > 1 { c.items[1].clone() } else { "Cancel" },c.sub,t)
+            batatui.Shadow { style: batatui.Style { bg: hex(0x000000) }, dimmed: true }.render(d,mut b)
+        }
+        .InputDialog => {
+            let w = std.num.max(40,batatui.width(c.text2)+6)
+            let d = centered(f.screen,w,8)
+            fill(mut b,d,batatui.Style { fg: t.text, bg: t.surface })
+            let inner = frame(mut b,d,c.style,"Rounded",true,Theme { bg: t.surface, ..t.clone() })
+            let _ = put(mut b,inner.x+1,inner.y,batatui.sub(inner.w,2),c.text2,batatui.Style { fg: t.text, bg: t.surface })
+            let fr = batatui.rect(inner.x+1,inner.y+1,batatui.sub(inner.w,2),1)
+            fill(mut b,fr,batatui.Style { fg: t.text, bg: t.field })
+            let shown = if c.has(F_PASSWORD) { batatui.masked(c.text,"•") } else { c.text.clone() }
+            let caret_col = batatui.width(if c.has(F_PASSWORD) { batatui.masked(c.text[0..c.caret].clone(),"•") } else { c.text[0..c.caret].clone() })
+            let room = batatui.sub(fr.w,2)
+            let scroll = batatui.sub(caret_col+1,room)
+            let _ = put(mut b,fr.x+1,fr.y,room,cols(shown,scroll,room),batatui.Style { fg: t.text, bg: t.field })
+            dialog_buttons(mut b,inner,inner.y+3,"OK","Cancel",c.sub,t)
+            batatui.Shadow { style: batatui.Style { bg: hex(0x000000) }, dimmed: true }.render(d,mut b)
+            if c.sub == 2 { return .Some((fr.x+1+caret_col-scroll,fr.y)) }
+        }
+        .CommandPalette => {
+            let w = std.num.min(60,batatui.sub(f.screen.w,4))
+            let hits = command_matches(c.items,c.filter)
+            let d = batatui.rect(f.screen.x+batatui.sub(f.screen.w,w)/2,f.screen.y+2,w,std.num.min(hits.len(),10)+3)
+            fill(mut b,d,batatui.Style { fg: t.text, bg: t.surface })
+            let inner = frame(mut b,d,c.text,"Rounded",true,Theme { bg: t.surface, ..t.clone() })
+            let x = inner.x+put(mut b,inner.x,inner.y,inner.w,"> ",batatui.Style { fg: t.accent, bg: t.surface, add: batatui.BOLD })
+            let _ = put(mut b,x,inner.y,batatui.sub(inner.right(),x),c.filter,batatui.Style { fg: t.text, bg: t.surface })
+            for k in 0..std.num.min(hits.len(),batatui.sub(inner.h,1)) {
+                let (_,label,key) = command_of(c.items[hits[k]])
+                let st = if c.sub == k { t.focus() } else { batatui.Style { fg: t.text, bg: t.surface } }
+                let row = batatui.rect(inner.x,inner.y+1+k,inner.w,1)
+                fill(mut b,row,st)
+                let _ = put(mut b,row.x+1,row.y,row.w,label,st)
+                if !key.is_empty() { b.label(batatui.rect(row.x,row.y,batatui.sub(row.w,1),1),key,.Right,if c.sub == k { st } else { batatui.Style { fg: t.muted, bg: t.surface } }) }
+            }
+            batatui.Shadow { style: batatui.Style { bg: hex(0x000000) }, dimmed: true }.render(d,mut b)
+            return .Some((x+batatui.width(c.filter),inner.y))
+        }
+        _ => {}
+    }
+    .None
+}
+priv fn draw_toasts(f: Form, mut b: batatui.Buffer) {
+    let y = batatui.sub(f.screen.bottom(),2)
+    let n = f.toasts.len()
+    for k in 0..n {
+        let msg = f.toasts[n-1-k]
+        let w = batatui.width(msg)+4
+        let r = batatui.rect(batatui.sub(f.screen.right(),w+1),batatui.sub(y,k*2),w,1)
+        let st = batatui.Style { fg: f.theme.accent_text, bg: f.theme.info, add: batatui.BOLD }
+        fill(mut b,r,st)
+        let _ = put(mut b,r.x+2,r.y,r.w,msg,st)
+    }
+}

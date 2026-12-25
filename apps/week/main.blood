@@ -1,0 +1,599 @@
+namespace week
+
+// Week: a calendar with day, week and month views, calendars you show or hide, repeating events and reminders.
+// Desktop: a sidebar (a month to pick from, the calendars, what is next), the view, and the event's editor on the
+// right. The day and week views are drawn on a canvas (a time grid): a tap on an event opens it, a tap on an
+// empty hour makes one there. Phone: the month and the chosen day's agenda; events open as pages.
+
+pub struct Week {
+    b: Book = first_book()
+    today: i64 = FALLBACK_DAY
+    /// local seconds since 1970 (0 until a clock says)
+    now: i64 = 0
+    /// the day the view is on
+    day: i64 = FALLBACK_DAY
+    /// 0 day, 1 week, 2 month
+    mode: i64 = 1
+    /// the event being edited (-1 none)
+    sel: i64 = -1
+    confirm: bool = false
+    /// reminders given (",id@day,") and the ones on the screen now (titles, a line each)
+    given: str = ","
+    alerts: str = ""
+    toast: str = ""
+    toast_age: i64 = 0
+    depth: i64 = 0
+    dir: str = ""
+    gen: i64 = 0
+}
+
+/// the hours the time grid shows, and its sizes
+const FIRST_HOUR: i64 = 6
+const LAST_HOUR: i64 = 23
+const HOUR_PX: f32 = 46.0
+const HEAD_PX: f32 = 40.0
+const GUTTER: f32 = 54.0
+
+pub fn first_book() -> Book { sample_book(FALLBACK_DAY) }
+
+impl cell.App for Week {
+    fn view(s: Self, mut ui: cell.Ui) {
+        let _k = apply_look(mut ui)
+        ui.every(30000)
+        ui.shortcut("prev", "alt+left")
+        ui.shortcut("next", "alt+right")
+        ui.shortcut("today", "mod+t")
+        ui.shortcut("new", "mod+n")
+        ui.shortcut("m0", "mod+1")
+        ui.shortcut("m1", "mod+2")
+        ui.shortcut("m2", "mod+3")
+        ui.shortcut("escape", "escape")
+        ui.shortcut("del", "mod+backspace")
+        if s.dir != "" { ui.save("${s.dir}/events.json", std.json.encode(s.b)) }
+        let bg = ui.theme.bg.clone()
+        let w = ui.w
+        ui.col(cell.Layout { grow: true, bg }) { mut ui =>
+            if w >= 820.0 { desk(s, mut ui, w) } else { phone(s, mut ui) }
+        }
+        if s.confirm { ui.dialog("confirm", true, "Delete this event?", if s.sel >= 0 && s.b.find(s.sel) >= 0 { "“${s.b.evs[s.b.find(s.sel).to_u64()].title}” goes from every day it repeats on." } else { "" }, "Cancel\nDelete") }
+        if s.toast != "" { ui.toast(s.toast, true) }
+    }
+
+    fn on(mut s: Self, e: cell.Event) { on_event(mut s, e) }
+}
+
+fn title_of_view(s: Week) -> str {
+    let (y, m, d) = civil_from_days(s.day)
+    if s.mode == 0 { return long_date(s.day) }
+    if s.mode == 2 { return "${month_name(m)} ${y}" }
+    let a = week_start(s.day)
+    let (y1, m1, d1) = civil_from_days(a)
+    let (y2, m2, d2) = civil_from_days(a + 6)
+    if m1 == m2 { "${d1} – ${d2} ${month_name(m1)} ${y1}" } else if y1 == y2 { "${d1} ${month_short(m1)} – ${d2} ${month_short(m2)} ${y2}" } else { "${d1} ${month_short(m1)} ${y1} – ${d2} ${month_short(m2)} ${y2}" }
+}
+
+fn desk(s: Week, mut ui: cell.Ui, w: f32) {
+    let lk = look_of(ui.theme.dark)
+    let editing = s.sel >= 0 && s.b.find(s.sel) >= 0
+    let side_w: f32 = 300.0
+    let edit_w: f32 = if editing && w >= 1180.0 { 330.0 } else { 0.0 }
+    ui.row(cell.Layout { grow: true }) { mut ui =>
+        ui.col(cell.Layout { width: side_w, bg: lk.side.clone(), pad: 14.0, gap: 12.0 }) { mut ui => sidebar(s, mut ui) }
+        ui.col(cell.Layout { grow: true }) { mut ui =>
+            ui.row(cell.Layout { gap: 10.0, pad: 14.0, align: "center" }) { mut ui =>
+                ui.title(title_of_view(s))
+                ui.spacer()
+                ui.button("prev", "‹")
+                ui.button("today", "Today")
+                ui.button("next", "›")
+                ui.col(cell.Layout { width: 220.0 }) { mut ui => ui.segmented("mode", "Day\nWeek\nMonth", s.mode) }
+                ui.primary("new", "+ Event")
+            }
+            ui.divider()
+            let cw = w - side_w - edit_w - 28.0
+            fresh_ids(mut ui, (s.gen % 2) * 1000)
+            if s.mode == 2 { month(s, mut ui) }
+            else if editing && edit_w == 0.0 { editor(s, mut ui) }
+            else { grid(s, mut ui, cw, if s.mode == 0 { 1 } else { 7 }) }
+        }
+        if edit_w > 0.0 {
+            ui.col(cell.Layout { width: edit_w, bg: lk.side.clone() }) { mut ui => editor(s, mut ui) }
+        }
+    }
+}
+
+fn sidebar(s: Week, mut ui: cell.Ui) {
+    let lk = look_of(ui.theme.dark)
+    ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+        ui.icon("cell:calendar", 22.0)
+        ui.style("color", lk.accent.clone())
+        ui.label("Week")
+        ui.class("font-bold text-lg")
+    }
+    ui.calendar("pick", iso(s.day))
+    section(mut ui, "Calendars")
+    for c in 0i64..4 {
+        ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+            ui.check("cal${c}", "", !s.b.hidden.contains(",${c},"))
+            ui.label("●")
+            ui.style("color", cal_colour(c, lk.dark))
+            ui.label(cal_name(c))
+        }
+    }
+    if s.alerts != "" {
+        section(mut ui, "Reminders")
+        for l in s.alerts.split("\n") { ui.alert("info", l, "") }
+        ui.button("dismiss", "Dismiss")
+    }
+    section(mut ui, "Next")
+    let shown: i64 = 0
+    ui.scroll(cell.Layout { gap: 6.0 }) { mut ui =>
+        for d in s.today..(s.today + 14) {
+            for e in s.b.on_day(d) {
+                if shown >= 6 { break }
+                if d == s.today && e.start >= 0 && s.now > 0 && e.end <= minute_of_secs(s.now) { continue }
+                shown = shown + 1
+                ui.tap_row("e${e.id}@${d}", cell.Layout { gap: 8.0, pad: 8.0, radius: 8.0, align: "center", cls: "hover:bg-[${lk.hover}]" }) { mut ui =>
+                    ui.col(cell.Layout { width: 4.0, height: 30.0, bg: cal_colour(e.cal, lk.dark), radius: 2.0 }) { mut ui => }
+                    ui.col(cell.Layout { gap: 1.0 }) { mut ui =>
+                        ui.label(e.title)
+                        ui.caption("${if d == s.today { "Today" } else if d == s.today + 1 { "Tomorrow" } else { short_date(d) }} · ${span_text(e)}")
+                    }
+                }
+            }
+        }
+        if shown == 0 { ui.caption("Nothing in the next two weeks.") }
+    }
+}
+
+/// The time grid of `days` days from the view's first day, on a canvas `cw` points wide.
+fn grid(s: Week, mut ui: cell.Ui, cw: f32, days: i64) {
+    let lk = look_of(ui.theme.dark)
+    let first = if days == 1 { s.day } else { week_start(s.day) }
+    // all-day events over the grid
+    let any = false
+    for k in 0..days { for e in s.b.on_day(first + k) { if e.start < 0 { any = true } } }
+    if any {
+        ui.row(cell.Layout { gap: 0.0, pad: 4.0 }) { mut ui =>
+            ui.col(cell.Layout { width: GUTTER - 4.0 }) { mut ui => ui.caption("all day") }
+            for k in 0..days {
+                ui.col(cell.Layout { width: (cw - GUTTER) / days.to_f32(), gap: 2.0, pad: 2.0 }) { mut ui =>
+                    for e in s.b.on_day(first + k) {
+                        if e.start >= 0 { continue }
+                        ui.tap_row("e${e.id}@${first + k}", cell.Layout { pad: 4.0, radius: 6.0, bg: cal_tint(e.cal, lk.dark) }) { mut ui =>
+                            ui.caption(e.title)
+                            ui.style("color", lk.fg.clone())
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let h = HEAD_PX + (LAST_HOUR - FIRST_HOUR).to_f32() * HOUR_PX
+    ui.scroll(cell.Layout { pad: 6.0 }) { mut ui =>
+        ui.col(cell.Layout { width: cw, height: h }) { mut ui =>
+            // the grid: hours, days and the line at the time now; the key carries the canvas's width (a tap's
+            // place is read against it: an empty slot makes an event)
+            ui.canvas("grid${cw.to_i64()}", cw, h, grid_paint(s, lk.clone(), first, days, cw, h))
+            // the events over it, side by side where they overlap: boxes pressed as one
+            let col = (cw - GUTTER) / days.to_f32()
+            for k in 0..days {
+                let d = first + k
+                let evs = Vec.new<Ev>()
+                for e in s.b.on_day(d) { if e.start >= 0 { evs.push(e.clone()) } }
+                let ls = lanes(evs)
+                for i in 0..evs.len() {
+                    let e = evs[i].clone()
+                    let (lane, n) = ls[i]
+                    let top = y_of(e.start)
+                    let bottom = y_of(if e.end > e.start { e.end } else { e.start + 30 })
+                    let lw = (col - 6.0) / n.to_f32()
+                    let x = GUTTER + col * k.to_f32() + 3.0 + lw * lane.to_f32()
+                    let sel = e.id == s.sel
+                    let bh = bottom - top - 2.0
+                    ui.tap_col("e${e.id}@${d}", cell.Layout { gap: 1.0, pad: 4.0, radius: 6.0, width: lw - 2.0, height: bh,
+                                                            bg: if sel { cal_colour(e.cal, lk.dark) } else { cal_tint(e.cal, lk.dark) } }) { mut ui =>
+                        ui.text(fit(e.title, lw), 12.0, if sel { on_cal(lk.dark) } else { lk.fg.clone() }, true)
+                        if bh > 34.0 { ui.text(hhmm(e.start), 11.0, if sel { on_cal(lk.dark) } else { lk.muted.clone() }, false) }
+                    }
+                    ui.style("position", "absolute")
+                    ui.style("left", "${x}")
+                    ui.style("top", "${top + 1.0}")
+                    ui.style("borderLeftWidth", "3")
+                    ui.style("borderLeftColor", cal_colour(e.cal, lk.dark))
+                    ui.style("overflow", "hidden")
+                }
+            }
+        }
+    }
+}
+
+fn grid_paint(s: Week, lk: Look, first: i64, days: i64, w: f32, h: f32) -> cell.Paint {
+    let p = cell.Paint.new(w, h)
+    let col = (w - GUTTER) / days.to_f32()
+    // the day heads
+    for k in 0..days {
+        let d = first + k
+        let x = GUTTER + col * k.to_f32()
+        let (_y, _m, dd) = civil_from_days(d)
+        let is_today = d == s.today
+        if is_today { p.line(x + 10.0, HEAD_PX - 7.0, x + col - 10.0, HEAD_PX - 7.0, lk.accent.clone(), 2.0) }
+        p.text(x + 10.0, 12.0, "${weekday_short(weekday(d)).upper()} ${dd}", if is_today { lk.accent.clone() } else { lk.fg.clone() }, 13.0)
+    }
+    // the hours
+    for hr in FIRST_HOUR..(LAST_HOUR + 1) {
+        let y = HEAD_PX + (hr - FIRST_HOUR).to_f32() * HOUR_PX
+        p.fill_rect(GUTTER, y, w - GUTTER, 1.0, lk.grid.clone())
+        if hr < LAST_HOUR { p.text(6.0, y - 1.0, hhmm(hr * 60), lk.muted.clone(), 11.0) }
+    }
+    for k in 0..(days + 1) {
+        let x = GUTTER + col * k.to_f32()
+        p.fill_rect(x, HEAD_PX, 1.0, h - HEAD_PX, lk.grid.clone())
+    }
+    // now
+    if s.now > 0 {
+        let today = day_of_secs(s.now)
+        if today >= first && today < first + days {
+            let y = y_of(minute_of_secs(s.now))
+            let x = GUTTER + col * (today - first).to_f32()
+            p.line(x, y, x + col, y, lk.accent.clone(), 2.0)
+            p.fill_circle(x, y, 4.0, lk.accent.clone())
+        }
+    }
+    p
+}
+
+/// Text on a selected event block (the calendar's colour): white on the light theme's deep colours, near-black on
+/// the dark theme's bright ones.
+fn on_cal(dark: bool) -> str { if dark { "#111113" } else { "#ffffff" } }
+
+fn y_of(minute: i64) -> f32 {
+    let m = if minute < FIRST_HOUR * 60 { FIRST_HOUR * 60 } else if minute > LAST_HOUR * 60 { LAST_HOUR * 60 } else { minute }
+    HEAD_PX + (m - FIRST_HOUR * 60).to_f32() / 60.0 * HOUR_PX
+}
+
+/// A title cut to fit `w` points (about 7 points a letter at 12 points).
+fn fit(t: str, w: f32) -> str {
+    let most = ((w - 12.0) / 7.0).to_i64()
+    if most < 2 { return "" }
+    if t.len().to_i64() <= most { return t.clone() }
+    let cut = most.to_u64() - 1
+    while cut > 0 && (t.byte(cut) & 192u8) == 128u8 { cut = cut - 1 }
+    "${t[0..cut]}…"
+}
+
+/// What a tap on the grid at (x, y) means: (the event's id, or -1 and the day and minute of the empty slot).
+pub fn grid_hit(s: Week, first: i64, days: i64, w: f32, x: f32, y: f32) -> (i64, i64, i64) {
+    let col = (w - GUTTER) / days.to_f32()
+    if x < GUTTER { return (-1, -1, -1) }
+    let k = ((x - GUTTER) / col).to_i64()
+    if k < 0 || k >= days { return (-1, -1, -1) }
+    let d = first + k
+    if y < HEAD_PX { return (-2, d, -1) }
+    let evs = Vec.new<Ev>()
+    for e in s.b.on_day(d) { if e.start >= 0 { evs.push(e.clone()) } }
+    let ls = lanes(evs)
+    for i in 0..evs.len() {
+        let e = evs[i].clone()
+        let (lane, n) = ls[i]
+        let top = y_of(e.start)
+        let bottom = y_of(if e.end > e.start { e.end } else { e.start + 30 })
+        let lw = (col - 6.0) / n.to_f32()
+        let x0 = GUTTER + col * k.to_f32() + 3.0 + lw * lane.to_f32()
+        if x >= x0 && x < x0 + lw && y >= top && y < bottom { return (e.id, d, e.start) }
+    }
+    let minute = FIRST_HOUR * 60 + ((y - HEAD_PX) / HOUR_PX * 2.0).to_i64() * 30
+    (-1, d, minute)
+}
+
+fn month(s: Week, mut ui: cell.Ui) {
+    let lk = look_of(ui.theme.dark)
+    let g = month_grid_start(s.day)
+    let (_y, m, _d) = civil_from_days(s.day)
+    let cell_h = (ui.h - 150.0) / 6.0
+    ui.col(cell.Layout { gap: 4.0, pad: 10.0, grow: true }) { mut ui =>
+        ui.grid(7, 4.0) { mut ui =>
+            for k in 0i64..7 { ui.caption(weekday_short(k).upper()) }
+        }
+        ui.grid(7, 4.0) { mut ui =>
+            for k in 0i64..42 {
+                let d = g + k
+                let (_y2, m2, dd) = civil_from_days(d)
+                let evs = s.b.on_day(d)
+                ui.tap_col("m${d}", cell.Layout { gap: 2.0, pad: 6.0, radius: 8.0, height: cell_h, bg: if d == s.day { lk.sel.clone() } else { lk.card.clone() }, cls: "hover:bg-[${lk.hover}]" }) { mut ui =>
+                    ui.row(cell.Layout { align: "center" }) { mut ui =>
+                        ui.label("${dd}")
+                        if d == s.today { ui.class("font-bold"); ui.style("color", lk.accent.clone()) }
+                        else if m2 != m { ui.style("color", lk.faint.clone()) }
+                    }
+                    let n: i64 = 0
+                    for e in evs {
+                        n = n + 1
+                        if n > 3 { break }
+                        ui.row(cell.Layout { gap: 4.0, align: "center" }) { mut ui =>
+                            ui.label("●")
+                            ui.style("color", cal_colour(e.cal, lk.dark))
+                            ui.style("fontSize", "9")
+                            ui.caption(if e.start < 0 { e.title } else { "${hhmm(e.start)} ${e.title}" })
+                        }
+                    }
+                    if evs.len() > 3 { ui.caption("+${evs.len() - 3} more") }
+                }
+            }
+        }
+    }
+}
+
+/// The selected event's fields.
+fn editor(s: Week, mut ui: cell.Ui) {
+    let lk = look_of(ui.theme.dark)
+    let i = s.b.find(s.sel)
+    if i < 0 { return }
+    let e = s.b.evs[i.to_u64()].clone()
+    let cals = ""
+    for c in 0i64..4 { if c > 0 { cals.push("\n") }; cals.push(cal_name(c)) }
+    fresh_ids(mut ui, 6000 + (s.gen % 2) * 1000)
+    ui.scroll(cell.Layout { gap: 10.0, pad: 16.0 }) { mut ui =>
+        ui.row(cell.Layout { align: "center", gap: 8.0 }) { mut ui =>
+            ui.label("●")
+            ui.style("color", cal_colour(e.cal, lk.dark))
+            ui.label(if e.title == "" { "New event" } else { e.title })
+            ui.class("font-bold")
+            ui.spacer()
+            ui.button("done", "Done")
+        }
+        ui.text_box("title", e.title, "Title")
+        ui.text_box("place", e.place, "Place")
+        section(mut ui, "When")
+        ui.date_picker("date", iso(e.day), "Day")
+        ui.switch("allday", "All day", e.start < 0)
+        if e.start >= 0 {
+            ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+                ui.time_field("from", hhmm(e.start))
+                ui.caption("to")
+                ui.time_field("to", hhmm(e.end))
+            }
+        }
+        section(mut ui, "Repeat")
+        ui.select("repeat", REPEATS, e.repeat)
+        section(mut ui, "Reminder")
+        ui.select("remind", REMINDS, remind_index(e.remind))
+        section(mut ui, "Calendar")
+        ui.select("cal", cals, e.cal)
+        ui.text_area("notes", e.notes, "Notes", 90.0)
+        ui.button("del", "Delete event")
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- phone
+
+fn phone(s: Week, mut ui: cell.Ui) {
+    let lk = look_of(ui.theme.dark)
+    if s.depth > 0 && s.sel >= 0 && s.b.find(s.sel) >= 0 {
+        ui.nav_stack("nav", "Week\nEvent", 1)
+        editor(s, mut ui)
+        return
+    }
+    ui.row(cell.Layout { gap: 8.0, pad: 12.0, align: "center" }) { mut ui =>
+        ui.icon("cell:calendar", 22.0)
+        ui.style("color", lk.accent.clone())
+        ui.label("Week")
+        ui.class("font-bold text-lg")
+        ui.spacer()
+        ui.button("today", "Today")
+        ui.primary("new", "+")
+    }
+    ui.scroll(cell.Layout { gap: 8.0, pad: 12.0 }) { mut ui =>
+        ui.calendar("pick", iso(s.day))
+        ui.label(long_date(s.day))
+        ui.class("font-bold")
+        let evs = s.b.on_day(s.day)
+        if evs.len() == 0 { ui.empty_state("new", "cell:calendar", "Nothing planned", "A free day. Add an event with +.", "New event") }
+        for e in evs { agenda_row(s, mut ui, e, s.day) }
+        section(mut ui, "Coming up")
+        for d in (s.day + 1)..(s.day + 8) {
+            for e in s.b.on_day(d) { agenda_row(s, mut ui, e, d) }
+        }
+    }
+}
+
+fn agenda_row(s: Week, mut ui: cell.Ui, e: Ev, d: i64) {
+    let lk = look_of(ui.theme.dark)
+    ui.tap_row("e${e.id}@${d}", cell.Layout { gap: 10.0, pad: 10.0, radius: 10.0, bg: lk.card.clone(), align: "center" }) { mut ui =>
+        ui.col(cell.Layout { width: 4.0, height: 34.0, bg: cal_colour(e.cal, lk.dark), radius: 2.0 }) { mut ui => }
+        ui.col(cell.Layout { gap: 2.0, grow: true }) { mut ui =>
+            ui.label(e.title)
+            ui.caption("${if d != s.day { "${short_date(d)} · " } else { "" }}${span_text(e)}${if e.place != "" { " · ${e.place}" } else { "" }}")
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- events
+
+fn say(mut s: Week, text: str) { s.toast = text.clone(); s.toast_age = 0 }
+
+fn remind_now(mut s: Week) {
+    if s.now <= 0 { return }
+    for r in s.b.due_reminders(s.now, s.given) {
+        let (e, d) = r.clone()
+        s.given.push("${e.id}@${d},")
+        let line = "${e.title} · ${if d == s.today { "today" } else { "tomorrow" }} ${if e.start >= 0 { hhmm(e.start) } else { "" }}"
+        s.alerts = if s.alerts == "" { line.clone() } else { "${s.alerts}\n${line}" }
+        say(mut s, "Reminder: ${line}")
+    }
+}
+
+fn on_event(mut s: Week, e: cell.Event) {
+    if e.clock() {
+        s.now = int(e.text, 0)
+        s.today = day_of_secs(s.now)
+        s.day = s.today
+        remind_now(mut s)
+        return
+    }
+    if e.ticked() {
+        if e.text != "" { s.now = int(e.text, s.now); s.today = day_of_secs(s.now) }
+        if s.toast != "" { s.toast_age = s.toast_age + 1; if s.toast_age > 0 { s.toast = "" } }
+        remind_now(mut s)
+        return
+    }
+    let step = if s.mode == 0 { 1 } else { 7 }
+    if e.pressed("prev") { s.day = if s.mode == 2 { add_months(s.day, -1) } else { s.day - step }; s.gen = s.gen + 1 }
+    if e.pressed("next") { s.day = if s.mode == 2 { add_months(s.day, 1) } else { s.day + step }; s.gen = s.gen + 1 }
+    if e.pressed("today") { s.day = s.today; s.gen = s.gen + 1 }
+    if e.chosen("mode") { s.mode = e.index; s.gen = s.gen + 1 }
+    for k in 0i64..3 { if e.pressed("m${k}") { s.mode = k; s.gen = s.gen + 1 } }
+    if e.changed("pick") { s.day = parse_iso(e.text, s.day); s.gen = s.gen + 1 }
+    for c in 0i64..4 {
+        if e.pressed("cal${c}") {
+            s.b.hidden = if s.b.hidden.contains(",${c},") { s.b.hidden.replace(",${c},", ",") } else { "${s.b.hidden}${c}," }
+        }
+    }
+    if e.pressed("dismiss") { s.alerts = "" }
+    if e.pressed("new") {
+        let start = if s.day == s.today && s.now > 0 { (minute_of_secs(s.now) / 60 + 1) * 60 } else { 600 }
+        let st = if start > 22 * 60 { 600 } else { start }
+        s.sel = s.b.add(Ev { title: "", day: s.day, start: st, end: st + 60 })
+        s.depth = 1
+        s.gen = s.gen + 1
+    }
+    if e.kind == "tap" && e.key.starts_with("grid") {
+        let days = if s.mode == 0 { 1 } else { 7 }
+        let first = if days == 1 { s.day } else { week_start(s.day) }
+        let w = int(e.key[4..e.key.len()], 800).to_f32()
+        let (id, d, minute) = grid_hit(s, first, days, w, cell.tap_x(e.text), cell.tap_y(e.text))
+        if id >= 0 { s.sel = id; s.gen = s.gen + 1 }
+        else if id == -2 { s.day = d; s.mode = 0; s.gen = s.gen + 1 }
+        else if d >= 0 {
+            s.sel = s.b.add(Ev { title: "", day: d, start: minute, end: minute + 60 })
+            s.gen = s.gen + 1
+        }
+    }
+    // a press on a listed event ("e<id>@<day>") or a month day ("m<day>")
+    if e.kind == "press" && e.key.starts_with("e") && e.key.contains("@") {
+        let at = e.key.find("@") ?? 0
+        s.sel = int(e.key[1..at], -1)
+        s.day = int(e.key[at + 1..e.key.len()], s.day)
+        s.depth = 1
+        s.gen = s.gen + 1
+    }
+    if e.kind == "press" && e.key.starts_with("m") && e.key.len() > 2 && int(e.key[1..e.key.len()], -1) >= 0 {
+        let d = int(e.key[1..e.key.len()], s.day)
+        if d == s.day { s.mode = 0 }
+        s.day = d
+        s.gen = s.gen + 1
+    }
+    if e.pressed("escape") { s.confirm = false; s.sel = -1; s.depth = 0; s.gen = s.gen + 1 }
+    if e.chosen("nav") { s.depth = 0; s.sel = -1; s.gen = s.gen + 1 }
+    // the event being edited
+    let i = s.b.find(s.sel)
+    if i < 0 { return }
+    let k = i.to_u64()
+    if e.pressed("done") {
+        if s.b.evs[k].title.trim() == "" { s.b.evs[k].title = "Untitled event" }
+        s.sel = -1
+        s.depth = 0
+        s.gen = s.gen + 1
+        return
+    }
+    if e.changed("title") { s.b.evs[k].title = e.text.clone() }
+    if e.changed("place") { s.b.evs[k].place = e.text.clone() }
+    if e.changed("notes") { s.b.evs[k].notes = e.text.clone() }
+    if e.changed("date") { s.b.evs[k].day = parse_iso(e.text, s.b.evs[k].day); s.day = s.b.evs[k].day }
+    if e.pressed("allday") {
+        if s.b.evs[k].start < 0 { s.b.evs[k].start = 540; s.b.evs[k].end = 600 } else { s.b.evs[k].start = -1; s.b.evs[k].end = -1 }
+    }
+    if e.changed("from") {
+        let len = s.b.evs[k].end - s.b.evs[k].start
+        let st = parse_hhmm(e.text, s.b.evs[k].start)
+        s.b.evs[k].start = st
+        s.b.evs[k].end = if st + len > 1439 { 1439 } else { st + len }
+    }
+    if e.changed("to") {
+        let en = parse_hhmm(e.text, s.b.evs[k].end)
+        s.b.evs[k].end = if en <= s.b.evs[k].start { s.b.evs[k].start + 15 } else { en }
+    }
+    if e.chosen("repeat") { s.b.evs[k].repeat = e.index }
+    if e.chosen("remind") && e.index >= 0 && e.index < 7 { s.b.evs[k].remind = REMIND_MINS[e.index.to_u64()] }
+    if e.chosen("cal") { s.b.evs[k].cal = e.index }
+    if e.pressed("del") { s.confirm = true }
+    if e.chosen("confirm") {
+        s.confirm = false
+        if e.index == 1 {
+            let t = s.b.evs[k].title.clone()
+            s.b.remove(s.sel)
+            s.sel = -1
+            s.depth = 0
+            s.gen = s.gen + 1
+            say(mut s, "Deleted “${t}”")
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- the desktop app
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+    provide { std.sys.SystemFs } {
+        provide { ui.WindowHost } {
+            let t = std.sys.Clock.wall()
+            let now = t.ns / 1000000000 + (try { std.sys.Clock.zone_offset(t)? } catch { _ => 0 })
+            let base = try { std.os.env("BLOODCELL_DATA")? } catch { _ => "" }
+            let home = try { std.os.env("HOME")? } catch { _ => "/tmp" }
+            let xdg = try { std.os.env("XDG_DATA_HOME")? } catch { _ => "${home}/.local/share" }
+            let dir = if base != "" { "${base}/week" } else { "${xdg}/bloodcell/week" }
+            let s = Week { dir: dir.clone(), b: sample_book(day_of_secs(now)) }
+            let text = try { std.sys.Fs.read_text("${dir}/events.json")? } catch { _ => "" }
+            if text != "" { s.b = std.json.decode<Book>(text) ?? s.b }
+            // BLOODCELL_SIZE=WxH opens the window at another size (a phone-width check: 400x820)
+            let size = (try { std.os.env("BLOODCELL_SIZE")? } catch { _ => "" }).split("x")
+            let ww = if size.len() == 2 { (std.num.parse_f64(size[0]) ?? 1280.0).to_f32() } else { 1280.0 }
+            let wh = if size.len() == 2 { (std.num.parse_f64(size[1]) ?? 820.0).to_f32() } else { 820.0 }
+            cell.run_at("Week", ww, wh, cell.Theme.system(), s, now)
+        }
+    }
+    }
+}
+
+test "the view moves by its period; a month day opens its day" {
+    let s = Week {}
+    let d = s.day
+    on_event(mut s, cell.Event { kind: "press", key: "next" })
+    assert s.day == d + 7
+    on_event(mut s, cell.Event { kind: "choose", key: "mode", index: 2 })
+    on_event(mut s, cell.Event { kind: "press", key: "prev" })
+    assert s.day == add_months(d + 7, -1)
+    on_event(mut s, cell.Event { kind: "press", key: "m${d}" })
+    on_event(mut s, cell.Event { kind: "press", key: "m${d}" })
+    assert s.day == d && s.mode == 0
+}
+
+test "a tap on the grid opens an event or makes one in the empty hour" {
+    let s = Week {}
+    let first = week_start(s.day)
+    let w: f32 = 7.0 * 100.0 + GUTTER
+    // Thursday's column (k = 3), at 10:15: the project review (10:00 - 11:30) shares the hour with the design sync
+    let (id, d, _m) = grid_hit(s, first, 7, w, GUTTER + 300.0 + 10.0, y_of(615))
+    assert d == s.day && id >= 0 && s.b.evs[s.b.find(id).to_u64()].title == "Project review"
+    let (id2, d2, m2) = grid_hit(s, first, 7, w, GUTTER + 10.0, y_of(15 * 60 + 40))
+    assert id2 == -1 && d2 == first && m2 == 15 * 60 + 30
+    let (id3, d3, _m3) = grid_hit(s, first, 7, w, GUTTER + 650.0, 10.0)
+    assert id3 == -2 && d3 == first + 6
+}
+
+test "editing times keeps the length; reminders show once" {
+    let s = Week {}
+    on_event(mut s, cell.Event { kind: "press", key: "new" })
+    let k = s.b.find(s.sel).to_u64()
+    on_event(mut s, cell.Event { kind: "change", key: "from", text: "14:00" })
+    assert s.b.evs[k].start == 840 && s.b.evs[k].end == 900
+    on_event(mut s, cell.Event { kind: "change", key: "title", text: "Call the bank" })
+    on_event(mut s, cell.Event { kind: "press", key: "done" })
+    assert s.sel == -1
+    s.now = s.today * 86400 + (840 - 10) * 60 + 5
+    on_event(mut s, cell.Event { kind: "tick" })
+    assert s.alerts.contains("Call the bank")
+    let n = s.alerts.len()
+    on_event(mut s, cell.Event { kind: "tick" })
+    assert s.alerts.len() == n
+}

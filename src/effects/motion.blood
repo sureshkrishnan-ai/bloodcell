@@ -1,0 +1,495 @@
+namespace cell
+
+// Motion: springs you can interrupt without a jump, timed animations with easing, timelines (one step after
+// another, waits, several values at once), and the motion preferences every animation goes through (calm,
+// speed, reduced motion). Pure Blood, no host services: the same numbers on every host.
+//
+// The spring maths (closed form for under-, critically and over-damped springs, settle time, overshoot) and the
+// preference rules (calm = critically damped, a speed factor on every spring and duration, reduced = arrive at
+// once) are ported from smooth's `motion` crate (MIT OR Apache-2.0, see THIRD_PARTY.md). The physical form
+// (stiffness, damping, mass) follows bone-native's springs (MIT).
+
+pub const PI: f32 = 3.14159265
+
+/// A value and how fast it moves (per second).
+@derive(Copy)
+pub struct Pose { x: f32 = 0.0, v: f32 = 0.0 }
+
+/// A spring of mass 1: `omega` is its angular frequency (rad/s), `zeta` its damping ratio (1: critically damped,
+/// no overshoot; below 1 it bounces).
+@derive(Copy)
+pub struct Spring { omega: f32 = 15.0, zeta: f32 = 1.0 }
+
+pub fn Spring.new(omega: f32, zeta: f32) -> Spring { Spring { omega: pos_or(omega, 15.0), zeta: pos_or(zeta, 1.0) } }
+
+/// A spring written as physics writes one: `stiffness` (N/m), `damping` (N·s/m) and `mass` (kg).
+/// cell.Spring.physical(170.0, 26.0, 1.0) is a smooth one; (260.0, 14.0, 1.0) bounces.
+pub fn Spring.physical(stiffness: f32, damping: f32, mass: f32) -> Spring {
+    let m = pos_or(mass, 1.0)
+    let k = pos_or(stiffness, 170.0)
+    let c = if damping >= 0.0 { damping } else { 26.0 }
+    Spring.new(std.f32.sqrt(k / m), c / (2.0 * std.f32.sqrt(k * m)))
+}
+
+/// A spring written as designers write one: it settles in about `response` seconds, `damping_ratio` 1 has no
+/// overshoot, lower bounces (0.6 a clear bounce).
+pub fn Spring.response(response: f32, damping_ratio: f32) -> Spring {
+    Spring.new(2.0 * PI / pos_or(response, 0.4), damping_ratio)
+}
+
+/// Named springs (after smooth's motion tokens): what most things use, a quick one for feedback, one with a
+/// bounce for things that land, a slow one for big surfaces.
+pub fn Spring.smooth() -> Spring { Spring { omega: 15.0, zeta: 1.0 } }
+pub fn Spring.snappy() -> Spring { Spring { omega: 24.0, zeta: 1.0 } }
+pub fn Spring.bouncy() -> Spring { Spring { omega: 18.0, zeta: 0.55 } }
+pub fn Spring.gentle() -> Spring { Spring { omega: 9.0, zeta: 0.9 } }
+pub fn Spring.follow() -> Spring { Spring { omega: 22.0, zeta: 0.82 } }
+pub fn Spring.wobbly() -> Spring { Spring { omega: 13.0, zeta: 0.4 } }
+
+fn pos_or(x: f32, d: f32) -> f32 { if std.f32.is_finite(x) && x > 0.0 { x } else { d } }
+
+/// Where a spring that started at `x0` with velocity `v0` towards `target` is after `t` seconds.
+pub fn Spring.sample(s: Spring, x0: f32, v0: f32, target: f32, t: f32) -> Pose {
+    if !(t > 0.0) { return Pose { x: x0, v: v0 } }
+    let w = s.omega.to_f64()
+    let z = s.zeta.to_f64()
+    let d = (x0 - target).to_f64()
+    let v = v0.to_f64()
+    let tt = t.to_f64()
+    let tg = target.to_f64()
+    if std.f64.abs(z - 1.0) < 0.001 {
+        let c = v + w * d
+        let e = std.f64.exp(-w * tt)
+        return Pose { x: (tg + (d + c * tt) * e).to_f32(), v: ((c - w * (d + c * tt)) * e).to_f32() }
+    }
+    if z < 1.0 {
+        let wd = w * std.f64.sqrt(1.0 - z * z)
+        let e = std.f64.exp(-z * w * tt)
+        let b = (v + z * w * d) / wd
+        let sn = std.f64.sin(wd * tt)
+        let cs = std.f64.cos(wd * tt)
+        let x = e * (d * cs + b * sn)
+        let vel = -z * w * x + e * wd * (b * cs - d * sn)
+        return Pose { x: (tg + x).to_f32(), v: vel.to_f32() }
+    }
+    let q = w * std.f64.sqrt(z * z - 1.0)
+    let r1 = -z * w + q
+    let r2 = -z * w - q
+    let c2 = (v - r1 * d) / (r2 - r1)
+    let c1 = d - c2
+    let e1 = std.f64.exp(r1 * tt)
+    let e2 = std.f64.exp(r2 * tt)
+    Pose { x: (tg + c1 * e1 + c2 * e2).to_f32(), v: (c1 * r1 * e1 + c2 * r2 * e2).to_f32() }
+}
+
+/// Seconds until the spring's envelope is within `eps` (a fraction of the distance travelled) of the target.
+pub fn Spring.settle(s: Spring, eps: f32) -> f32 {
+    let w = s.omega.to_f64()
+    let z = s.zeta.to_f64()
+    let decay = if z <= 1.0 { z * w } else { w * (z - std.f64.sqrt(z * z - 1.0)) }
+    if !(decay > 0.0) { return 10.0 }
+    let e = if eps > 0.0 && eps < 1.0 { eps.to_f64() } else { 0.0005 }
+    let t = -std.f64.ln(e) / decay
+    // critically damped springs carry a (1 + wt) factor: a little longer
+    (if z >= 0.999 && z <= 1.001 { t * 1.35 } else { t }).to_f32()
+}
+
+/// How far past the target the spring goes, as a fraction of the distance (0 when it does not).
+pub fn Spring.overshoot(s: Spring) -> f32 {
+    if s.zeta >= 1.0 { return 0.0 }
+    let z = s.zeta.to_f64()
+    std.f64.exp(-z * 3.14159265358979 / std.f64.sqrt(1.0 - z * z)).to_f32()
+}
+
+// ---------------------------------------------------------------------------------------------- easing
+
+/// Easing curves for timed animations. Bezier is CSS's cubic-bezier(x1, y1, x2, y2).
+@derive(Copy)
+pub enum Ease {
+    Linear
+    InSine
+    OutSine
+    InOutSine
+    InQuad
+    OutQuad
+    InOutQuad
+    InCubic
+    OutCubic
+    InOutCubic
+    Bezier(f32, f32, f32, f32)
+}
+
+/// CSS's `ease` (0.25, 0.1, 0.25, 1) and the "standard" curve most toolkits use.
+pub fn Ease.css() -> Ease { Ease.Bezier(0.25, 0.1, 0.25, 1.0) }
+pub fn Ease.standard() -> Ease { Ease.Bezier(0.2, 0.0, 0.0, 1.0) }
+
+/// The eased fraction at `t` (0..1; clamped).
+pub fn Ease.at(e: Ease, t_in: f32) -> f32 {
+    let t = if t_in < 0.0 { 0.0 } else if t_in > 1.0 { 1.0 } else { t_in }
+    match e {
+        .Linear => t
+        .InSine => 1.0 - std.f32.cos(t * PI / 2.0)
+        .OutSine => std.f32.sin(t * PI / 2.0)
+        .InOutSine => 0.5 - 0.5 * std.f32.cos(t * PI)
+        .InQuad => t * t
+        .OutQuad => 1.0 - (1.0 - t) * (1.0 - t)
+        .InOutQuad => if t < 0.5 { 2.0 * t * t } else { 1.0 - 2.0 * (1.0 - t) * (1.0 - t) }
+        .InCubic => t * t * t
+        .OutCubic => 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
+        .InOutCubic => if t < 0.5 { 4.0 * t * t * t } else { 1.0 - 4.0 * (1.0 - t) * (1.0 - t) * (1.0 - t) }
+        .Bezier(x1, y1, x2, y2) => bezier_at(x1, y1, x2, y2, t)
+    }
+}
+
+/// A name for an easing ("linear", "out-cubic", "in-out-sine", "bezier(0.2,0,0,1)"), as forms store it.
+pub fn Ease.parse(s: str) -> Ease {
+    let n = s.trim().replace("ease-", "").replace("_", "-")
+    if n.starts_with("bezier(") || n.starts_with("cubic-bezier(") {
+        let open = n.find("(") ?? 0
+        let inner = n[open + 1..n.len()].clone().replace(")", "")
+        let p = inner.split(",")
+        if p.len() == 4 {
+            return Ease.Bezier(fnum(p[0]), fnum(p[1]), fnum(p[2]), fnum(p[3]))
+        }
+    }
+    if n == "in-sine" { return .InSine }
+    if n == "out-sine" { return .OutSine }
+    if n == "in-out-sine" { return .InOutSine }
+    if n == "in-quad" { return .InQuad }
+    if n == "out-quad" { return .OutQuad }
+    if n == "in-out-quad" { return .InOutQuad }
+    if n == "in-cubic" || n == "in" { return .InCubic }
+    if n == "out-cubic" || n == "out" { return .OutCubic }
+    if n == "in-out-cubic" || n == "in-out" { return .InOutCubic }
+    if n == "ease" { return Ease.css() }
+    if n == "standard" { return Ease.standard() }
+    .Linear
+}
+
+fn fnum(s: str) -> f32 { (std.num.parse_f64(s.trim()) ?? 0.0).to_f32() }
+
+/// cubic-bezier: the y of the curve where its x is `t` (Newton steps, then bisection if they stall).
+fn bezier_at(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
+    let s = t
+    for _ in 0..8 {
+        let x = bez(x1, x2, s) - t
+        if std.f32.abs(x) < 0.00001 { return bez(y1, y2, s) }
+        let d = bez_d(x1, x2, s)
+        if std.f32.abs(d) < 0.000001 { break }
+        s = s - x / d
+    }
+    let lo = 0.0
+    let hi = 1.0
+    s = t
+    for _ in 0..30 {
+        let x = bez(x1, x2, s)
+        if std.f32.abs(x - t) < 0.00001 { break }
+        if x < t { lo = s } else { hi = s }
+        s = (lo + hi) / 2.0
+    }
+    bez(y1, y2, s)
+}
+
+fn bez(a: f32, b: f32, s: f32) -> f32 {
+    let u = 1.0 - s
+    3.0 * u * u * s * a + 3.0 * u * s * s * b + s * s * s
+}
+
+fn bez_d(a: f32, b: f32, s: f32) -> f32 {
+    let u = 1.0 - s
+    3.0 * u * u * a + 6.0 * u * s * (b - a) + 3.0 * s * s * (1.0 - b)
+}
+
+// ---------------------------------------------------------------------------------------------- preferences
+
+/// How every animation in an app moves. `calm`: springs are critically damped (nothing overshoots) and hops
+/// and flights are left out; `speed`: a factor on every spring and duration (2.0 twice as fast); `reduced`:
+/// values arrive at once, only short fades remain (the system's reduce-motion setting).
+@derive(Copy)
+pub struct MotionPrefs {
+    calm: bool = false
+    speed: f32 = 1.0
+    reduced: bool = false
+}
+
+/// "calm", "reduced", "speed=1.5", comma separated (an env variable such as CELL_MOTION, or a form property).
+pub fn MotionPrefs.parse(s: str) -> MotionPrefs {
+    let p = MotionPrefs {}
+    for part in s.split(",") {
+        let w = part.trim()
+        if w == "calm" { p.calm = true }
+        if w == "reduced" || w == "reduce" { p.reduced = true }
+        if w.starts_with("speed=") { p.speed = pos_or(fnum(w[6..w.len()]), 1.0) }
+    }
+    p
+}
+
+pub fn MotionPrefs.text(p: MotionPrefs) -> str {
+    let out = "speed=${p.speed}"
+    if p.calm { out.push(",calm") }
+    if p.reduced { out.push(",reduced") }
+    out
+}
+
+/// `s` as these preferences have it: faster or slower, and never overshooting when calm.
+pub fn MotionPrefs.spring(p: MotionPrefs, s: Spring) -> Spring {
+    Spring { omega: s.omega * pos_or(p.speed, 1.0), zeta: if p.calm && s.zeta < 1.0 { 1.0 } else { s.zeta } }
+}
+
+/// A duration (ms) as these preferences have it (0 when reduced).
+pub fn MotionPrefs.ms(p: MotionPrefs, ms: f32) -> f32 {
+    if p.reduced { return 0.0 }
+    ms / pos_or(p.speed, 1.0)
+}
+
+/// A fade's duration: kept short, but kept, under reduced motion (a jump in opacity reads as a glitch).
+pub fn MotionPrefs.fade_ms(p: MotionPrefs, ms: f32) -> f32 {
+    if p.reduced { return if ms < 120.0 { ms } else { 120.0 } }
+    ms / pos_or(p.speed, 1.0)
+}
+
+// ---------------------------------------------------------------------------------------------- one value
+
+/// One animated value: a spring or a timed curve from where it was (and how fast it moved) when it was last
+/// sent somewhere. `go` / `tween` can be called at any moment: the new motion starts from the current
+/// position AND velocity, so it never jumps. Times are milliseconds on any clock that only goes forward.
+@derive(Copy)
+pub struct Track {
+    from: f32 = 0.0
+    v0: f32 = 0.0
+    to: f32 = 0.0
+    t0: f64 = 0.0
+    spring: Spring = Spring {}
+    /// > 0: a timed curve of this many ms with `ease`; 0: the spring
+    ms: f32 = 0.0
+    ease: Ease = Ease.Linear
+    /// at rest at `to`
+    still: bool = true
+}
+
+pub fn Track.rest(x: f32) -> Track { Track { from: x, to: x, still: true } }
+
+/// Position and velocity at `now`.
+pub fn Track.at(t: Track, now: f64) -> Pose {
+    if t.still { return Pose { x: t.to, v: 0.0 } }
+    let dt = ((now - t.t0) / 1000.0).to_f32()
+    if t.ms > 0.0 {
+        let f = (dt * 1000.0) / t.ms
+        if f >= 1.0 { return Pose { x: t.to, v: 0.0 } }
+        let h = 0.004
+        let a = t.ease.at(f)
+        let b = t.ease.at(f + h)
+        let span = t.to - t.from
+        return Pose { x: t.from + span * a, v: span * (b - a) / (h * t.ms / 1000.0) }
+    }
+    if dt > t.spring.settle(0.0005) { return Pose { x: t.to, v: 0.0 } }
+    t.spring.sample(t.from, t.v0, t.to, dt)
+}
+
+pub fn Track.value(t: Track, now: f64) -> f32 { t.at(now).x }
+
+/// True once it has arrived (nothing left to draw).
+pub fn Track.settled(t: Track, now: f64) -> bool {
+    if t.still { return true }
+    let dt = ((now - t.t0) / 1000.0).to_f32()
+    if t.ms > 0.0 { return dt * 1000.0 >= t.ms }
+    dt > t.spring.settle(0.0005)
+}
+
+/// Head for `target` on spring `s` from where it is now, keeping its velocity.
+pub fn Track.go(mut t: Track, now: f64, target: f32, s: Spring) {
+    let p = t.at(now)
+    t.go_from(now, p.x, p.v, target, s)
+}
+
+/// Head for `target` from `x` at velocity `v` (a fling: the velocity the finger let go with).
+pub fn Track.go_from(mut t: Track, now: f64, x: f32, v: f32, target: f32, s: Spring) {
+    let near = std.f32.abs(x - target) < 0.0001 && std.f32.abs(v) < 0.001
+    t.from = x
+    t.v0 = v
+    t.to = target
+    t.t0 = now
+    t.spring = s
+    t.ms = 0.0
+    t.still = near
+}
+
+/// Head for `target` over `ms` milliseconds with `ease`, from where it is now.
+pub fn Track.tween(mut t: Track, now: f64, target: f32, ms: f32, ease: Ease) {
+    let p = t.at(now)
+    t.from = p.x
+    t.v0 = p.v
+    t.to = target
+    t.t0 = now
+    t.ms = if ms > 0.0 { ms } else { 0.0 }
+    t.ease = ease
+    t.still = ms <= 0.0 || std.f32.abs(p.x - target) < 0.0001
+}
+
+/// Jump to `x` and stay there.
+pub fn Track.snap(mut t: Track, x: f32) {
+    t.from = x
+    t.to = x
+    t.v0 = 0.0
+    t.still = true
+}
+
+// The track as text (the Ui keeps animated values between screens in its memo).
+fn ease_code(e: Ease) -> str {
+    match e {
+        .Linear => "0", .InSine => "1", .OutSine => "2", .InOutSine => "3", .InQuad => "4", .OutQuad => "5"
+        .InOutQuad => "6", .InCubic => "7", .OutCubic => "8", .InOutCubic => "9"
+        .Bezier(a, b, c, d) => "b${a}:${b}:${c}:${d}"
+    }
+}
+
+fn ease_of_code(s: str) -> Ease {
+    if s.starts_with("b") {
+        let p = s[1..s.len()].clone().split(":")
+        if p.len() == 4 { return Ease.Bezier(fnum(p[0]), fnum(p[1]), fnum(p[2]), fnum(p[3])) }
+        return .Linear
+    }
+    let n = std.num.parse_u64(s) ?? 0
+    if n == 1 { return .InSine }
+    if n == 2 { return .OutSine }
+    if n == 3 { return .InOutSine }
+    if n == 4 { return .InQuad }
+    if n == 5 { return .OutQuad }
+    if n == 6 { return .InOutQuad }
+    if n == 7 { return .InCubic }
+    if n == 8 { return .OutCubic }
+    if n == 9 { return .InOutCubic }
+    .Linear
+}
+
+pub fn Track.encode(t: Track) -> str {
+    "${t.from} ${t.v0} ${t.to} ${t.t0} ${t.spring.omega} ${t.spring.zeta} ${t.ms} ${ease_code(t.ease)} ${if t.still { "1" } else { "0" }}"
+}
+
+pub fn Track.decode(s: str) -> Option<Track> {
+    let p = s.split(" ")
+    if p.len() != 9 { return .None }
+    .Some(Track {
+        from: fnum(p[0]), v0: fnum(p[1]), to: fnum(p[2]), t0: std.num.parse_f64(p[3]) ?? 0.0
+        spring: Spring { omega: fnum(p[4]), zeta: fnum(p[5]) }, ms: fnum(p[6]), ease: ease_of_code(p[7]), still: p[8] == "1"
+    })
+}
+
+// ---------------------------------------------------------------------------------------------- timelines
+
+/// One step of a timeline: a timed curve to a value, a spring to a value, or a wait.
+@derive(Copy)
+pub struct Step {
+    /// 0 a timed curve, 1 a spring, 2 a wait
+    kind: u8 = 0u8
+    to: f32 = 0.0
+    ms: f32 = 0.0
+    ease: Ease = Ease.Linear
+    spring: Spring = Spring {}
+}
+
+/// A value's steps one after another, from `start`: cell.Timeline.from(0.0).wait(100.0).to(1.0, 300.0,
+/// .OutCubic).spring_to(0.8, cell.Spring.bouncy()). Several timelines read at the same time run side by side
+/// (parallel); Timeline.delayed and cell.stagger offset them.
+pub struct Timeline {
+    start: f32 = 0.0
+    steps: Vec<Step> = []
+}
+
+pub fn Timeline.from(x: f32) -> Timeline { Timeline { start: x } }
+
+pub fn Timeline.to(move tl: Timeline, x: f32, ms: f32, ease: Ease) -> Timeline {
+    tl.steps.push(Step { kind: 0u8, to: x, ms, ease })
+    move tl
+}
+
+pub fn Timeline.spring_to(move tl: Timeline, x: f32, s: Spring) -> Timeline {
+    tl.steps.push(Step { kind: 1u8, to: x, spring: s })
+    move tl
+}
+
+pub fn Timeline.wait(move tl: Timeline, ms: f32) -> Timeline {
+    tl.steps.push(Step { kind: 2u8, ms })
+    move tl
+}
+
+/// The same timeline after a wait of `ms` (a delay).
+pub fn Timeline.delayed(tl: Timeline, ms: f32) -> Timeline {
+    let out = Timeline { start: tl.start }
+    out.steps.push(Step { kind: 2u8, ms })
+    for s in tl.steps { out.steps.push(s) }
+    out
+}
+
+fn step_ms(s: Step) -> f32 {
+    if s.kind == 1u8 { return s.spring.settle(0.0005) * 1000.0 }
+    s.ms
+}
+
+/// How long the whole timeline takes (ms).
+pub fn Timeline.duration(tl: Timeline) -> f32 {
+    let d = 0.0
+    for s in tl.steps { d = d + step_ms(s) }
+    d
+}
+
+/// The value `t` ms after the timeline started (its last value after the end). A spring step starts from where
+/// the step before ended, with the velocity it ended with.
+pub fn Timeline.at(tl: Timeline, t: f32) -> f32 {
+    let x = tl.start
+    let v: f32 = 0.0
+    let left = t
+    for s in tl.steps {
+        let d = step_ms(s)
+        if s.kind == 2u8 {
+            if left < d { return x }
+            left = left - d
+            v = 0.0
+            continue
+        }
+        if left < d {
+            if s.kind == 1u8 { return s.spring.sample(x, v, s.to, left / 1000.0).x }
+            return x + (s.to - x) * s.ease.at(left / d)
+        }
+        left = left - d
+        v = 0.0
+        x = s.to
+    }
+    x
+}
+
+/// The same timeline as `p` has it: springs faster or calm, durations scaled, and under reduced motion only
+/// the end value (the steps are left out).
+pub fn Timeline.with_prefs(tl: Timeline, p: MotionPrefs) -> Timeline {
+    if p.reduced {
+        let end = Timeline.from(tl.start)
+        let x = tl.start
+        for s in tl.steps { if s.kind != 2u8 { x = s.to } }
+        end.start = x
+        return end
+    }
+    let out = Timeline { start: tl.start }
+    for s in tl.steps {
+        out.steps.push(Step { kind: s.kind, to: s.to, ms: p.ms(s.ms), ease: s.ease, spring: p.spring(s.spring) })
+    }
+    out
+}
+
+/// A delay for item `i` of a row that starts one after another, `gap` ms apart.
+pub fn stagger(i: u64, gap: f32) -> f32 { i.to_f32() * gap }
+
+// ---------------------------------------------------------------------------------------------- helpers
+
+/// Mixes from `a` to `b` by `t` (0..1, not clamped: springs overshoot).
+pub fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// 1 at distance 0, falling smoothly to 0 at `radius` (a pointer's pull on what is near it).
+pub fn falloff(dist: f32, radius: f32) -> f32 {
+    if !(radius > 0.0) || dist >= radius { return 0.0 }
+    let x = 1.0 - dist / radius
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// Where a flung value comes to rest: `x` moving at `v` per second, slowed by `friction` (per second; 4 to 8
+/// feels like a phone list).
+pub fn fling_rest(x: f32, v: f32, friction: f32) -> f32 { x + v / pos_or(friction, 6.0) }

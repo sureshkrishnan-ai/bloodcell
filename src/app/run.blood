@@ -1,0 +1,364 @@
+namespace cell
+
+// cell.run: a Bloodcell app written as code. Your state type implements cell.App: `view` writes the screen
+// from the state with a cell.Ui, `on` changes the state for each event; the screen is then written again.
+// Linux: Bloodcell's GPU host.
+
+// cell.App (the trait) is in ui.blood: Android builds use it without the desktop loop.
+
+pub struct Running<S> {
+    state: S
+    screen: Ui = Ui {}
+    tree: Tree = Tree {}
+    /// the layout of tree version `laid`, at laid_w x laid_h
+    frames: Frames = Frames {}
+    laid: u64 = 0
+    laid_w: f32 = 0.0
+    laid_h: f32 = 0.0
+    /// a text-area line to give the keyboard after the next draw
+    focus: Option<ui.Id> = .None
+    /// a tick (Ui.every) is on its way
+    tick_pending: bool = false
+    /// scroll offsets last reported to the app ($scroll), and content heights of scrolls that follow their end
+    /// (a terminal), by the app's element id
+    scrolled: Map<u64, f32> = Map.new<u64, f32>()
+    followed: Map<u64, f32> = Map.new<u64, f32>()
+    /// a Poll (scroll offsets) is on its way
+    poll_pending: bool = false
+    /// hover ($hover) last reported, by the app's element id
+    hovers: Map<u64, bool> = Map.new<u64, bool>()
+    /// what each saved file (Ui.save) holds, and each watched file (Ui.watch) last sent, by path / key
+    written: Map<str, str> = Map.new<str, str>()
+    seen: Map<str, str> = Map.new<str, str>()
+    /// the first screen's saves are recorded, not written
+    seeded: bool = false
+    /// files deleted for Ui.forget
+    removed: Map<str, bool> = Map.new<str, bool>()
+    /// the local time at the start (seconds since 1970; 0 unknown), and the loop's clock then and now
+    start: i64 = 0
+    t0_ns: u64 = 0
+    now_ns: u64 = 0
+    /// programs run for Ui.exec (key -> arguments), while the screen still asks for them
+    ran: Map<str, str> = Map.new<str, str>()
+    /// a frame for moving values (effects/ui_motion: Ui.animate) is on its way
+    frame_pending: bool = false
+    /// the last Ui.copy_text written to the clipboard
+    copied: i64 = 0
+}
+
+/// While something on the screen moves (Ui.animating), the next frame in 16 ms: the app gets Event.frame and the
+/// screen is written again; once everything has arrived no frame is asked for, so a still app sleeps.
+fn want_frame<S>(mut a: Running<S>, mut scene: ui.Scene<GpuMsg>) {
+    if a.frame_pending || !a.screen.animating() { return }
+    a.frame_pending = true
+    scene.later.push(ui.engine.Later<GpuMsg> { due_ns: scene.now_ns + 16000000u64, msg: GpuMsg.Edit(0u64, "@frame") })
+}
+
+/// Runs the programs the screen asks for (Ui.exec) that it has not run yet, and sends the app their events;
+/// forgets the ones the screen no longer asks for. True when one ran.
+fn run_execs<S: cell.App>(mut a: Running<S>) -> bool needs { std.sys.Process } {
+    let stale = Vec.new<str>()
+    for k in a.ran.keys_view() { if !a.screen.execs.contains(k) { stale.push(k.clone()) } }
+    for k in stale { let _ = a.ran.remove(k) }
+    let keys = Vec.new<str>()
+    for k in a.screen.execs.keys_view() { keys.push(k.clone()) }
+    let any = false
+    for k in keys {
+        let args = a.screen.execs.lookup(k) ?? ""
+        if a.ran.lookup(k) is .Some(was) { if was == args { continue } }
+        a.ran.insert(k.clone(), args.clone())
+        cell.App.on(mut a.state, exec_event(k, args))
+        any = true
+    }
+    any
+}
+
+/// The screen again after programs ran (their events can ask for more; at most 8 rounds).
+fn settle_execs<S: cell.App>(mut a: Running<S>) needs { std.sys.Process } {
+    let n = 0i64
+    while n < 8 && run_execs(mut a) {
+        a.screen = screen_of(a.state, a.screen.w, a.screen.h, a.screen.theme.clone(), a.screen.open.clone(), a.screen.memo.clone())
+        n = n + 1
+    }
+}
+
+/// Writes the files the screen keeps (Ui.save) that changed: to a new file beside it, then renamed over it.
+fn save_files<S>(mut a: Running<S>) needs { std.sys.Fs } {
+    let paths = Vec.new<str>()
+    for p in a.screen.saves.keys_view() { paths.push(p.clone()) }
+    for p in paths {
+        let text = a.screen.saves.lookup(p) ?? ""
+        if a.written.lookup(p) is .Some(was) { if was == text { continue } }
+        if a.seeded {
+            let _ok = try {
+                let slash = p.rfind("/") ?? 0
+                if slash > 0 { std.sys.Fs.make_dir_all(p[0..slash])? }
+                std.sys.Fs.write("${p}.part", std.bytes.of_str(text))?
+                std.sys.Fs.rename("${p}.part", p)?
+                true
+            } catch { _ => false }
+        }
+        a.written.insert(p.clone(), text.clone())
+        let _ = a.removed.remove(p)
+    }
+    for p in a.screen.gone {
+        if a.removed.contains(p) || a.screen.saves.contains(p) { continue }
+        let _ok = try { std.sys.Fs.remove(p)?; true } catch { _ => false }
+        a.removed.insert(p.clone(), true)
+        let _ = a.written.remove(p)
+    }
+    a.seeded = true
+}
+
+/// A watched path's text: the file, or for "dir/*/rest" every match as "NAME\tCONTENT" records split by \u{1e}.
+pub fn read_watched(path: str) -> str needs { std.sys.Fs } {
+    let star = path.find("/*") ?? path.len()
+    if star >= path.len() {
+        return try { std.sys.Fs.read_text(path)? } catch { _ => "" }
+    }
+    let dir = path[0..star].clone()
+    let rest = path[star + 2..path.len()].clone()
+    let out = ""
+    let names = try { std.sys.Fs.list(if dir == "" { "/" } else { dir })? } catch { _ => Vec.new<std.sys.DirEntry>() }
+    for e in names {
+        let text = try { std.sys.Fs.read_text("${dir}/${e.name}${rest}")? } catch { _ => "\u{0}" }
+        if text == "\u{0}" { continue }
+        if out != "" { out.push("\u{1e}") }
+        out.push("${e.name}\t${text}")
+    }
+    out
+}
+
+/// Reads the watched files (Ui.watch) and sends the app the ones that changed; true when one did.
+fn poll_watches<S: cell.App>(mut a: Running<S>) -> bool needs { std.sys.Fs } {
+    let keys = Vec.new<str>()
+    for k in a.screen.watches.keys_view() { keys.push(k.clone()) }
+    let any = false
+    for k in keys {
+        let text = read_watched(a.screen.watches.lookup(k) ?? "")
+        if a.seen.lookup(k) is .Some(was) { if was == text { continue } }
+        a.seen.insert(k.clone(), text.clone())
+        cell.App.on(mut a.state, Event { kind: "file", key: k.clone(), text })
+        any = true
+    }
+    any
+}
+
+/// Elements that report hover ($hover): an edit "1 X Y W H" (their box) when the pointer comes within them, "0"
+/// when it leaves (the draw reads hover for them, so a change draws again and brings the loop here).
+fn watch_hover<S>(mut a: Running<S>, mut scene: ui.Scene<GpuMsg>, w: f32, h: f32) {
+    for slot in 1..a.tree.elems.len() {
+        if !a.tree.elems[slot].alive || get(a.tree.elems[slot].props, "$$hover") != "1" { continue }
+        let rid = a.tree.id_of(slot)
+        let on = scene.draft.hover_within(node_id(a.tree, a.frames, slot, w, h))
+        let was = a.hovers.lookup(rid) ?? (get(a.tree.elems[slot].props, "hovered") == "1")
+        if on == was { continue }
+        a.hovers.insert(rid, on)
+        let f = if slot < a.frames.frames.len() { a.frames.frames[slot].clone() } else { Frame {} }
+        scene.later.push(ui.engine.Later<GpuMsg> { due_ns: scene.now_ns, msg: GpuMsg.Edit(rid, if on { "1 ${f.x} ${f.y} ${f.w} ${f.h}" } else { "0" }) })
+    }
+}
+
+/// While a scroll that reports its offset is on the screen, a Poll every 100 ms (scrolling does not make the
+/// loop draw again, so offsets are read on these).
+fn want_poll<S>(mut a: Running<S>, mut scene: ui.Scene<GpuMsg>) {
+    if a.poll_pending { return }
+    let any = false
+    for slot in 1..a.tree.elems.len() {
+        if a.tree.elems[slot].alive && a.tree.elems[slot].tag == "scroll" && get(a.tree.elems[slot].props, "$$scroll") == "1" { any = true; break }
+    }
+    if !any { return }
+    a.poll_pending = true
+    scene.later.push(ui.engine.Later<GpuMsg> { due_ns: scene.now_ns + 100000000u64, msg: GpuMsg.Poll })
+}
+
+/// Scrolls that report their offset ($scroll): an edit for each one that moved since it was last reported (as a
+/// timer due now: the loop delivers it like an input event). Scrolls that follow their end (prop follow "end")
+/// go to the end when their content grows.
+fn watch_scrolls<S>(mut a: Running<S>, mut scene: ui.Scene<GpuMsg>, w: f32, h: f32) {
+    for slot in 1..a.tree.elems.len() {
+        if !a.tree.elems[slot].alive || a.tree.elems[slot].tag != "scroll" { continue }
+        let watch = get(a.tree.elems[slot].props, "$$scroll") == "1"
+        let follow = get(a.tree.elems[slot].props, "follow") == "end"
+        if !watch && !follow { continue }
+        let nid = node_id(a.tree, a.frames, slot, w, h)
+        let rid = a.tree.id_of(slot)
+        if follow && slot < a.frames.content.len() {
+            let ch = a.frames.content[slot].h
+            if (a.followed.lookup(rid) ?? -1.0) != ch {
+                a.followed.insert(rid, ch)
+                let _ = scene.eph.scroll_by(nid, 1000000.0, ch - a.frames.frames[slot].h, scene.now_ns)
+            }
+        }
+        if watch {
+            let off = scene.scroll_of(nid)
+            let last = a.scrolled.lookup(rid) ?? 0.0
+            let d = off - last
+            if d >= 1.0 || d <= -1.0 {
+                a.scrolled.insert(rid, off)
+                scene.later.push(ui.engine.Later<GpuMsg> { due_ns: scene.now_ns, msg: GpuMsg.Edit(rid, "${off}") })
+            }
+        }
+    }
+}
+
+fn screen_of<S: cell.App>(s: S, w: f32, h: f32, move theme: Theme, move open: Vec<str>, move memo: Map<str, str>) -> Ui {
+    let u = Ui { w, h, theme, open, memo }
+    u.begin()
+    cell.App.view(s, mut u)
+    u.finish()
+    u
+}
+
+/// Asks for the next tick when the screen wants them (Ui.every) and none is on its way: straight into the
+/// scene's timers (a Cmds.after only runs while the scene handles an input event).
+fn want_tick<S>(mut a: Running<S>, mut scene: ui.Scene<GpuMsg>) {
+    if a.screen.tick_ms == 0 || a.tick_pending { return }
+    a.tick_pending = true
+    scene.later.push(ui.engine.Later<GpuMsg> { due_ns: scene.now_ns + a.screen.tick_ms * 1000000u64, msg: GpuMsg.Tick })
+}
+
+/// Opens a window of `w` x `h` running your app; returns when it closes (2: no window could be opened).
+/// Pictures are read from files, so it needs std.sys.Fs: `provide { std.sys.SystemFs } { provide { ui.WindowHost } { ... } }` in main (package caps: [.Fs]).
+pub fn run<S: cell.App>(title: str, w: f32, h: f32, move state: S) -> u8 needs { ui.WindowHost, std.sys.Fs } {
+    run_themed(title, w, h, Theme.dark(), move state)
+}
+
+/// `run` with a theme (cell.Theme.light(), or your own colours).
+pub fn run_themed<S: cell.App>(title: str, w: f32, h: f32, theme: Theme, move state: S) -> u8 needs { ui.WindowHost, std.sys.Fs } {
+    run_at(title, w, h, theme, move state, 0)
+}
+
+/// `run_themed` that tells the app the time: `now` is the local time at the start, in seconds since 1970 (main
+/// reads it: std.sys.Clock.wall() plus std.sys.Clock.zone_offset). The app gets Event.clock at the start, and its
+/// ticks (Ui.every) carry the time in Event.text.
+pub fn run_at<S: cell.App>(title: str, w: f32, h: f32, theme: Theme, move state: S, now: i64) -> u8 needs { ui.WindowHost, std.sys.Fs } {
+    provide { NoPrograms, FxRender.None } { run_loop(title, w, h, theme, move state, now) }
+}
+
+/// `run_at` that also runs the programs the app asks for (Ui.exec). Its `main` provides std.sys.Process (std.sys.Host
+/// has it, or your own layer: a fake for tests) and the app's package lists `.Process` in its caps.
+pub fn run_sys<S: cell.App>(title: str, w: f32, h: f32, theme: Theme, move state: S, now: i64) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Process } {
+    provide { FxRender.None } { run_loop(title, w, h, theme, move state, now) }
+}
+
+/// `run_at` that also draws shaders (Ui.shader) on the GPU: its `main` provides cell.FxGpu (the native shader
+/// renderer, native/effects) next to ui.WindowHost: `provide { cell.FxGpu } { cell.run_fx(...) }`.
+pub fn run_fx<S: cell.App>(title: str, w: f32, h: f32, theme: Theme, move state: S, now: i64) -> u8 needs { ui.WindowHost, std.sys.Fs, FxGpu } {
+    provide { NoPrograms, FxRender.Gpu } { run_loop(title, w, h, theme, move state, now) }
+}
+
+fn run_loop<S: cell.App>(title: str, w: f32, h: f32, theme: Theme, move state: S, now: i64) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, FxRender } {
+    let a = Running<S> { state, start: now }
+    if now > 0 { cell.App.on(mut a.state, Event { kind: "clock", text: "${now}" }) }
+    a.screen = screen_of(a.state, w, h, theme.clone(), Vec.new<str>(), Map.new<str, str>())
+    if poll_watches(mut a) { a.screen = screen_of(a.state, w, h, theme.clone(), Vec.new<str>(), Map.new<str, str>()) }
+    settle_execs(mut a)
+    save_files(mut a)
+    let _ = a.tree.sync(a.screen.ops.ops())
+    // ui.run's loop (pkg/ui/window/run.blood), with the draw and the event step written in: a generic app
+    // cannot hand its own functions to ui.run as closures (Blood's closures are second-class)
+    // at most 900 pt tall: a taller form scrolls in the window (hosts/gpu/draw.blood draw_with)
+    let sh = ui.Window.open(w, if h > 900.0 { 900.0 } else { h }, title, ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    load_images(mut a.tree, mut sh)
+    let scene = ui.Scene.new<GpuMsg>(w, h)
+    let (drv, pump) = ui.engine.RunDriver.begin(mut sh, mut scene, 16u64)
+    let done = false
+    defer { if !done { drv.abort(mut scene) } }
+    want_tick(mut a, mut scene)
+    want_poll(mut a, mut scene)
+    want_frame(mut a, mut scene)
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => {
+                // the loop's clock starts with the first frame (the scene's is 0 before it)
+                if a.t0_ns == 0 { a.t0_ns = scene.now_ns }
+                let vp = scene.draft.vp()
+                if vp.w != a.screen.w || vp.h != a.screen.h {
+                    // the window changed size: the screen is written again for the new size
+                    a.screen = screen_of(a.state, vp.w, vp.h, a.screen.theme.clone(), a.screen.open.clone(), a.screen.memo.clone())
+                    let _ = a.tree.sync(a.screen.ops.ops())
+                }
+                if a.tree.version != a.laid || vp.w != a.laid_w || vp.h != a.laid_h {
+                    a.frames = a.tree.layout(vp.w, vp.h, a.tree.metrics)
+                    a.laid = a.tree.version
+                    a.laid_w = vp.w
+                    a.laid_h = vp.h
+                }
+                watch_scrolls(mut a, mut scene, vp.w, vp.h)
+                watch_hover(mut a, mut scene, vp.w, vp.h)
+                effects_prepare(mut a.tree, a.frames, mut sh, scene.now_ns)
+                draw_with(a.tree, a.frames, mut scene.draft)
+                let (next_d, next_p) = ui.engine.RunDriver.after_draw(move drv, mut sh, mut scene, 16u64)
+                drv = move next_d
+                pump = move next_p
+            }
+            .On { msg } => {
+                if msg is .Poll {
+                    let sink0 = ui.dispatch_prepare(mut scene)
+                    ui.dispatch_commit(mut scene, move sink0)
+                    a.poll_pending = false
+                    let vp = scene.draft.vp()
+                    watch_scrolls(mut a, mut scene, vp.w, vp.h)
+                    want_poll(mut a, mut scene)
+                    pump = .Draw
+                    continue
+                }
+                let sink = ui.dispatch_prepare(mut scene)
+                a.now_ns = scene.now_ns
+                if msg is .Edit(fid0, _) { if fid0 == 0u64 { a.frame_pending = false } }
+                // Ctrl+V shortcuts bring the clipboard's text (Event.text)
+                let paste = if msg is .Key(k0) { if k0.contains("mod+v") { sh.clipboard_read() ?? "" } else { "" } } else { "" }
+                step(mut a, move msg, paste)
+                if a.screen.clip_stamp != 0 && a.screen.clip_stamp != a.copied {
+                    a.copied = a.screen.clip_stamp
+                    let _ = sh.clipboard_write(a.screen.clip)
+                }
+                // a text area's line to type in (it is on the screen already: text areas keep a spare line)
+                if a.focus is .Some(fid) { a.focus = .None; sink.focus(fid) }
+                ui.dispatch_commit(mut scene, move sink)
+                want_tick(mut a, mut scene)
+                want_poll(mut a, mut scene)
+                want_frame(mut a, mut scene)
+                if a.tree.quit { return 0u8 }
+                load_images(mut a.tree, mut sh)
+                pump = .Draw
+            }
+        }
+    }
+    done = true
+    0u8
+}
+
+fn step<S: cell.App>(mut a: Running<S>, move m: GpuMsg, paste: str) needs { std.sys.Fs, std.sys.Process } {
+    // the clock animated values read (effects/ui_motion), in microseconds
+    a.screen.memo.insert("@now", "${a.now_ns / 1000u64}")
+    let e = match m {
+        .Press(id) => a.screen.event_of_press(id)
+        .Edit(id, text) => a.screen.event_of_edit(id, move text)
+        .EditFocus(id, text, fid) => { a.focus = .Some(fid); a.screen.event_of_edit(id, move text) }
+        .Focus(fid) => { a.focus = .Some(fid); Event {} }
+        .Key(k) => {
+            let name = a.screen.shortcuts.lookup(k) ?? ""
+            if name == "" { Event {} } else { Event { kind: "press", key: name, text: paste.clone() } }
+        }
+        .Tick => {
+            a.tick_pending = false
+            if a.t0_ns == 0 { a.t0_ns = a.now_ns }
+            let t = if a.start > 0 { "${a.start + ((a.now_ns - a.t0_ns) / 1000000000u64).to_i64()}" } else { "" }
+            Event { kind: "tick", text: t }
+        }
+        .Poll => Event {}
+    }
+    let tick = e.kind == "tick"
+    if e.kind != "" { cell.App.on(mut a.state, e) }
+    if tick { let _ = poll_watches(mut a) }
+    a.screen = screen_of(a.state, a.screen.w, a.screen.h, a.screen.theme.clone(), a.screen.open.clone(), a.screen.memo.clone())
+    settle_execs(mut a)
+    // the retained tree takes only what changed (the layout is redone only then)
+    let _ = a.tree.sync(a.screen.ops.ops())
+    save_files(mut a)
+}

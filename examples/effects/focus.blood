@@ -1,0 +1,132 @@
+namespace effects
+
+// Focus timer: a disc with a ring of 60 dots, one an hour. Dark dots are the minutes left, the blue one is now.
+// The time is written in dot-matrix digits (5 x 7); when a digit changes it rolls in on a spring, and each second
+// a wave swells along the ring (a timeline). Drag round the ring to set the minutes: the dots under the finger
+// rise. +1 min, Pause and Cancel (with Undo) below. The timer counts to a moment, so it is right after a sleep.
+
+pub struct Focus {
+    /// minutes set
+    minutes: i64 = 25
+    running: bool = false
+    /// when it ends (local seconds) while running; seconds left while paused
+    end: i64 = 0
+    left: i64 = 1500
+    /// a cancel that can still be undone: what was left, and until when
+    undo_left: i64 = -1
+    undo_until: i64 = 0
+}
+
+const CX: f32 = 210.0
+const CY: f32 = 200.0
+const RING: f32 = 156.0
+
+/// Seconds left now.
+fn focus_left(f: Focus, now: i64) -> i64 {
+    if f.running { let l = f.end - now; if l > 0 { l } else { 0 } } else { f.left }
+}
+
+/// The digits 0-9 as 5 x 7 dots, row by row ('#' a dot).
+const GLYPHS: [str; 10] = [
+    ".###.#...##..###.#.###..##...#.###.", "..#...##....#....#....#....#...###.", ".###.#...#....#...#...#...#...#####", "#####...#...#.....#.....##...#.###.", "...#...##..#.#.#..#.#####...#....#.", "######....####.....#....##...#.###.", "..##..#...#....####.#...##...#.###.", "#####....#...#...#...#....#....#...", ".###.#...##...#.###.#...##...#.###.", ".###.#...##...#.####....#...#..##.."
+]
+
+pub fn focus_view(f: Focus, now: i64, p: Pal, mut ui: cell.Ui) {
+    let left = focus_left(f, now)
+    if f.running { ui.every(250) }
+    let ptr = ui.pointer("ring")
+    let mins_left = if f.running || left != f.minutes * 60 { (left + 59) / 60 } else { f.minutes }
+    // a wave along the ring each second (a new run when the seconds change)
+    let wave = if f.running { ui.play("ring:wave", cell.Timeline.from(0.0).to(1.0, 900.0, cell.Ease.OutCubic), left.to_u64()) } else { 1.0 }
+    let head = (mins_left.to_f32() - wave * 60.0)
+    ui.pointer_area("ring", "pan", cell.Layout { width: 420.0, height: 400.0 }) { mut ui =>
+        ui.dot(CX, CY, RING + 26.0, p.surface)
+        ui.shadow(40.0, 12.0, 0.12)
+        for i in 0..60 {
+            let a = (i.to_f32() / 60.0) * 2.0 * cell.PI - cell.PI / 2.0
+            let x = CX + RING * std.f32.cos(a)
+            let y = CY + RING * std.f32.sin(a)
+            let d0 = std.f32.abs(i.to_f32() - head)
+            let d = if d0 > 30.0 { 60.0 - d0 } else { d0 }
+            let swell = if f.running && wave < 1.0 { cell.falloff(d, 7.0) * (1.0 - wave) } else { 0.0 }
+            let lift = if ptr.held { ptr.near(x, y, 46.0) } else { 0.0 }
+            let r = ui.spring("ring:${i}", 4.2 + 3.0 * swell + 4.0 * lift, cell.Spring.follow())
+            let now_dot = i.to_i64() == mins_left % 60 && mins_left > 0
+            let colour = if now_dot { p.accent.clone() } else if i.to_i64() < mins_left { cell.with_alpha(p.fg, 0.82) } else { p.line.clone() }
+            ui.dot(x, y, if now_dot { r + 1.5 } else { r }, colour)
+        }
+        // the time, in dot-matrix digits that roll in when they change
+        let mm = left / 60
+        let ss = left % 60
+        let digits = [mm / 10, mm % 10, -1, ss / 10, ss % 10]
+        let cell_w = 34.0
+        let x0 = CX - 2.5 * cell_w - 4.0
+        for k in 0..5 {
+            let dx = x0 + k.to_f32() * cell_w + (if k > 2 { 8.0 } else { 0.0 })
+            if digits[k] < 0 {
+                ui.dot(dx + 13.0, CY - 7.0, 3.0, p.fg)
+                ui.dot(dx + 13.0, CY + 9.0, 3.0, p.fg)
+                continue
+            }
+            let roll = ui.play("dg:${k}", cell.Timeline.from(1.0).spring_to(0.0, cell.Spring.bouncy()), (digits[k] + 1).to_u64())
+            let g = GLYPHS[digits[k].to_u64() % 10]
+            for row in 0..7 {
+                for col in 0..5 {
+                    let ix = row * 5 + col
+                    if ix < g.len() && g[ix..ix + 1] == "#" {
+                        let stagger = 1.0 + row.to_f32() * 0.12
+                        ui.dot(dx + col.to_f32() * 5.6, CY - 17.0 + row.to_f32() * 5.6 - roll * 14.0 * stagger, 2.3, p.fg)
+                    }
+                }
+            }
+        }
+        ui.at(CX - 80.0, CY + 40.0, 160.0, 20.0, cell.Layout { align: "center" }) { mut ui =>
+            ui.text(if f.running { "focus" } else if left == 0 { "done" } else { "drag the ring to set" }, 12.0, p.muted, false)
+        }
+    }
+    ui.row(cell.Layout { gap: 10.0, pad: 16.0, justify: "center" }) { mut ui =>
+        ui.button("plus1", "+1 min")
+        ui.primary("go", if f.running { "Pause" } else if left == f.minutes * 60 { "Start" } else { "Resume" })
+        ui.button("cancel", "Cancel")
+    }
+    if f.undo_left >= 0 && now < f.undo_until {
+        ui.row(cell.Layout { gap: 10.0, pad: 10.0, align: "center", justify: "center" }) { mut ui =>
+            ui.caption("Timer cancelled")
+            ui.button("undo", "Undo")
+        }
+    }
+}
+
+pub fn focus_on(mut f: Focus, now: i64, e: cell.Event) {
+    let left = focus_left(f, now)
+    if e.pointed("ring") && !f.running {
+        let p = cell.Pointer.of(e.text)
+        if p.held {
+            let a = std.f32.atan2(p.y - CY, p.x - CX) + cell.PI / 2.0
+            let turn = if a < 0.0 { a + 2.0 * cell.PI } else { a }
+            let m = (turn / (2.0 * cell.PI) * 60.0 + 0.5).to_i64()
+            f.minutes = if m < 1 { 1 } else if m > 60 { 60 } else { m }
+            f.left = f.minutes * 60
+        }
+    }
+    if e.pressed("plus1") {
+        if f.running { f.end = f.end + 60 } else { f.left = f.left + 60; if f.left > 3600 { f.left = 3600 }; f.minutes = (f.left + 59) / 60 }
+    }
+    if e.pressed("go") {
+        if f.running { f.left = left; f.running = false }
+        else if left > 0 { f.end = now + left; f.running = true }
+    }
+    if e.pressed("cancel") {
+        f.undo_left = left
+        f.undo_until = now + 5
+        f.running = false
+        f.left = f.minutes * 60
+    }
+    if e.pressed("undo") && f.undo_left >= 0 {
+        f.end = now + f.undo_left
+        f.left = f.undo_left
+        f.running = true
+        f.undo_left = -1
+    }
+    if f.running && f.end <= now { f.running = false; f.left = 0 }
+}

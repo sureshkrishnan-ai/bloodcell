@@ -1,0 +1,89 @@
+namespace showcase
+
+// Bloodcell's further components in one screen, written as code with cell.Ui.
+
+pub struct Showcase {
+    section: i64 = 0
+    filters: str = ",0,"
+    sheet: bool = false
+    palette: bool = false
+    query: str = ""
+    pop: bool = true
+    fruit: str = ""
+    colour: str = "#0a84ff"
+    code: str = ""
+    slide: i64 = 0
+    ticks: i64 = 0
+    said: str = "Ready"
+}
+
+const NOTES: str = "# Release notes\nBloodcell now has **charts**, sheets and a command palette.\n- Line and donut charts\n- Markdown like this\n> Written in Blood, shown on Linux and Android.\n1. Build\n2. Run"
+
+impl cell.App for Showcase {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.shortcut("palette", "mod+k")
+        ui.every(1000)
+        ui.nav_bar("nav", "Showcase", "Back", "cell:search\ncell:more")
+        ui.scroll(cell.Layout { gap: 14.0, pad: 16.0 }) { mut ui =>
+            ui.row(cell.Layout { gap: 10.0 }) { mut ui =>
+                ui.stat("Orders", "1,284", "+12%")
+                ui.stat("Returns", "37", "−3%")
+            }
+            ui.caption("${s.said} · ${s.ticks} s")
+            ui.toolbar("tools", "cell:plus:New\ncell:folder\ncell:file\n|\ncell:search:Find")
+            ui.line_chart("12,19,7,15,22,18\n8,11,14,9,16,20", "Mon\nTue\nWed\nThu\nFri\nSat", 160.0)
+            ui.donut_chart("45,25,20,10", "Food\nRent\nTravel\nOther", 120.0)
+            ui.accordion("faq", "What is Bloodcell?\tA UI toolkit for the Blood language.\nDoes it run on phones?\tYes: Android views.\nCan I use TSX?\tYes, with QuickJS.", s.section)
+            ui.toggle_group("filters", "Vegan\nSpicy\nNew", s.filters)
+            ui.combobox("fruit", s.fruit, "Apple\nApricot\nBanana\nBlueberry\nCherry", "Fruit")
+            ui.color_picker("colour", s.colour)
+            ui.otp("code", s.code, 4)
+            ui.carousel("slides", "asset:/picture.png\nasset:/night.png", s.slide, 180.0)
+            ui.popover("pop", s.pop, "Tip", "Press Ctrl+K for the command palette.", 280.0)
+            ui.markdown(NOTES, -1.0)
+            ui.diff_view("let a = 1\nlet b = 2\nprint(a)", "let a = 1\nlet b = 3\nprint(a + b)", -1.0)
+            ui.timeline("09:00\tOrder placed\n10:30\tPacked\n13:15\tOut for delivery")
+            ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+                ui.kbd("Ctrl")
+                ui.kbd("K")
+                ui.avatar_group("Ada Lovelace\nAlan Turing\nGrace Hopper\nLinus Torvalds\nMargaret Hamilton", 3, 34.0)
+            }
+            ui.skeleton(3)
+            ui.empty_state("empty", "cell:folder", "No files yet", "Files you add show here.", "Add a file")
+            ui.row(cell.Layout { gap: 8.0 }) { mut ui =>
+                ui.button("open_sheet", "Sheet")
+                ui.button("open_palette", "Commands")
+            }
+        }
+        ui.sheet("sheet", s.sheet, "Share", "Send this order to a friend.", "Cancel\nShare")
+        ui.command_palette("cmd", s.palette, s.query, "New file\nOpen file\nSave\nSettings\nQuit")
+    }
+
+    fn on(mut s: Self, e: cell.Event) {
+        if e.ticked() { s.ticks = s.ticks + 1 }
+        if e.chosen("faq") { s.section = if s.section == e.index { -1 } else { e.index } }
+        if e.chosen("filters") { s.filters = cell.tree_toggle(s.filters, e.index.to_u64()) }
+        if e.changed("fruit") { s.fruit = e.text.clone() }
+        if e.chosen("fruit") { s.fruit = "Apple\nApricot\nBanana\nBlueberry\nCherry".split("\n")[e.index.to_u64()].clone() }
+        if e.changed("colour") { s.colour = e.text.clone() }
+        if e.changed("code") { s.code = e.text.clone() }
+        if e.chosen("slides") { s.slide = e.index }
+        if e.pressed("pop") { s.pop = false }
+        if e.pressed("open_sheet") { s.sheet = true }
+        if e.chosen("sheet") { s.sheet = false; s.said = if e.index == 1 { "Shared" } else { "Not shared" } }
+        if e.pressed("open_palette") || e.pressed("palette") { s.palette = true; s.query = "" }
+        if e.changed("cmd") { s.query = e.text.clone() }
+        if e.pressed("cmd") { s.palette = false }
+        if e.chosen("cmd") {
+            s.palette = false
+            if e.index >= 0 { s.said = "Ran: ${"New file\nOpen file\nSave\nSettings\nQuit".split("\n")[e.index.to_u64()]}" }
+        }
+        if e.chosen("tools") { s.said = "Tool ${e.index}" }
+        if e.chosen("nav") { s.said = if e.index < 0 { "Back pressed" } else { "Action ${e.index}" } }
+        if e.pressed("empty") { s.said = "Add a file pressed" }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs } { provide { ui.WindowHost } { cell.run("Showcase", 420.0, 820.0, Showcase {}) } }
+}

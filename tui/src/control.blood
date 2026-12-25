@@ -1,0 +1,388 @@
+namespace celltui
+
+/// "No control" (a top-level control's parent, nothing focused, no overlay open).
+pub const NONE: u64 = 18446744073709551615
+
+/// Anchors: which sides of its parent a control keeps its distance to when the terminal is resized.
+pub const ANCHOR_LEFT: u64 = 1
+pub const ANCHOR_TOP: u64 = 2
+pub const ANCHOR_RIGHT: u64 = 4
+pub const ANCHOR_BOTTOM: u64 = 8
+
+/// Flags (`Control.flags`).
+pub const F_PASSWORD: u64 = 1
+pub const F_READONLY: u64 = 2
+pub const F_WRAP: u64 = 4
+pub const F_BOLD: u64 = 8
+pub const F_DEFAULT: u64 = 16
+pub const F_CANCEL: u64 = 32
+pub const F_HORIZONTAL: u64 = 64
+pub const F_DESC: u64 = 128
+pub const F_HIDDEN_FILES: u64 = 256
+pub const F_TIME: u64 = 512
+pub const F_DONUT: u64 = 1024
+pub const F_NO_LEGEND: u64 = 2048
+pub const F_STALE: u64 = 4096
+pub const F_DIM_READ: u64 = 8192
+
+/// Every terminal control Bloodcell TUI draws.
+@derive(Copy, Eq)
+pub enum Kind {
+    Label, Button, Edit, Memo, MaskedEdit, NumberEdit, DateEdit, CheckBox, Switch, RadioGroup, ComboBox,
+    ListBox, Table, DataGrid, Tree, Tabs, TabSheet, Panel, ScrollBox, SplitPane, Collapsible, MenuBar,
+    PopupMenu, StatusBar, KeyHelp, Shortcuts, Gauge, LineGauge, Sparkline, BarChart, Chart, PieChart, Canvas,
+    Calendar, Spinner, Slider, Scrollbar, Log, MessageList, Markdown, BigText, QrCode, Image, Link, StatusDot,
+    AlarmBanner, Toast, ConfirmDialog, InputDialog, FilePicker, CommandPalette, Terminal, Timer
+}
+
+/// One control. Positions are character cells relative to the parent's client area. What each text field
+/// means depends on the kind (see the README's table): `text` is the caption / value / title, `text2` the
+/// second string (placeholder, mask, title, URL...), `items` the list rows.
+pub struct Control {
+    pub name: str
+    pub kind: Kind
+    pub parent: u64 = NONE
+    pub x: u64 = 0
+    pub y: u64 = 0
+    pub w: u64 = 10
+    pub h: u64 = 1
+    pub anchors: u64 = 3
+    pub visible: bool = true
+    pub enabled: bool = true
+    pub text: str = ""
+    pub text2: str = ""
+    pub style: str = ""
+    pub color: str = ""
+    pub items: Vec<str> = []
+    pub columns: Vec<str> = []
+    pub values: Vec<f64> = []
+    pub marks: Vec<bool> = []
+    pub value: i64 = 0
+    pub min: i64 = 0
+    pub max: i64 = 100
+    pub step: i64 = 1
+    pub index: i64 = -1
+    pub checked: bool = false
+    pub open: bool = false
+    pub flags: u64 = 0
+    pub caret: u64 = 0
+    pub scroll: u64 = 0
+    pub sub: u64 = 0
+    pub interval: u64 = 1000
+    pub due: u64 = 0
+    pub filter: str = ""
+    pub pixels: str = ""
+}
+pub fn Control.has(c: Control, flag: u64) -> bool { c.flags & flag != 0 }
+
+/// An event a control fired: the generated code calls the handler bound to `name`.`event`.
+pub struct Fired {
+    pub name: str
+    pub event: str
+    pub arg: str = ""
+}
+
+/// A terminal form: its controls, focus, open overlay, toasts and theme. Generated code builds one with
+/// `Form.new` + `add`, then your handlers read and change it through the methods below.
+pub struct Form {
+    pub caption: str = ""
+    pub w: u64 = 80
+    pub h: u64 = 24
+    pub controls: Vec<Control> = []
+    pub focus: u64 = NONE
+    pub overlay: u64 = NONE
+    pub theme: Theme = Theme {}
+    pub closed: bool = false
+    pub now: u64 = 0
+    pub toasts: Vec<str> = []
+    pub toast_until: Vec<u64> = []
+    pub screen: batatui.Rect = batatui.Rect {}
+    pub rects: Vec<batatui.Rect> = []
+    pub shown: Vec<bool> = []
+    pub cursor: Option<(u64,u64)> = .None
+    pub fired: Vec<Fired> = []
+    pub last_key: str = ""
+    /// The events your code handles ("name.event"); .None: all of them. Enter goes to the Default button
+    /// when the focused control's Enter event (on_enter, on_open) has no handler.
+    pub bound: Option<Vec<str>> = .None
+}
+pub fn Form.new(caption: str, w: u64, h: u64) -> Form { Form { caption: caption.clone(), w, h } }
+
+/// Adds a control (generated code adds them parents first, in tab order); returns its index.
+pub fn Form.add(mut f: Form, move c: Control) -> u64 {
+    let k = c.kind
+    if k == .MenuBar && c.items.is_empty() { c.items = menu_titles(c.text) }
+    if k == .Tree && c.marks.is_empty() { for _ in 0..c.items.len() { c.marks.push(true) } }
+    if k == .FilePicker { c.flags |= F_STALE }
+    if k == .Timer { c.due = c.interval*1000000 }
+    f.controls.push(move c)
+    f.rects.push(batatui.Rect {})
+    f.shown.push(true)
+    f.controls.len()-1
+}
+
+/// True if your code handles `event` of control `i`.
+pub fn Form.handles(f: Form, i: u64, event: str) -> bool {
+    if f.bound is .Some(list) { return list.contains("${f.controls[i].name}.$event") }
+    true
+}
+
+/// The index of the control called `name` (NONE if there is none).
+pub fn Form.find(f: Form, name: str) -> u64 {
+    for i in 0..f.controls.len() {
+        if f.controls[i].name == name { return i }
+    }
+    NONE
+}
+
+// ---------------------------------------------------------------------------------- reading
+pub fn Form.text(f: Form, name: str) -> str {
+    let i = f.find(name)
+    if i == NONE { return "" }
+    let c = f.controls[i]
+    if c.kind == .NumberEdit { return fmt_fixed(if c.values.is_empty() { 0.0 } else { c.values[0] },c.value.to_u64()) }
+    c.text.clone()
+}
+pub fn Form.value(f: Form, name: str) -> i64 { let i = f.find(name); if i == NONE { 0 } else { f.controls[i].value } }
+pub fn Form.number(f: Form, name: str) -> f64 {
+    let i = f.find(name)
+    if i == NONE || f.controls[i].values.is_empty() { return 0.0 }
+    f.controls[i].values[0]
+}
+pub fn Form.index(f: Form, name: str) -> i64 { let i = f.find(name); if i == NONE { -1 } else { f.controls[i].index } }
+pub fn Form.checked(f: Form, name: str) -> bool { let i = f.find(name); i != NONE && f.controls[i].checked }
+pub fn Form.visible(f: Form, name: str) -> bool { let i = f.find(name); i != NONE && f.controls[i].visible }
+/// The selected item's text ("" if nothing is selected). Tables: the row's cells joined by "|".
+pub fn Form.item(f: Form, name: str) -> str {
+    let i = f.find(name)
+    if i == NONE { return "" }
+    let c = f.controls[i]
+    if c.index < 0 || c.index.to_u64() >= c.items.len() { return "" }
+    tree_label(c.items[c.index.to_u64()])
+}
+pub fn Form.items(f: Form, name: str) -> Vec<str> { let i = f.find(name); if i == NONE { [] } else { f.controls[i].items.clone() } }
+pub fn Form.focused(f: Form) -> str { if f.focus == NONE { "" } else { f.controls[f.focus].name.clone() } }
+
+// ---------------------------------------------------------------------------------- changing
+pub fn Form.set_text(mut f: Form, name: str, s: str) {
+    let i = f.find(name)
+    if i == NONE { return }
+    f.controls[i].text = s.clone()
+    f.controls[i].caret = s.len()
+    if f.controls[i].kind == .MenuBar { f.controls[i].items = menu_titles(s) }
+    if f.controls[i].kind == .FilePicker { f.controls[i].flags |= F_STALE; f.controls[i].index = 0 }
+}
+pub fn Form.set_text2(mut f: Form, name: str, s: str) { let i = f.find(name); if i != NONE { f.controls[i].text2 = s.clone() } }
+pub fn Form.set_value(mut f: Form, name: str, v: i64) {
+    let i = f.find(name)
+    if i == NONE { return }
+    f.controls[i].value = std.num.clamp(v,f.controls[i].min,f.controls[i].max)
+}
+pub fn Form.set_number(mut f: Form, name: str, v: f64) {
+    let i = f.find(name)
+    if i == NONE { return }
+    if f.controls[i].values.is_empty() { f.controls[i].values.push(v) } else { f.controls[i].values[0] = v }
+}
+pub fn Form.set_index(mut f: Form, name: str, v: i64) {
+    let i = f.find(name)
+    if i == NONE { return }
+    let n = f.controls[i].items.len().to_i64()
+    if f.controls[i].kind == .Tabs { f.controls[i].index = std.num.clamp(v,0,std.num.max(0i64,f.page_count(i).to_i64()-1)); return }
+    f.controls[i].index = if v < 0 || n == 0 { -1 } else { std.num.min(v,n-1) }
+}
+pub fn Form.set_checked(mut f: Form, name: str, v: bool) { let i = f.find(name); if i != NONE { f.controls[i].checked = v } }
+pub fn Form.set_visible(mut f: Form, name: str, v: bool) { let i = f.find(name); if i != NONE { f.controls[i].visible = v } }
+pub fn Form.set_enabled(mut f: Form, name: str, v: bool) { let i = f.find(name); if i != NONE { f.controls[i].enabled = v } }
+pub fn Form.set_color(mut f: Form, name: str, v: str) { let i = f.find(name); if i != NONE { f.controls[i].color = v.clone() } }
+pub fn Form.set_style(mut f: Form, name: str, v: str) { let i = f.find(name); if i != NONE { f.controls[i].style = v.clone() } }
+pub fn Form.set_items(mut f: Form, name: str, items: Vec<str>) {
+    let i = f.find(name)
+    if i == NONE { return }
+    f.controls[i].items = items.clone()
+    f.controls[i].marks.clear()
+    for _ in 0..items.len() { f.controls[i].marks.push(true) }
+    let n = items.len().to_i64()
+    if f.controls[i].index >= n { f.controls[i].index = n-1 }
+}
+pub fn Form.add_item(mut f: Form, name: str, s: str) {
+    let i = f.find(name)
+    if i == NONE { return }
+    f.controls[i].items.push(s.clone())
+    f.controls[i].marks.push(true)
+}
+pub fn Form.clear_items(mut f: Form, name: str) {
+    let i = f.find(name)
+    if i == NONE { return }
+    f.controls[i].items.clear()
+    f.controls[i].marks.clear()
+    f.controls[i].index = -1
+    f.controls[i].scroll = 0
+}
+pub fn Form.set_values(mut f: Form, name: str, v: Vec<f64>) { let i = f.find(name); if i != NONE { f.controls[i].values = v.clone() } }
+/// Appends a sample (Sparkline, Chart's first series), keeping the last `keep` values.
+pub fn Form.push_value(mut f: Form, name: str, v: f64, keep: u64) {
+    let i = f.find(name)
+    if i == NONE { return }
+    f.controls[i].values.push(v)
+    let n = f.controls[i].values.len()
+    if keep > 0 && n > keep {
+        let rest: Vec<f64> = []
+        for j in n-keep..n { rest.push(f.controls[i].values[j]) }
+        f.controls[i].values = move rest
+    }
+}
+/// Appends a line to a Log or Terminal (prefixed with the time when the Log shows times).
+pub fn Form.log(mut f: Form, name: str, line: str) {
+    let i = f.find(name)
+    if i == NONE { return }
+    let s = if f.controls[i].has(F_TIME) { "${clock_text(f.now)} $line" } else { line.clone() }
+    f.controls[i].items.push(s)
+    let limit = f.controls[i].max.to_u64()
+    if limit > 0 && f.controls[i].items.len() > limit {
+        let rest: Vec<str> = []
+        let n = f.controls[i].items.len()
+        for j in n-limit..n { rest.push(f.controls[i].items[j].clone()) }
+        f.controls[i].items = move rest
+    }
+    f.controls[i].scroll = NONE
+}
+/// Opens a dialog, popup menu or command palette; `show(name)` on another control makes it visible.
+pub fn Form.show(mut f: Form, name: str) {
+    let i = f.find(name)
+    if i == NONE { return }
+    let k = f.controls[i].kind
+    if k == .ConfirmDialog || k == .InputDialog || k == .PopupMenu || k == .CommandPalette {
+        f.controls[i].open = true
+        f.controls[i].index = 0
+        f.controls[i].sub = 0
+        f.controls[i].filter = ""
+        f.overlay = i
+    } else { f.controls[i].visible = true }
+}
+/// Opens a popup menu at a cell.
+pub fn Form.popup(mut f: Form, name: str, x: u64, y: u64) {
+    let i = f.find(name)
+    if i == NONE { return }
+    f.controls[i].x = x
+    f.controls[i].y = y
+    f.show(name)
+}
+pub fn Form.hide(mut f: Form, name: str) {
+    let i = f.find(name)
+    if i == NONE { return }
+    f.controls[i].open = false
+    if f.overlay == i { f.overlay = NONE }
+    let k = f.controls[i].kind
+    if !(k == .ConfirmDialog || k == .InputDialog || k == .PopupMenu || k == .CommandPalette) { f.controls[i].visible = false }
+}
+/// Shows a short message in the bottom-right corner (for the Toast control's duration, 3 s without one).
+pub fn Form.toast(mut f: Form, msg: str) {
+    let ms: u64 = 3000
+    for c in f.controls { if c.kind == .Toast { ms = c.interval } }
+    f.toasts.push(msg.clone())
+    f.toast_until.push(f.now+ms*1000000)
+}
+pub fn Form.set_focus(mut f: Form, name: str) { let i = f.find(name); if i != NONE { f.focus = i } }
+pub fn Form.close(mut f: Form) { f.closed = true }
+pub fn Form.set_theme(mut f: Form, name: str) { f.theme = Theme.named(name) }
+/// Starts or stops a Timer, or changes its interval.
+pub fn Form.set_timer(mut f: Form, name: str, enabled: bool, interval_ms: u64) {
+    let i = f.find(name)
+    if i == NONE { return }
+    f.controls[i].checked = enabled
+    if interval_ms > 0 { f.controls[i].interval = interval_ms }
+    f.controls[i].due = f.now+f.controls[i].interval*1000000
+}
+
+// ---------------------------------------------------------------------------------- helpers
+/// "folder:Name" -> "Name"; a tree line without its indentation.
+pub fn tree_label(s: str) -> str {
+    let t = s.trim()
+    if t.starts_with("folder:") { return t[7..t.len()].clone() }
+    if t.starts_with("file:") { return t[5..t.len()].clone() }
+    t.clone()
+}
+/// A tree line's depth: two spaces a level.
+pub fn tree_depth(s: str) -> u64 {
+    let n: u64 = 0
+    while n < s.len() && s.byte(n) == 32 { n += 1 }
+    n/2
+}
+/// "&File" -> "File" (the & marks the Alt key letter).
+pub fn strip_amp(s: str) -> str { s.replace("&","") }
+/// MenuBar text "&File: &New|&Open|-|&Quit; &Help: &About" -> ["File", "Help"].
+pub fn menu_titles(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in s.split(";") {
+        let t = part.trim()
+        if t.is_empty() { continue }
+        let head = t.split(":")
+        out.push(strip_amp(head[0].trim()))
+    }
+    out
+}
+/// The items of menu `m` ("-" is a separator).
+pub fn menu_items(s: str, m: u64) -> Vec<str> {
+    let parts: Vec<str> = []
+    for part in s.split(";") { if !part.trim().is_empty() { parts.push(part.trim()) } }
+    if m >= parts.len() { return [] }
+    let p = parts[m].clone()
+    let at = p.find(":") ?? p.len()
+    let out: Vec<str> = []
+    if at >= p.len() { return out }
+    for it in p[at+1..p.len()].clone().split("|") { out.push(strip_amp(it.trim())) }
+    out
+}
+/// Popup-menu text "Cu&t|&Copy|-|Select &All" -> items.
+pub fn popup_items(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for it in s.split("|") { if !it.trim().is_empty() { out.push(strip_amp(it.trim())) } }
+    out
+}
+/// Fixed-point text of `v` with `decimals` digits after the point.
+pub fn fmt_fixed(v: f64, decimals: u64) -> str {
+    let neg = v < 0.0
+    let a = if neg { 0.0-v } else { v }
+    let scale: u64 = 1
+    for _ in 0..decimals { scale *= 10 }
+    let n = (a*scale.to_f64()+0.5).to_u64()
+    let whole = n/scale
+    let out = if neg && n > 0 { "-" } else { "" }
+    out.push("$whole")
+    if decimals > 0 {
+        let frac = "${n%scale}"
+        out.push(".")
+        for _ in frac.len()..decimals { out.push("0") }
+        out.push(frac)
+    }
+    out
+}
+/// HH:MM:SS of a wall-clock time in nanoseconds (UTC).
+pub fn clock_text(ns: u64) -> str {
+    let s = ns/1000000000
+    let h = s/3600%24
+    let m = s/60%60
+    let sec = s%60
+    "${two(h)}:${two(m)}:${two(sec)}"
+}
+pub fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+pub fn Form.page_count(f: Form, tabs: u64) -> u64 {
+    let n: u64 = 0
+    for c in f.controls { if c.parent == tabs && c.kind == .TabSheet { n += 1 } }
+    n
+}
+/// Which page of its Tabs a TabSheet is.
+pub fn Form.page_of(f: Form, sheet: u64) -> u64 {
+    let p = f.controls[sheet].parent
+    let n: u64 = 0
+    for i in 0..sheet { if f.controls[i].parent == p && f.controls[i].kind == .TabSheet { n += 1 } }
+    n
+}
+/// Sorts a DataGrid's rows again by its sort column and direction (after `set_items`).
+pub fn Form.sort(mut f: Form, name: str) {
+    let i = f.find(name)
+    if i == NONE || f.controls[i].value < 0 { return }
+    let col = f.controls[i].value.to_u64()
+    let desc = f.controls[i].has(F_DESC)
+    sort_rows(mut f.controls[i],col,desc)
+}

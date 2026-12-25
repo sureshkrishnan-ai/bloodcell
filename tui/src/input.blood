@@ -1,0 +1,824 @@
+namespace celltui
+
+pub fn Form.fire(mut f: Form, i: u64, event: str, arg: str) {
+    let name = if i == NONE { "" } else { f.controls[i].name.clone() }
+    f.fired.push(Fired { name, event: event.clone(), arg: arg.clone() })
+}
+/// True while the focused control takes typed text (so single letters are not shortcuts).
+pub fn Form.typing(f: Form) -> bool {
+    if f.overlay != NONE { return true }
+    if f.focus == NONE { return false }
+    let k = f.controls[f.focus].kind
+    k == .Edit || k == .Memo || k == .MaskedEdit || k == .NumberEdit
+}
+/// Takes one terminal event; fired events collect in `f.fired`. Returns true when the screen should be redrawn.
+pub fn Form.handle(mut f: Form, e: batatui.Event) -> bool {
+    match e {
+        .Key(raw) => { f.key(key_name(raw)); true }
+        .Paste(s) => {
+            if f.focus != NONE {
+                let at: u64 = 0
+                while at < s.len() {
+                    let e = std.text.next_grapheme(s,at)
+                    let _ = f.key_control(f.focus,s[at..e].clone())
+                    at = e
+                }
+            }
+            true
+        }
+        .Mouse { button, x, y, released } => {
+            if released { return false }
+            f.mouse(button,x,y)
+            true
+        }
+        .Resize(_) => true
+        .Focus(_) => false
+        .Tick => false
+    }
+}
+/// A key by name (see `key_name`): overlays first, then global keys, the focused control, Default/Cancel
+/// buttons, the command palette trigger and finally the form's OnKey.
+pub fn Form.key(mut f: Form, name: str) {
+    f.last_key = name.clone()
+    if f.overlay != NONE { f.key_overlay(name); return }
+    if name == "F10" {
+        for i in 0..f.controls.len() {
+            if f.controls[i].kind == .MenuBar && f.shown[i] && !f.controls[i].items.is_empty() {
+                f.controls[i].index = 0
+                f.controls[i].sub = 0
+                f.overlay = i
+                return
+            }
+        }
+    }
+    if name == "Ctrl+P" {
+        for i in 0..f.controls.len() { if f.controls[i].kind == .CommandPalette && f.controls[i].enabled { f.open_overlay(i); return } }
+    }
+    if name == "Ctrl+Q" { f.closed = true; return }
+    for i in 0..f.controls.len() {
+        if f.controls[i].kind != .Shortcuts || !f.controls[i].enabled { continue }
+        if f.typing() && typed(name) { continue }
+        let keys = f.controls[i].text.clone()
+        for part in keys.split(",") {
+            let kv = part.trim().split("=")
+            if kv.len() >= 2 && kv[0].trim() == name {
+                f.fire(i,"on_item",kv[1].trim())
+                return
+            }
+        }
+    }
+    if name == "Tab" { f.focus_next(true); return }
+    if name == "BackTab" { f.focus_next(false); return }
+    if f.focus != NONE && f.key_control(f.focus,name) { return }
+    if name == "Enter" || name == "Esc" {
+        let flag = if name == "Enter" { F_DEFAULT } else { F_CANCEL }
+        for i in 0..f.controls.len() {
+            if f.controls[i].kind == .Button && f.controls[i].has(flag) && f.shown[i] && f.controls[i].enabled {
+                f.fire(i,"on_click","")
+                return
+            }
+        }
+    }
+    if !f.typing() {
+        for i in 0..f.controls.len() {
+            let hit = f.controls[i].kind == .CommandPalette && f.controls[i].enabled && !f.controls[i].text2.is_empty() && f.controls[i].text2 == typed_text(name)
+            if hit { f.open_overlay(i); return }
+        }
+    }
+    f.fire(NONE,"on_key",name)
+}
+pub fn Form.open_overlay(mut f: Form, i: u64) {
+    f.controls[i].open = true
+    f.controls[i].sub = if f.controls[i].kind == .InputDialog { 2 } else { 0 }
+    f.controls[i].filter = ""
+    if f.controls[i].kind == .InputDialog { f.controls[i].caret = f.controls[i].text.len() }
+    f.overlay = i
+}
+pub fn Form.close_overlay(mut f: Form) {
+    if f.overlay != NONE { f.controls[f.overlay].open = false }
+    f.overlay = NONE
+}
+priv fn step_sel(items: Vec<str>, cur: u64, d: i64) -> u64 {
+    let n = items.len()
+    if n == 0 { return 0 }
+    let i = cur
+    for _ in 0..n {
+        i = if d > 0 { (i+1)%n } else { (i+n-1)%n }
+        if items[i] != "-" { return i }
+    }
+    cur
+}
+priv fn Form.key_overlay(mut f: Form, name: str) {
+    let i = f.overlay
+    let k = f.controls[i].kind
+    match k {
+        .ComboBox => {
+            let n = f.controls[i].items.len()
+            match name {
+                "Up" => f.controls[i].sub = batatui.sub(f.controls[i].sub,1)
+                "Down" => f.controls[i].sub = std.num.min(f.controls[i].sub+1,batatui.sub(n,1))
+                "Enter" | "Space" => {
+                    f.controls[i].index = f.controls[i].sub.to_i64()
+                    f.close_overlay()
+                    f.fire(i,"on_change","")
+                }
+                "Esc" | "Tab" => f.close_overlay()
+                _ => {}
+            }
+        }
+        .MenuBar | .PopupMenu => {
+            let items = if k == .MenuBar { menu_items(f.controls[i].text,std.num.max(0i64,f.controls[i].index).to_u64()) } else { popup_items(f.controls[i].text) }
+            match name {
+                "Up" => f.controls[i].sub = step_sel(items,f.controls[i].sub,-1)
+                "Down" => f.controls[i].sub = step_sel(items,f.controls[i].sub,1)
+                "Left" | "Right" => {
+                    if k == .MenuBar {
+                        let n = f.controls[i].items.len().to_i64()
+                        let d: i64 = if name == "Left" { n-1 } else { 1 }
+                        f.controls[i].index = (f.controls[i].index+d)%n
+                        f.controls[i].sub = 0
+                    }
+                }
+                "Enter" | "Space" => {
+                    let s = f.controls[i].sub
+                    if s < items.len() && items[s] != "-" {
+                        let label = items[s].split("\t")[0].trim()
+                        f.close_overlay()
+                        f.fire(i,"on_item",label)
+                    }
+                }
+                "Esc" | "F10" => f.close_overlay()
+                _ => {}
+            }
+        }
+        .ConfirmDialog => {
+            match name {
+                "Left" | "Right" | "Tab" | "BackTab" => f.controls[i].sub = 1-std.num.min(f.controls[i].sub,1)
+                "Enter" | "Space" => {
+                    let ok = f.controls[i].sub == 0
+                    f.controls[i].checked = ok
+                    f.close_overlay()
+                    f.fire(i,"on_close",if ok { "ok" } else { "cancel" })
+                }
+                "Esc" => { f.controls[i].checked = false; f.close_overlay(); f.fire(i,"on_close","cancel") }
+                _ => {}
+            }
+        }
+        .InputDialog => {
+            let sub = f.controls[i].sub
+            if name == "Tab" { f.controls[i].sub = (sub+1)%3; return }
+            if name == "BackTab" { f.controls[i].sub = (sub+2)%3; return }
+            if name == "Esc" { f.controls[i].checked = false; f.close_overlay(); f.fire(i,"on_close","cancel"); return }
+            if name == "Enter" {
+                let ok = sub != 1
+                f.controls[i].checked = ok
+                f.close_overlay()
+                f.fire(i,"on_close",if ok { "ok" } else { "cancel" })
+                return
+            }
+            if sub == 2 { let _ = edit_text(mut f.controls[i],name) }
+            else if name == "Left" || name == "Right" { f.controls[i].sub = 1-sub }
+        }
+        .CommandPalette => {
+            let hits = command_matches(f.controls[i].items,f.controls[i].filter)
+            match name {
+                "Up" => f.controls[i].sub = batatui.sub(f.controls[i].sub,1)
+                "Down" => f.controls[i].sub = std.num.min(f.controls[i].sub+1,batatui.sub(hits.len(),1))
+                "Esc" => f.close_overlay()
+                "Enter" => {
+                    if f.controls[i].sub < hits.len() {
+                        let (id,_,_) = command_of(f.controls[i].items[hits[f.controls[i].sub]])
+                        f.close_overlay()
+                        f.fire(i,"on_item",id)
+                    }
+                }
+                "Backspace" => {
+                    let fl = f.controls[i].filter.clone()
+                    f.controls[i].filter = fl[0..before(fl,fl.len())].clone()
+                    f.controls[i].sub = 0
+                }
+                _ => {
+                    if typed(name) { f.controls[i].filter.push(typed_text(name)); f.controls[i].sub = 0 }
+                }
+            }
+        }
+        _ => f.close_overlay()
+    }
+}
+
+/// Edits `c.text` at the caret with a key; true if the text changed (or the caret moved).
+pub fn edit_text(mut c: Control, name: str) -> bool {
+    let s = c.text.clone()
+    let i = std.num.min(c.caret,s.len())
+    match name {
+        "Left" => { c.caret = before(s,i); false }
+        "Right" => { c.caret = after(s,i); false }
+        "Home" => { c.caret = 0; false }
+        "End" => { c.caret = s.len(); false }
+        "Backspace" => {
+            if i == 0 { return false }
+            let j = before(s,i)
+            c.text = "${s[0..j].clone()}${s[i..s.len()].clone()}"
+            c.caret = j
+            true
+        }
+        "Delete" => {
+            if i >= s.len() { return false }
+            let j = after(s,i)
+            c.text = "${s[0..i].clone()}${s[j..s.len()].clone()}"
+            true
+        }
+        _ => {
+            if !typed(name) { return false }
+            if c.max > 0 && c.kind == .Edit && std.text.grapheme_count(s) >= c.max.to_u64() { return false }
+            let ins = typed_text(name)
+            c.text = "${s[0..i].clone()}$ins${s[i..s.len()].clone()}"
+            c.caret = i+ins.len()
+            true
+        }
+    }
+}
+priv fn mask_slots(mask: str) -> u64 {
+    let n: u64 = 0
+    for ch in mask.chars() { if ch == 57 || ch == 65 || ch == 42 { n += 1 } }
+    n
+}
+priv fn mask_accepts(mask: str, pos: u64, key: str) -> bool {
+    let n: u64 = 0
+    for ch in mask.chars() {
+        if ch == 57 || ch == 65 || ch == 42 {
+            if n == pos {
+                if key.len() != 1 { return ch == 42 }
+                let b = key.byte(0)
+                if ch == 57 { return b >= 48 && b <= 57 }
+                if ch == 65 { return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) }
+                return true
+            }
+            n += 1
+        }
+    }
+    false
+}
+priv fn list_move(cur: i64, n: u64, page: u64, name: str) -> i64 {
+    if n == 0 { return -1 }
+    let last = n.to_i64()-1
+    let i = std.num.clamp(cur,-1,last)
+    match name {
+        "Down" => std.num.min(i+1,last)
+        "Up" => std.num.max(i-1,0)
+        "PgDn" => std.num.min(i+page.to_i64(),last)
+        "PgUp" => std.num.max(i-page.to_i64(),0)
+        "Home" => 0
+        "End" => last
+        _ => cur
+    }
+}
+priv fn is_nav(name: str) -> bool { name == "Up" || name == "Down" || name == "PgUp" || name == "PgDn" || name == "Home" || name == "End" }
+priv fn cmp_cells(a: str, b: str, col: u64) -> i64 {
+    let pa = a.split("|")
+    let pb = b.split("|")
+    let x = if col < pa.len() { pa[col].trim().replace(",","") } else { "" }
+    let y = if col < pb.len() { pb[col].trim().replace(",","") } else { "" }
+    let nx = std.num.parse_f64(x.replace("+","").replace("%","").replace("M","")) ?? -1.0e300
+    let ny = std.num.parse_f64(y.replace("+","").replace("%","").replace("M","")) ?? -1.0e300
+    if nx > -1.0e300 && ny > -1.0e300 { return if nx < ny { -1 } else if nx > ny { 1 } else { 0 } }
+    if x < y { -1 } else if x > y { 1 } else { 0 }
+}
+/// Sorts a DataGrid's rows by column `col` (numbers as numbers).
+pub fn sort_rows(mut c: Control, col: u64, desc: bool) {
+    let n = c.items.len()
+    for a in 1..n {
+        let j = a
+        while j > 0 {
+            let d = cmp_cells(c.items[j-1],c.items[j],col)
+            let swap = if desc { d < 0 } else { d > 0 }
+            if !swap { break }
+            let tmp = c.items[j-1].clone()
+            c.items[j-1] = c.items[j].clone()
+            c.items[j] = tmp
+            j -= 1
+        }
+    }
+}
+/// Lists a FilePicker's folder (called by the generated run loop, which can read files).
+pub fn Form.refresh_files(mut f: Form) needs { std.sys.Fs } {
+    for i in 0..f.controls.len() {
+        if f.controls[i].kind != .FilePicker || !f.controls[i].has(F_STALE) { continue }
+        f.controls[i].flags = f.controls[i].flags & (std.u64.MAX ^ F_STALE)
+        let dir = if f.controls[i].text.is_empty() { "." } else { f.controls[i].text.clone() }
+        let dirs: Vec<str> = []
+        let files: Vec<str> = []
+        let mask = f.controls[i].text2.replace("*","")
+        let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => [] }
+        for e in entries {
+            if e.name.starts_with(".") && !f.controls[i].has(F_HIDDEN_FILES) { continue }
+            if e.kind == .Dir { dirs.push("${e.name}/") }
+            else if mask.is_empty() || e.name.ends_with(mask) { files.push(e.name.clone()) }
+        }
+        dirs.sort()
+        files.sort()
+        let items: Vec<str> = ["../"]
+        for d in dirs { items.push(d.clone()) }
+        for x in files { items.push(x.clone()) }
+        f.controls[i].items = move items
+        f.controls[i].index = 0
+    }
+}
+priv fn join_path(dir: str, name: str) -> str {
+    if dir.is_empty() || dir == "." { return name.clone() }
+    if dir.ends_with("/") { "$dir$name" } else { "$dir/$name" }
+}
+priv fn parent_dir(dir: str) -> str {
+    let d = if dir.is_empty() { "." } else { dir.clone() }
+    if d == "." { return ".." }
+    if d.ends_with("..") { return "$d/.." }
+    let s = if d.ends_with("/") && d.len() > 1 { d[0..d.len()-1].clone() } else { d.clone() }
+    let cut: u64 = 0
+    let found = false
+    for k in 0..s.len() { if s.byte(k) == 47 { cut = k; found = true } }
+    if !found { return "." }
+    if cut == 0 { return "/" }
+    s[0..cut].clone()
+}
+
+/// A key for control `i`; true if it used it.
+pub fn Form.key_control(mut f: Form, i: u64, name: str) -> bool {
+    let k = f.controls[i].kind
+    let page = std.num.max(1u64,batatui.sub(f.rects[i].h,2))
+    match k {
+        .Button | .Link => {
+            if name == "Enter" || name == "Space" { f.fire(i,"on_click",""); return true }
+            false
+        }
+        .Edit => {
+            if name == "Enter" { f.fire(i,"on_enter",""); return f.handles(i,"on_enter") }
+            if edit_text(mut f.controls[i],name) { f.fire(i,"on_change",""); return true }
+            name == "Left" || name == "Right" || name == "Home" || name == "End" || typed(name)
+        }
+        .MaskedEdit => {
+            let mask = f.controls[i].text2.clone()
+            let s = f.controls[i].text.clone()
+            if name == "Enter" { f.fire(i,"on_enter",""); return f.handles(i,"on_enter") }
+            if name == "Backspace" {
+                if s.is_empty() { return true }
+                f.controls[i].text = s[0..before(s,s.len())].clone()
+                f.fire(i,"on_change","")
+                return true
+            }
+            if typed(name) {
+                let n = std.text.grapheme_count(s)
+                if n < mask_slots(mask) && mask_accepts(mask,n,typed_text(name)) {
+                    f.controls[i].text.push(typed_text(name))
+                    f.fire(i,"on_change","")
+                }
+                return true
+            }
+            false
+        }
+        .NumberEdit => {
+            let v = if f.controls[i].values.is_empty() { 0.0 } else { f.controls[i].values[0] }
+            let lo = if f.controls[i].values.len() > 1 { f.controls[i].values[1] } else { -1.0e18 }
+            let hi = if f.controls[i].values.len() > 2 { f.controls[i].values[2] } else { 1.0e18 }
+            let st = if f.controls[i].values.len() > 3 { f.controls[i].values[3] } else { 1.0 }
+            let nv = v
+            let used = true
+            match name {
+                "Up" | "+" => { nv = v+st; f.controls[i].filter = "" }
+                "Down" | "-" if f.controls[i].filter.is_empty() || name == "Down" => { nv = v-st; f.controls[i].filter = "" }
+                "PgUp" => { nv = v+st*10.0; f.controls[i].filter = "" }
+                "PgDn" => { nv = v-st*10.0; f.controls[i].filter = "" }
+                "Backspace" => {
+                    let fl = f.controls[i].filter.clone()
+                    if !fl.is_empty() { f.controls[i].filter = fl[0..fl.len()-1].clone() }
+                    nv = std.num.parse_f64(f.controls[i].filter) ?? v
+                }
+                "Enter" => { f.controls[i].filter = ""; used = false }
+                _ => {
+                    if name.len() == 1 && ((name.byte(0) >= 48 && name.byte(0) <= 57) || name == "." || name == "-") {
+                        f.controls[i].filter.push(name)
+                        nv = std.num.parse_f64(f.controls[i].filter) ?? v
+                    } else { used = false }
+                }
+            }
+            nv = std.num.clamp(nv,lo,hi)
+            if nv != v {
+                if f.controls[i].values.is_empty() { f.controls[i].values.push(nv) } else { f.controls[i].values[0] = nv }
+                f.fire(i,"on_change","")
+            }
+            used
+        }
+        .DateEdit => {
+            let (y,m,d) = parse_date(f.controls[i].text,f.now)
+            let sub = f.controls[i].sub
+            match name {
+                "Left" => { f.controls[i].sub = batatui.sub(sub,1); true }
+                "Right" => { f.controls[i].sub = std.num.min(sub+1,2); true }
+                "Up" | "Down" => {
+                    let dv: i64 = if name == "Up" { 1 } else { -1 }
+                    let ny = y
+                    let nm = m
+                    let nd = d
+                    if sub == 0 { ny = y+dv }
+                    if sub == 1 { nm = (m-1+dv+12)%12+1 }
+                    if sub == 2 { nd = (d-1+dv+month_days(y,m))%month_days(y,m)+1 }
+                    nd = std.num.min(nd,month_days(ny,nm))
+                    f.controls[i].text = date_text(ny,nm,nd)
+                    f.fire(i,"on_change","")
+                    true
+                }
+                _ => false
+            }
+        }
+        .Memo => {
+            if f.controls[i].has(F_READONLY) {
+                if name == "Up" { f.controls[i].scroll = batatui.sub(f.controls[i].scroll,1); return true }
+                if name == "Down" { f.controls[i].scroll += 1; return true }
+                return false
+            }
+            let w = batatui.sub(f.rects[i].w,2)
+            let rows = memo_rows(f.controls[i].text,w,f.controls[i].has(F_WRAP))
+            let (row,col) = memo_caret(rows,f.controls[i].caret)
+            if name == "Up" || name == "Down" {
+                let nr = if name == "Up" { batatui.sub(row,1) } else { std.num.min(row+1,batatui.sub(rows.len(),1)) }
+                let (text,start) = rows[nr].clone()
+                let pos: u64 = 0
+                let cc: u64 = 0
+                while pos < text.len() {
+                    let e = std.text.next_grapheme(text,pos)
+                    let gw = batatui.width(text[pos..e].clone())
+                    if cc+gw > col { break }
+                    cc += gw
+                    pos = e
+                }
+                f.controls[i].caret = start+pos
+                return true
+            }
+            if name == "Enter" {
+                let s = f.controls[i].text.clone()
+                let at = std.num.min(f.controls[i].caret,s.len())
+                f.controls[i].text = "${s[0..at].clone()}\n${s[at..s.len()].clone()}"
+                f.controls[i].caret = at+1
+                f.fire(i,"on_change","")
+                return true
+            }
+            if name == "Home" || name == "End" {
+                let (text,start) = rows[row].clone()
+                f.controls[i].caret = if name == "Home" { start } else { start+text.len() }
+                return true
+            }
+            if edit_text(mut f.controls[i],name) { f.fire(i,"on_change",""); return true }
+            name == "Left" || name == "Right" || typed(name)
+        }
+        .CheckBox | .Switch | .Collapsible => {
+            if name == "Space" || (k == .Collapsible && (name == "Enter" || name == "Left" || name == "Right")) {
+                let nv = if k == .Collapsible && name == "Left" { false } else if k == .Collapsible && name == "Right" { true } else { !f.controls[i].checked }
+                f.controls[i].checked = nv
+                f.fire(i,"on_change","")
+                return true
+            }
+            false
+        }
+        .AlarmBanner => {
+            if name == "Enter" || name == "Space" {
+                f.controls[i].checked = true
+                f.fire(i,"on_click","")
+                f.fire(i,"on_change","")
+                return true
+            }
+            false
+        }
+        .RadioGroup => {
+            if !is_nav(name) { return false }
+            let ni = list_move(f.controls[i].index,f.controls[i].items.len(),page,name)
+            if ni != f.controls[i].index { f.controls[i].index = ni; f.fire(i,"on_change","") }
+            true
+        }
+        .ComboBox => {
+            if name == "Enter" || name == "Space" || name == "F4" {
+                f.controls[i].sub = std.num.max(0i64,f.controls[i].index).to_u64()
+                f.overlay = i
+                return true
+            }
+            if name == "Up" || name == "Down" {
+                let ni = list_move(f.controls[i].index,f.controls[i].items.len(),1,name)
+                if ni != f.controls[i].index { f.controls[i].index = ni; f.fire(i,"on_change","") }
+                return true
+            }
+            false
+        }
+        .ListBox | .Table | .MessageList | .FilePicker => {
+            if name == "Enter" {
+                if k == .FilePicker {
+                    let it = f.item(f.controls[i].name)
+                    let dir = f.controls[i].text.clone()
+                    if it == "../" { f.controls[i].text = parent_dir(dir); f.controls[i].flags |= F_STALE; f.controls[i].index = 0; return true }
+                    if it.ends_with("/") { f.controls[i].text = join_path(dir,it[0..it.len()-1].clone()); f.controls[i].flags |= F_STALE; f.controls[i].index = 0; return true }
+                    f.fire(i,"on_open",join_path(dir,it))
+                    return f.handles(i,"on_open")
+                }
+                if f.controls[i].index >= 0 && f.handles(i,"on_open") { let it = f.item(f.controls[i].name); f.fire(i,"on_open",it); return true }
+                return false
+            }
+            if !is_nav(name) { return false }
+            let ni = list_move(f.controls[i].index,f.controls[i].items.len(),page,name)
+            if ni != f.controls[i].index { f.controls[i].index = ni; f.fire(i,"on_select","") }
+            true
+        }
+        .DataGrid => {
+            let ncol = f.controls[i].columns.len().to_i64()
+            if name == "<" || name == ">" || name == "s" {
+                if name == "<" { f.controls[i].value = if f.controls[i].value <= 0 { ncol-1 } else { f.controls[i].value-1 } }
+                if name == ">" { f.controls[i].value = (f.controls[i].value+1)%std.num.max(1i64,ncol) }
+                if name == "s" { f.controls[i].flags = f.controls[i].flags ^ F_DESC }
+                let col = std.num.max(0i64,f.controls[i].value).to_u64()
+                let desc = f.controls[i].has(F_DESC)
+                sort_rows(mut f.controls[i],col,desc)
+                f.fire(i,"on_sort","$col")
+                return true
+            }
+            if name == "Enter" && f.controls[i].index >= 0 && f.handles(i,"on_open") { let it = f.item(f.controls[i].name); f.fire(i,"on_open",it); return true }
+            if !is_nav(name) { return false }
+            let ni = list_move(f.controls[i].index,f.controls[i].items.len(),page,name)
+            if ni != f.controls[i].index { f.controls[i].index = ni; f.fire(i,"on_select","") }
+            true
+        }
+        .Tree => {
+            let vis = tree_visible(f.controls[i])
+            let row: u64 = 0
+            for n in 0..vis.len() { if vis[n].to_i64() == f.controls[i].index { row = n } }
+            if is_nav(name) {
+                let nr = list_move(row.to_i64(),vis.len(),page,name)
+                if nr >= 0 && vis[nr.to_u64()].to_i64() != f.controls[i].index {
+                    f.controls[i].index = vis[nr.to_u64()].to_i64()
+                    f.fire(i,"on_select","")
+                }
+                return true
+            }
+            if f.controls[i].index < 0 || vis.is_empty() { return false }
+            let cur = f.controls[i].index.to_u64()
+            let parent = tree_has_children(f.controls[i],cur)
+            match name {
+                "Right" | "Left" | "Space" => {
+                    if parent {
+                        let open = if name == "Space" { !f.controls[i].marks[cur] } else { name == "Right" }
+                        f.controls[i].marks[cur] = open
+                        f.fire(i,"on_change","")
+                    }
+                    true
+                }
+                "Enter" => {
+                    if parent { f.controls[i].marks[cur] = !f.controls[i].marks[cur]; return true }
+                    if !f.handles(i,"on_open") { return false }
+                    let it = f.item(f.controls[i].name)
+                    f.fire(i,"on_open",it)
+                    true
+                }
+                _ => false
+            }
+        }
+        .Tabs => {
+            let n = f.page_count(i).to_i64()
+            if n == 0 { return false }
+            if name == "Left" || name == "Right" || name == "Ctrl+PgUp" || name == "Ctrl+PgDn" {
+                let d: i64 = if name == "Left" || name == "Ctrl+PgUp" { n-1 } else { 1 }
+                f.controls[i].index = (std.num.max(0i64,f.controls[i].index)+d)%n
+                f.fire(i,"on_change","")
+                return true
+            }
+            false
+        }
+        .Slider => {
+            let st = std.num.max(1i64,f.controls[i].step)
+            let v = f.controls[i].value
+            let nv = match name {
+                "Left" | "Down" => v-st, "Right" | "Up" => v+st, "PgDn" => v-st*10, "PgUp" => v+st*10,
+                "Home" => f.controls[i].min, "End" => f.controls[i].max, _ => v
+            }
+            nv = std.num.clamp(nv,f.controls[i].min,f.controls[i].max)
+            if nv != v { f.controls[i].value = nv; f.fire(i,"on_change","") }
+            name == "Left" || name == "Right" || name == "Up" || name == "Down" || name == "PgUp" || name == "PgDn" || name == "Home" || name == "End"
+        }
+        .Calendar => {
+            let d: i64 = match name { "Left" => -1, "Right" => 1, "Up" => -7, "Down" => 7, "PgUp" => -30, "PgDn" => 30, _ => 0 }
+            if d == 0 { if name == "Enter" { f.fire(i,"on_click",""); return true }; return false }
+            f.controls[i].text = add_days(f.controls[i].text,d,f.now)
+            f.fire(i,"on_change","")
+            true
+        }
+        .Markdown | .Log | .Terminal => {
+            let s = f.controls[i].scroll
+            let total = if k == .Markdown { 100000 } else { f.controls[i].items.len() }
+            let view = batatui.sub(f.rects[i].h,2)
+            let top = if s == NONE { batatui.sub(total,view) } else { s }
+            match name {
+                "Up" => f.controls[i].scroll = batatui.sub(top,1)
+                "Down" => f.controls[i].scroll = top+1
+                "PgUp" => f.controls[i].scroll = batatui.sub(top,view)
+                "PgDn" => f.controls[i].scroll = top+view
+                "Home" => f.controls[i].scroll = 0
+                "End" => f.controls[i].scroll = if k == .Markdown { 0 } else { NONE }
+                _ => { return false }
+            }
+            if k != .Markdown && f.controls[i].scroll != NONE && f.controls[i].scroll+view >= total { f.controls[i].scroll = NONE }
+            true
+        }
+        _ => false
+    }
+}
+
+/// A mouse press at a cell: overlays first, then the control under it (focus, click, list rows, tabs...).
+pub fn Form.mouse(mut f: Form, button: u64, x: u64, y: u64) {
+    if f.overlay != NONE {
+        let o = f.overlay
+        let k = f.controls[o].kind
+        let r = f.rects[o]
+        if (k == .ComboBox || k == .MenuBar) && button == 0 {
+            let top = r.y+2
+            let items = if k == .ComboBox { f.controls[o].items.clone() } else { menu_items(f.controls[o].text,std.num.max(0i64,f.controls[o].index).to_u64()) }
+            if y >= top && y < top+items.len() {
+                f.controls[o].sub = y-top
+                f.key_overlay("Enter")
+                return
+            }
+            if k == .MenuBar && y == r.y {
+                f.mouse_menubar(o,x)
+                return
+            }
+        }
+        if k == .PopupMenu && button == 0 {
+            let top = f.controls[o].y+1
+            let n = popup_items(f.controls[o].text).len()
+            if y >= top && y < top+n { f.controls[o].sub = y-top; f.key_overlay("Enter"); return }
+        }
+        if k == .ConfirmDialog || k == .InputDialog || k == .CommandPalette { return }
+        f.close_overlay()
+        return
+    }
+    let hit = NONE
+    let n = f.controls.len()
+    for j in 0..n {
+        let i = n-1-j
+        if f.shown[i] && f.rects[i].contains(x,y) && !f.controls[i].kind.container() { hit = i; break }
+    }
+    if hit == NONE {
+        for j in 0..n {
+            let i = n-1-j
+            if f.shown[i] && f.rects[i].contains(x,y) { hit = i; break }
+        }
+    }
+    if button == 64 || button == 65 {
+        if hit == NONE { return }
+        let target = hit
+        let p = f.controls[hit].parent
+        if p != NONE && f.controls[p].kind == .ScrollBox && !f.controls[hit].kind.focusable() { target = p }
+        if f.controls[target].kind == .ScrollBox {
+            let maxs = batatui.sub(f.content_height(target),batatui.sub(f.controls[target].h,2))
+            let s = f.controls[target].scroll
+            f.controls[target].scroll = if button == 64 { batatui.sub(s,3) } else { std.num.min(s+3,maxs) }
+            return
+        }
+        let _ = f.key_control(target,if button == 64 { "Up" } else { "Down" })
+        return
+    }
+    if hit == NONE { return }
+    if button == 2 {
+        for i in 0..n {
+            let pop = f.controls[i].kind == .PopupMenu && (f.controls[i].text2.is_empty() || f.controls[i].text2 == f.controls[hit].name)
+            if pop {
+                f.controls[i].x = x
+                f.controls[i].y = y
+                f.open_overlay(i)
+                return
+            }
+        }
+        return
+    }
+    if button != 0 { return }
+    if f.can_focus(hit) { f.focus = hit }
+    let c = f.controls[hit].clone()
+    let r = f.rects[hit]
+    let k = c.kind
+    match k {
+        .Button | .Link => { f.fire(hit,"on_click",""); return }
+        .CheckBox | .Switch | .AlarmBanner => { let _ = f.key_control(hit,"Space") }
+        .Collapsible => { if y == r.y { let _ = f.key_control(hit,"Space") } }
+        .ComboBox => { let _ = f.key_control(hit,"Enter") }
+        .MenuBar => { f.mouse_menubar(hit,x) }
+        .RadioGroup => {
+            let row = batatui.sub(y,r.y+1)
+            if y > r.y && row < c.items.len() && row.to_i64() != c.index { f.controls[hit].index = row.to_i64(); f.fire(hit,"on_change","") }
+        }
+        .ListBox | .Table | .DataGrid | .MessageList | .FilePicker | .Tree => {
+            let head: u64 = if k == .Table || k == .DataGrid { 2 } else { 1 }
+            if k == .DataGrid && y == r.y+1 {
+                let cx = r.x+3
+                for col in 0..c.columns.len() {
+                    let (_,w) = column_spec(c.columns[col])
+                    if x < cx+w+1 {
+                        if f.controls[hit].value == col.to_i64() { f.controls[hit].flags = f.controls[hit].flags ^ F_DESC } else { f.controls[hit].value = col.to_i64() }
+                        let desc = f.controls[hit].has(F_DESC)
+                        sort_rows(mut f.controls[hit],col,desc)
+                        f.fire(hit,"on_sort","$col")
+                        return
+                    }
+                    cx += w+1
+                }
+                return
+            }
+            if y < r.y+head { return }
+            let page = batatui.sub(r.h,head+1)
+            let sel = std.num.max(0i64,c.index).to_u64()
+            let ofs = if sel >= page { sel+1-page } else { 0 }
+            let row = y-(r.y+head)+ofs
+            if k == .Tree {
+                let vis = tree_visible(c)
+                if row < vis.len() {
+                    let it = vis[row]
+                    if it.to_i64() == c.index { let _ = f.key_control(hit,"Enter") } else { f.controls[hit].index = it.to_i64(); f.fire(hit,"on_select","") }
+                }
+                return
+            }
+            if row < c.items.len() {
+                if row.to_i64() == c.index { let _ = f.key_control(hit,"Enter") } else { f.controls[hit].index = row.to_i64(); f.fire(hit,"on_select","") }
+            }
+        }
+        .Tabs => {
+            if y != r.y { return }
+            let cx = r.x
+            let pages: Vec<str> = []
+            for cc in f.controls { if cc.parent == hit && cc.kind == .TabSheet { pages.push(cc.text.clone()) } }
+            for p in 0..pages.len() {
+                let w = batatui.width(pages[p])+3
+                if x < cx+w {
+                    if f.controls[hit].index != p.to_i64() { f.controls[hit].index = p.to_i64(); f.fire(hit,"on_change","") }
+                    return
+                }
+                cx += w
+            }
+        }
+        .Slider => {
+            let lw: u64 = if c.checked { batatui.width(" ${c.value}") } else { 0 }
+            let span = std.num.max(1u64,batatui.sub(r.w,lw))
+            let pos = std.num.min(batatui.sub(x,r.x),span-1)
+            let nv = c.min+((c.max-c.min).to_f64()*pos.to_f64()/std.num.max(1u64,span-1).to_f64()).round().to_i64()
+            if nv != c.value { f.controls[hit].value = nv; f.fire(hit,"on_change","") }
+        }
+        _ => {}
+    }
+    f.fire(hit,"on_click","")
+}
+priv fn Form.mouse_menubar(mut f: Form, i: u64, x: u64) {
+    let cx = f.rects[i].x+1
+    for k in 0..f.controls[i].items.len() {
+        let w = batatui.width(f.controls[i].items[k])+2
+        if x >= cx && x < cx+w {
+            if f.overlay == i && f.controls[i].index == k.to_i64() { f.close_overlay(); return }
+            f.controls[i].index = k.to_i64()
+            f.controls[i].sub = 0
+            f.overlay = i
+            return
+        }
+        cx += w
+    }
+    f.close_overlay()
+}
+
+/// Advances time (wall-clock ns): fires due Timers, ends old toasts. True when something needs redrawing
+/// (a timer fired, a toast went, a spinner turns).
+pub fn Form.tick(mut f: Form, now: u64) -> bool {
+    f.now = now
+    let redraw = false
+    for i in 0..f.controls.len() {
+        let k = f.controls[i].kind
+        if k == .Spinner && f.shown[i] && f.controls[i].checked { redraw = true }
+        if k != .Timer || !f.controls[i].checked { continue }
+        if f.controls[i].due == 0 || f.controls[i].due > now+f.controls[i].interval*2000000 { f.controls[i].due = now+f.controls[i].interval*1000000; continue }
+        if now >= f.controls[i].due {
+            f.controls[i].due = now+f.controls[i].interval*1000000
+            f.fire(i,"on_timer","")
+            redraw = true
+        }
+    }
+    let keep: Vec<str> = []
+    let until: Vec<u64> = []
+    for j in 0..f.toasts.len() {
+        if f.toast_until[j] > now { keep.push(f.toasts[j].clone()); until.push(f.toast_until[j]) } else { redraw = true }
+    }
+    f.toasts = move keep
+    f.toast_until = move until
+    redraw
+}
+/// How long the run loop may wait for input (ms) before the next tick is due.
+pub fn Form.wait_ms(f: Form) -> i32 {
+    let wait: u64 = 1000
+    for i in 0..f.controls.len() {
+        let c = f.controls[i]
+        if c.kind == .Spinner && f.shown[i] && c.checked { wait = std.num.min(wait,std.num.max(c.interval,20)) }
+        if c.kind == .Timer && c.checked {
+            let left: u64 = if c.due > f.now { (c.due-f.now)/1000000 } else { 0 }
+            wait = std.num.min(wait,std.num.max(left,5))
+        }
+    }
+    if !f.toasts.is_empty() { wait = std.num.min(wait,200) }
+    wait.to_i64().to_i32()
+}

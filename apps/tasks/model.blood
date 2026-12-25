@@ -1,0 +1,274 @@
+namespace tasks
+
+// Tasks' data: tasks in lists, with due days and priorities; the Today / Upcoming / All / Completed views; the
+// quick-add line ("Call the bank tomorrow !high #Work"). Pure functions (tested below).
+
+@derive(std.Json)
+pub struct Task {
+    id: i64 = 0
+    title: str = ""
+    notes: str = ""
+    list: str = "Personal"
+    /// the day it is due (days since 1970; -1 none)
+    due: i64 = -1
+    /// 0 none, 1 low, 2 medium, 3 high
+    prio: i64 = 0
+    done: bool = false
+    done_on: i64 = -1
+    /// its place in its list (smaller first)
+    order: i64 = 0
+}
+
+@derive(std.Json)
+pub struct Store {
+    tasks: Vec<Task> = Vec.new<Task>()
+    lists: Vec<str> = Vec.new<str>()
+    next_id: i64 = 1
+}
+
+/// The views: 0 Today, 1 Upcoming, 2 All, 3 Completed, 4.. the lists.
+pub fn view_name(st: Store, v: i64) -> str {
+    if v == 0 { "Today" } else if v == 1 { "Upcoming" } else if v == 2 { "All" } else if v == 3 { "Completed" }
+    else if v - 4 < st.lists.len().to_i64() { st.lists[(v - 4).to_u64()].clone() } else { "" }
+}
+
+/// Is task `t` in view `v` on day `today`?
+pub fn in_view(st: Store, t: Task, v: i64, today: i64) -> bool {
+    if v == 0 { return !t.done && t.due >= 0 && t.due <= today || (t.done && t.done_on == today && t.due >= 0 && t.due <= today) }
+    if v == 1 { return !t.done && t.due > today }
+    if v == 2 { return !t.done }
+    if v == 3 { return t.done }
+    !t.done && t.list == view_name(st, v)
+}
+
+/// The tasks of a view in order: open ones by their place (Today: overdue first; Upcoming: by day), then those
+/// done today (Today only). Indexes into st.tasks.
+pub fn shown(st: Store, v: i64, today: i64) -> Vec<u64> {
+    let out = Vec.new<u64>()
+    for i in 0..st.tasks.len() {
+        let t = st.tasks[i].clone()
+        if !in_view(st, t, v, today) { continue }
+        let at = out.len()
+        for k in 0..out.len() {
+            if comes_before(t, st.tasks[out[k]], v) { at = k; break }
+        }
+        let next = Vec.new<u64>()
+        for k in 0..out.len() { if k == at { next.push(i) }; next.push(out[k]) }
+        if at == out.len() { next.push(i) }
+        out = next
+    }
+    out
+}
+
+fn comes_before(a: Task, b: Task, v: i64) -> bool {
+    if a.done != b.done { return !a.done }
+    if v == 3 { return a.done_on > b.done_on }
+    if v == 1 && a.due != b.due { return a.due < b.due }
+    if v == 0 && a.due != b.due { return a.due < b.due }
+    a.order < b.order
+}
+
+/// How many open tasks a view has.
+pub fn count(st: Store, v: i64, today: i64) -> i64 {
+    let n: i64 = 0
+    for t in st.tasks { if !t.done && in_view(st, t, v, today) { n = n + 1 } }
+    n
+}
+
+pub fn Store.find(st: Store, id: i64) -> i64 {
+    for i in 0..st.tasks.len() { if st.tasks[i].id == id { return i.to_i64() } }
+    -1
+}
+
+/// A new task at the end of its list.
+pub fn Store.add(mut st: Store, t: Task) -> i64 {
+    let n = t.clone()
+    n.id = st.next_id
+    st.next_id = st.next_id + 1
+    let last: i64 = 0
+    for x in st.tasks { if x.order >= last { last = x.order + 1 } }
+    n.order = last
+    if !has_list(st, n.list) { st.lists.push(n.list.clone()) }
+    st.tasks.push(n)
+    st.next_id - 1
+}
+
+pub fn has_list(st: Store, name: str) -> bool {
+    for l in st.lists { if l.lower() == name.lower() { return true } }
+    false
+}
+
+/// The list's name as it is written in the lists ("work" -> "Work").
+pub fn list_named(st: Store, name: str) -> str {
+    for l in st.lists { if l.lower() == name.lower() { return l.clone() } }
+    name.clone()
+}
+
+pub fn Store.set_done(mut st: Store, id: i64, done: bool, today: i64) {
+    let i = st.find(id)
+    if i < 0 { return }
+    st.tasks[i.to_u64()].done = done
+    st.tasks[i.to_u64()].done_on = if done { today } else { -1 }
+}
+
+pub fn Store.remove(mut st: Store, id: i64) {
+    let kept = Vec.new<Task>()
+    for t in st.tasks { if t.id != id { kept.push(t.clone()) } }
+    st.tasks = kept
+}
+
+/// Moves the task at place `src` of `order` (a view's task indexes) to before place `to` (order.len(): the end):
+/// the view's tasks get places 0, 1, 2... in the new order.
+pub fn Store.reorder(mut st: Store, order: Vec<u64>, src: u64, to: u64) {
+    if src >= order.len() { return }
+    let moved = Vec.new<u64>()
+    for k in 0..order.len() {
+        if k == to { moved.push(order[src]) }
+        if k != src { moved.push(order[k]) }
+    }
+    if to >= order.len() { moved.push(order[src]) }
+    let base: i64 = 0
+    for k in 0..moved.len() { st.tasks[moved[k]].order = base + k.to_i64() }
+    // the rest keep their places after these
+    for i in 0..st.tasks.len() {
+        let inside = false
+        for m in moved { if m == i { inside = true } }
+        if !inside { st.tasks[i].order = st.tasks[i].order + moved.len().to_i64() }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- quick add
+
+/// "Call the bank tomorrow !high #Work": the title, and the day, priority and list the words give.
+/// Days: today, tomorrow, a weekday name (the next one), "in 3 days", or 2026-12-31. Priorities: !, !!, !!!,
+/// !low, !medium, !high. Lists: #Name.
+pub fn quick(line: str, today: i64, list: str) -> Task {
+    let t = Task { list: list.clone() }
+    let words = Vec.new<str>()
+    let ws = line.trim().split(" ")
+    let k = 0u64
+    while k < ws.len() {
+        let w = ws[k].trim()
+        let wl = w.lower()
+        if w == "" { k = k + 1; continue }
+        if wl == "today" { t.due = today }
+        else if wl == "tomorrow" { t.due = today + 1 }
+        else if wl == "in" && k + 2 < ws.len() && (ws[k + 2].lower() == "days" || ws[k + 2].lower() == "day") && int(ws[k + 1], -1) >= 0 {
+            t.due = today + int(ws[k + 1], 0)
+            k = k + 2
+        }
+        else if day_word(wl) >= 0 {
+            let d = day_word(wl)
+            let ahead = (d - weekday(today) + 7) % 7
+            t.due = today + (if ahead == 0 { 7 } else { ahead })
+        }
+        else if parse_iso(w, -1) >= 0 { t.due = parse_iso(w, -1) }
+        else if w == "!" || wl == "!low" { t.prio = 1 }
+        else if w == "!!" || wl == "!medium" { t.prio = 2 }
+        else if w == "!!!" || wl == "!high" { t.prio = 3 }
+        else if w.len() > 1 && w.starts_with("#") { t.list = w[1..w.len()].clone() }
+        else { words.push(w.clone()) }
+        k = k + 1
+    }
+    let title = ""
+    for i in 0..words.len() {
+        if i > 0 { title.push(" ") }
+        title.push(words[i])
+    }
+    t.title = title
+    t
+}
+
+/// 0..6 for a weekday's name or its first three letters, -1 otherwise.
+fn day_word(w: str) -> i64 {
+    for d in 0i64..7 {
+        let n = weekday_name(d).lower()
+        if w == n || (w.len() >= 3 && n.starts_with(w)) { return d }
+    }
+    -1
+}
+
+/// How a due day reads: "Today", "Tomorrow", "Yesterday", "Overdue · 3 days", "Fri", "Mon 4 Jan".
+pub fn due_text(due: i64, today: i64) -> str {
+    if due < 0 { return "" }
+    if due == today { return "Today" }
+    if due == today + 1 { return "Tomorrow" }
+    if due == today - 1 { return "Yesterday" }
+    if due < today { return "${today - due} days late" }
+    if due - today < 7 { return weekday_name(weekday(due)) }
+    short_date(due)
+}
+
+pub fn prio_name(p: i64) -> str { if p == 3 { "High" } else if p == 2 { "Medium" } else if p == 1 { "Low" } else { "None" } }
+
+pub fn sample_store(today: i64) -> Store {
+    let st = Store {}
+    st.lists.push("Personal")
+    st.lists.push("Work")
+    st.lists.push("Groceries")
+    let _ = st.add(Task { title: "Renew the car insurance", list: "Personal", due: today - 1, prio: 3 })
+    let _ = st.add(Task { title: "Send the quarterly report", list: "Work", due: today, prio: 2, notes: "Numbers from the shared sheet; charts as PNG." })
+    let _ = st.add(Task { title: "Book the dentist", list: "Personal", due: today })
+    let _ = st.add(Task { title: "Review Sam's pull request", list: "Work", due: today + 1, prio: 1 })
+    let _ = st.add(Task { title: "Plan the team offsite", list: "Work", due: today + 5 })
+    let _ = st.add(Task { title: "Oat milk", list: "Groceries" })
+    let _ = st.add(Task { title: "Coffee beans", list: "Groceries", prio: 1 })
+    let _ = st.add(Task { title: "Fresh basil", list: "Groceries" })
+    let _ = st.add(Task { title: "Call grandma", list: "Personal", due: today + 2 })
+    let w = st.add(Task { title: "Water the plants", list: "Personal", due: today })
+    st.set_done(w, true, today)
+    st
+}
+
+test "quick add reads days, priorities and lists" {
+    let today = days_from_civil(2026, 12, 24)
+    let t = quick("Call the bank tomorrow !high #Work", today, "Personal")
+    assert t.title == "Call the bank" && t.due == today + 1 && t.prio == 3 && t.list == "Work"
+    let u = quick("Pay rent fri !!", today, "Personal")
+    assert u.title == "Pay rent" && u.due == today + 1 && u.prio == 2 && u.list == "Personal"
+    let v = quick("Dentist in 3 days", today, "Home")
+    assert v.title == "Dentist" && v.due == today + 3
+    let w = quick("Stand-up thursday", today, "Work")
+    assert w.due == today + 7
+    assert quick("Taxes 2027-04-15", today, "x").due == days_from_civil(2027, 4, 15)
+    assert quick("Just a title", today, "x").due == -1
+}
+
+test "views pick their tasks and order them" {
+    let today: i64 = 20000
+    let st = sample_store(today)
+    let v = shown(st, 0, today)
+    // overdue first, then today's by place, then the one done today
+    assert st.tasks[v[0]].title == "Renew the car insurance"
+    assert st.tasks[v[v.len() - 1]].title == "Water the plants" && st.tasks[v[v.len() - 1]].done
+    assert count(st, 0, today) == 3
+    let up = shown(st, 1, today)
+    assert up.len() == 3 && st.tasks[up[0]].due == today + 1 && st.tasks[up[2]].due == today + 5
+    assert count(st, 2, today) == 9 && shown(st, 3, today).len() == 1
+    assert shown(st, 4 + 2, today).len() == 3
+}
+
+test "done, reorder and remove" {
+    let today: i64 = 20000
+    let st = sample_store(today)
+    let g = shown(st, 6, today)
+    assert st.tasks[g[0]].title == "Oat milk"
+    st.reorder(g, 2, 0)
+    let g2 = shown(st, 6, today)
+    assert st.tasks[g2[0]].title == "Fresh basil" && st.tasks[g2[1]].title == "Oat milk"
+    st.reorder(g2, 0, 3)
+    let g3 = shown(st, 6, today)
+    assert st.tasks[g3[2]].title == "Fresh basil"
+    let id = st.tasks[g3[0]].id
+    st.set_done(id, true, today)
+    assert shown(st, 6, today).len() == 2 && shown(st, 3, today).len() == 2
+    st.remove(id)
+    assert st.find(id) == -1
+}
+
+test "due days read as people say them" {
+    let today = days_from_civil(2026, 12, 24)
+    assert due_text(today, today) == "Today" && due_text(today + 1, today) == "Tomorrow"
+    assert due_text(today - 3, today) == "3 days late" && due_text(today + 3, today) == "Sunday"
+    assert due_text(today + 11, today) == "Mon 4 Jan"
+}

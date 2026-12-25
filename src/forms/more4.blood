@@ -1,0 +1,1087 @@
+namespace cell
+
+// Bloodcell components that need host features beyond presses and typing: pointer drags ($drag), hover
+// ($hover), key recording ($keys), scroll offsets ($scroll), canvas taps ($tap) and Enter in a field ($submit).
+// Like form.blood: screen operations only, the same on every host. What each host does with these props:
+//
+//   $drag "N"   GPU: View.on_drag; Android: an OnTouchListener. Each move is an edit "PHASE X Y DX DY W H":
+//               PHASE s (start), m (move), e (end) or c (cancelled); X, Y the pointer in the box of the element's
+//               N-th ancestor (1: its parent), DX, DY how far it moved since the start, W, H that box's size.
+//   $hover "1"  GPU: the pointer coming within the element and leaving it (Blood ui tracks hover over controls:
+//               the element is made one): edits "1 X Y W H" (its box in the form) and "0". Android has no hover:
+//               a long press sends "L X Y W H".
+//   $keys "1"   (on an input) GPU: while it has the keyboard, every key with its modifiers is an edit
+//               ("mod+shift+k"; "" for Backspace alone; "@focus" / "@blur"). Android: hardware keys, or the last
+//               character typed on the screen keyboard.
+//   $scroll "1" (on a scroll) its offset as an edit ("120.5") when it changes.
+//   $tap "1"    (on a plot) a press as an edit "X Y" (points in the plot).
+//   $submit "1" (on an input) Enter sends the text with "\n" at its end.
+// Ids: a control's block is id .. id + 999 as everywhere (the terminal takes ten blocks: see Ui.terminal).
+
+// ---------------------------------------------------------------------------------------------- drags
+
+/// One drag report (the edit text of a $drag element).
+pub struct Drag {
+    phase: str = ""
+    x: f32 = 0.0
+    y: f32 = 0.0
+    dx: f32 = 0.0
+    dy: f32 = 0.0
+    w: f32 = 0.0
+    h: f32 = 0.0
+}
+
+fn num4(s: str) -> f32 { (std.num.parse_f64(s.trim()) ?? 0.0).to_f32() }
+fn abs4(x: f32) -> f32 { if x < 0.0 { 0.0 - x } else { x } }
+fn clamp4(x: f32, lo: f32, hi: f32) -> f32 { if x < lo { lo } else if x > hi { hi } else { x } }
+
+/// A drag report read from its text ("m 120 40 12 0 300 200").
+pub fn drag_of(text: str) -> Drag {
+    let f = text.trim().split(" ")
+    if f.len() < 7 { return Drag {} }
+    Drag { phase: f[0].clone(), x: num4(f[1]), y: num4(f[2]), dx: num4(f[3]), dy: num4(f[4]), w: num4(f[5]), h: num4(f[6]) }
+}
+
+/// The drag is over (released or cancelled).
+pub fn Drag.ended(d: Drag) -> bool { d.phase == "e" || d.phase == "c" }
+
+/// A drag that ended where it began: a tap (a drag handle's press).
+pub fn Drag.tap(d: Drag) -> bool { d.phase == "e" && abs4(d.dx) + abs4(d.dy) < 6.0 }
+
+/// Something you can drag (`level`: whose box the reports measure in, 1 its parent). Drags: edits (id, report).
+pub fn FormOps.dragger(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32, bg: str, radius: f32, level: u64) {
+    o.place(parent, id, "view", x, y, w, h)
+    if bg != "" { o.style(id, "backgroundColor", bg) }
+    if radius > 0.0 { o.style(id, "borderRadius", "${radius}") }
+    o.prop(id, "$$drag", "${level}")
+}
+
+// ---------------------------------------------------------------------------------------------- resizable panes
+
+/// Two panes with a handle between them you drag: the first takes `ratio` (0..1) of the room, side by side or
+/// (vertical) one over the other. The panes are id + 1 and id + 4 (a code app puts its children there); the
+/// handle (id + 2) reports drags: cell.split_ratio_from(ratio at the drag's start, text, vertical) is the new ratio.
+pub fn FormOps.resizable(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                         ratio: f32, vertical: bool, first_bg: str, second_bg: str, line: str, dragging: bool, accent: str) {
+    let r = clamp4(ratio, 0.05, 0.95)
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "flexDirection", if vertical { "column" } else { "row" })
+    o.create(id + 1, "view")
+    o.style(id + 1, "flex", "${r * 1000.0}")
+    o.style(id + 1, if vertical { "minHeight" } else { "minWidth" }, "0")
+    if first_bg != "" { o.style(id + 1, "backgroundColor", first_bg); o.style(id + 1, "borderRadius", "8") }
+    o.add(id, id + 1)
+    // the handle: 10 points to grab, a thin line in its middle (the accent while it is dragged)
+    o.create(id + 2, "view")
+    o.style(id + 2, if vertical { "height" } else { "width" }, "10")
+    o.style(id + 2, "justifyContent", "center")
+    o.style(id + 2, "alignItems", "center")
+    o.prop(id + 2, "$$drag", "1")
+    o.add(id, id + 2)
+    o.create(id + 3, "view")
+    o.style(id + 3, if vertical { "height" } else { "width" }, if dragging { "3" } else { "1" })
+    o.style(id + 3, if vertical { "width" } else { "height" }, "100%")
+    o.style(id + 3, "backgroundColor", if dragging { accent.clone() } else { line.clone() })
+    o.add(id + 2, id + 3)
+    o.create(id + 4, "view")
+    o.style(id + 4, "flex", "${(1.0 - r) * 1000.0}")
+    o.style(id + 4, if vertical { "minHeight" } else { "minWidth" }, "0")
+    if second_bg != "" { o.style(id + 4, "backgroundColor", second_bg); o.style(id + 4, "borderRadius", "8") }
+    o.add(id, id + 4)
+}
+
+/// The first pane's share during a drag of the handle (its report `text`) that began at share `start`, kept
+/// within 0.1 .. 0.9. (The distance moved is used, not the pointer's place: the handle moves as you drag.)
+pub fn split_ratio_from(start: f32, text: str, vertical: bool) -> f32 {
+    let d = drag_of(text)
+    let room = if vertical { d.h } else { d.w }
+    if room <= 10.0 { return start }
+    clamp4(start + (if vertical { d.dy } else { d.dx }) / (room - 10.0), 0.1, 0.9)
+}
+
+// ---------------------------------------------------------------------------------------------- drag and drop
+
+/// Row pitch of a drag list (row height + gap).
+pub const DRAG_ROW: f32 = 40.0
+pub const DRAG_GAP: f32 = 4.0
+
+/// A list whose rows you drag to put them in another order, or onto the drop target under it (`target`, ""
+/// none). `dragging` is the row being dragged (-1 none), `over` where it would go (a row index, -2 the target).
+/// Row i (id + 10 + i * 4) reports drags measured in the list's box: cell.drop_index(text, n, target != "") is
+/// where it goes.
+pub fn FormOps.drag_list(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                         items: str, dragging: i64, over: i64, target: str,
+                         row_bg: str, accent: str, color: str, muted: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "gap", "${DRAG_GAP}")
+    let rows = if items == "" { Vec.new<str>() } else { items.split("\n") }
+    let n = if rows.len() > 240 { 240u64 } else { rows.len() }
+    for i in 0..n {
+        let k = id + 10 + i * 4
+        let lifted = dragging == i.to_i64()
+        o.create(k, "view")
+        o.style(k, "height", "${DRAG_ROW}")
+        o.style(k, "flexDirection", "row")
+        o.style(k, "alignItems", "center")
+        o.style(k, "gap", "10")
+        o.style(k, "paddingLeft", "10")
+        o.style(k, "paddingRight", "12")
+        o.style(k, "borderRadius", "8")
+        o.style(k, "backgroundColor", row_bg.clone())
+        // the same border on every row, whatever happens: a drag changes colours only, never the layout
+        o.style(k, "borderWidth", "1")
+        o.style(k, "borderColor", if lifted { accent.clone() } else { "transparent" })
+        // the row being dragged stays as a faint place holder (its ghost follows the pointer: drag_ghost)
+        if lifted { o.style(k, "opacity", "0.35") }
+        o.prop(k, "$$drag", "1")
+        o.add(id, k)
+        o.text(k, k + 2, "≡", muted, size + 2.0, false)
+        o.text(k, k + 1, rows[i], color, size, false)
+        o.style(k + 1, "flex", "1")
+    }
+    // the line for "at the end" is always there (shown only when needed): the rows' parent keeps the same
+    // children while a row is dragged (Android loses a touch whose view is taken out and put back)
+    o.create(id + 5, "view")
+    o.style(id + 5, "height", "3")
+    o.style(id + 5, "borderRadius", "2")
+    o.style(id + 5, "backgroundColor", if dragging >= 0 && over == n.to_i64() && dragging != over - 1 { accent.clone() } else { "transparent" })
+    o.add(id, id + 5)
+    if target != "" {
+        o.create(id + 6, "view")
+        o.style(id + 6, "height", "52")
+        o.style(id + 6, "marginTop", "8")
+        o.style(id + 6, "borderRadius", "10")
+        o.style(id + 6, "borderWidth", "2")
+        o.style(id + 6, "borderColor", if over == -2 { accent.clone() } else { muted.clone() })
+        if over == -2 { o.style(id + 6, "backgroundColor", mix_colour(accent, row_bg, 0.25)) }
+        o.style(id + 6, "justifyContent", "center")
+        o.style(id + 6, "alignItems", "center")
+        o.add(id, id + 6)
+        o.text(id + 6, id + 7, target, if over == -2 { color.clone() } else { muted.clone() }, size, false)
+    }
+}
+
+/// Over a drag list while a row is dragged: the line where it would go (between rows) and the row's ghost under
+/// the pointer, both positioned in the list's box (drawn over the rows, so the rows never move while dragging).
+pub fn FormOps.drag_ghost(mut o: FormOps, id: u64, items: str, dragging: i64, over: i64, y: f32,
+                          row_bg: str, accent: str, color: str, size: f32) {
+    let rows = if items == "" { Vec.new<str>() } else { items.split("\n") }
+    let n = rows.len().to_i64()
+    if dragging < 0 || dragging >= n { return }
+    let pitch = DRAG_ROW + DRAG_GAP
+    if over >= 0 && over != dragging && over != dragging + 1 {
+        o.create(id + 1, "view")
+        o.style(id + 1, "position", "absolute")
+        o.style(id + 1, "left", "0")
+        o.style(id + 1, "right", "0")
+        o.style(id + 1, "top", "${over.to_f32() * pitch - DRAG_GAP / 2.0 - 1.5}")
+        o.style(id + 1, "height", "3")
+        o.style(id + 1, "borderRadius", "2")
+        o.style(id + 1, "backgroundColor", accent)
+        o.add(id, id + 1)
+    }
+    let top0 = y - DRAG_ROW / 2.0
+    let top = if top0 < -DRAG_ROW / 2.0 { -DRAG_ROW / 2.0 } else { top0 }
+    o.create(id + 2, "view")
+    o.style(id + 2, "position", "absolute")
+    o.style(id + 2, "left", "0")
+    o.style(id + 2, "right", "0")
+    o.style(id + 2, "top", "${top}")
+    o.style(id + 2, "height", "${DRAG_ROW}")
+    o.style(id + 2, "flexDirection", "row")
+    o.style(id + 2, "alignItems", "center")
+    o.style(id + 2, "paddingLeft", "10")
+    o.style(id + 2, "paddingRight", "12")
+    o.style(id + 2, "borderRadius", "8")
+    o.style(id + 2, "borderWidth", "1")
+    o.style(id + 2, "borderColor", accent)
+    o.style(id + 2, "backgroundColor", mix_colour(accent, row_bg, 0.18))
+    o.style(id + 2, "boxShadow", "0 6px 18px rgba(0,0,0,0.25)")
+    o.add(id, id + 2)
+    o.text(id + 2, id + 3, rows[dragging.to_u64()], color, size, false)
+}
+
+/// Where a row dragged in a drag list of `n` rows goes, from its report: the index to put it before (0 .. n),
+/// or -2 for the drop target (`has_target`).
+pub fn drop_index(text: str, n: u64, has_target: bool) -> i64 {
+    let d = drag_of(text)
+    let pitch = DRAG_ROW + DRAG_GAP
+    if has_target && d.y > n.to_f32() * pitch + 4.0 { return -2 }
+    let at = ((d.y + pitch / 2.0) / pitch).to_i64()
+    if at < 0 { 0 } else if at > n.to_i64() { n.to_i64() } else { at }
+}
+
+/// `items` (one a line) with line `from` moved to before line `to` (0 .. count; as drop_index says).
+pub fn list_move(items: str, from: i64, to: i64) -> str {
+    let rows = items.split("\n")
+    if from < 0 || from.to_u64() >= rows.len() || to < 0 { return items.clone() }
+    let f = from.to_u64()
+    let t = if to.to_u64() > rows.len() { rows.len() } else { to.to_u64() }
+    let kept = Vec.new<str>()
+    for i in 0..rows.len() { if i != f { kept.push(rows[i].clone()) } }
+    let at = if t > f { t - 1 } else { t }
+    let out = ""
+    let put = false
+    for i in 0..kept.len() {
+        if i == at { if out != "" { out.push("\n") }; out.push(rows[f]); put = true }
+        if out != "" { out.push("\n") }
+        out.push(kept[i])
+    }
+    if !put { if out != "" { out.push("\n") }; out.push(rows[f]) }
+    out
+}
+
+/// `items` without line `i`.
+pub fn list_remove(items: str, i: i64) -> str {
+    let rows = items.split("\n")
+    let out = ""
+    for j in 0..rows.len() {
+        if j.to_i64() == i { continue }
+        if out != "" { out.push("\n") }
+        out.push(rows[j])
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------------------- canvas
+
+/// Drawing commands for a canvas (FormOps.canvas, Ui.canvas), in points of a `w` x `h` box. Colours are CSS
+/// ("#0a84ff", "rgba(255,0,0,0.5)" has no spaces). Fills are drawn first, then lines, then text.
+pub struct Paint {
+    out: str = ""
+    w: f32 = 100.0
+    h: f32 = 100.0
+}
+
+pub fn Paint.new(w: f32, h: f32) -> Paint { Paint { w: if w > 0.0 { w } else { 1.0 }, h: if h > 0.0 { h } else { 1.0 } } }
+
+fn Paint.at(p: Paint, x: f32, y: f32) -> str { " ${p10k((x / p.w).to_f64())},${p10k((y / p.h).to_f64())}" }
+
+fn Paint.add(mut p: Paint, s: str) {
+    if p.out != "" { p.out.push("|") }
+    p.out.push(s)
+}
+
+fn paint_colour(c: str) -> str { c.replace(" ", "") }
+
+/// A straight line.
+pub fn Paint.line(mut p: Paint, x1: f32, y1: f32, x2: f32, y2: f32, colour: str, width: f32) {
+    p.add("${paint_colour(colour)} ${width}${p.at(x1, y1)}${p.at(x2, y2)}")
+}
+
+/// A line through points x0, y0, x1, y1, ...
+pub fn Paint.polyline(mut p: Paint, pts: Vec<f32>, colour: str, width: f32) {
+    if pts.len() < 4 { return }
+    let s = "${paint_colour(colour)} ${width}"
+    let i = 0u64
+    while i + 1 < pts.len() { s.push(p.at(pts[i], pts[i + 1])); i = i + 2 }
+    p.add(s)
+}
+
+/// A rectangle's outline.
+pub fn Paint.rect(mut p: Paint, x: f32, y: f32, w: f32, h: f32, colour: str, width: f32) {
+    p.polyline([x, y, x + w, y, x + w, y + h, x, y + h, x, y], colour, width)
+}
+
+/// A filled polygon (points x0, y0, ...): filled as a fan from the first point, so convex shapes (and shapes
+/// every point of which the first point sees) come out right.
+pub fn Paint.fill_poly(mut p: Paint, pts: Vec<f32>, colour: str) {
+    if pts.len() < 6 { return }
+    let s = "F ${paint_colour(colour)}"
+    let i = 0u64
+    while i + 1 < pts.len() { s.push(p.at(pts[i], pts[i + 1])); i = i + 2 }
+    p.add(s)
+}
+
+/// A filled rectangle.
+pub fn Paint.fill_rect(mut p: Paint, x: f32, y: f32, w: f32, h: f32, colour: str) {
+    p.fill_poly([x, y, x + w, y, x + w, y + h, x, y + h], colour)
+}
+
+fn arc_pts(cx: f32, cy: f32, r: f32, a0: f32, a1: f32) -> Vec<f32> {
+    let pts = Vec.new<f32>()
+    let sweep = a1 - a0
+    let steps0 = (abs4(sweep) / 6.0).to_u64() + 2
+    let steps = if steps0 > 90 { 90u64 } else { steps0 }
+    for i in 0..steps + 1 {
+        let a = (a0 + sweep * i.to_f32() / steps.to_f32()).to_f64() * 3.141592653589793 / 180.0
+        pts.push(cx + r * cos_of(a).to_f32())
+        pts.push(cy + r * sin_of(a).to_f32())
+    }
+    pts
+}
+
+/// An arc of a circle from angle `a0` to `a1` (degrees, 0 at 3 o'clock, clockwise).
+pub fn Paint.arc(mut p: Paint, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, colour: str, width: f32) {
+    p.polyline(arc_pts(cx, cy, r, a0, a1), colour, width)
+}
+
+/// A circle's outline.
+pub fn Paint.circle(mut p: Paint, cx: f32, cy: f32, r: f32, colour: str, width: f32) { p.arc(cx, cy, r, 0.0, 360.0, colour, width) }
+
+/// A filled circle.
+pub fn Paint.fill_circle(mut p: Paint, cx: f32, cy: f32, r: f32, colour: str) {
+    let pts = arc_pts(cx, cy, r, 0.0, 360.0)
+    p.fill_poly(pts, colour)
+}
+
+/// A filled pie wedge from `a0` to `a1` (degrees).
+pub fn Paint.pie(mut p: Paint, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, colour: str) {
+    let pts: Vec<f32> = [cx, cy]
+    for v in arc_pts(cx, cy, r, a0, a1) { pts.push(v) }
+    p.fill_poly(pts, colour)
+}
+
+/// Text with its top-left corner at x, y, `size` points.
+pub fn Paint.text(mut p: Paint, x: f32, y: f32, text: str, colour: str, size: f32) {
+    let t = text.replace("%", "%25").replace("|", "%7C").replace("\n", " ")
+    p.add("T ${paint_colour(colour)} ${size}${p.at(x, y)} ${t}")
+}
+
+/// The commands as a plot's "$paint".
+pub fn Paint.ops(p: Paint) -> str { p.out.clone() }
+
+/// A canvas: what `paint` (Paint.ops) draws, on `bg`. With `tap`, a press reports where: edits (id, "X Y").
+pub fn FormOps.canvas(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32, paint: str, bg: str, radius: f32, tap: bool) {
+    o.place(parent, id, "plot", x, y, w, h)
+    if bg != "" { o.style(id, "backgroundColor", bg) }
+    if radius > 0.0 { o.style(id, "borderRadius", "${radius}") }
+    o.prop(id, "$$paint", paint)
+    if tap { o.prop(id, "$$tap", "1") }
+}
+
+/// Where a canvas was tapped (its edit text "X Y").
+pub fn tap_x(text: str) -> f32 { let f = text.trim().split(" "); if f.len() > 0 { num4(f[0]) } else { 0.0 } }
+pub fn tap_y(text: str) -> f32 { let f = text.trim().split(" "); if f.len() > 1 { num4(f[1]) } else { 0.0 } }
+
+// ---------------------------------------------------------------------------------------------- hover
+
+/// What a hover report says: shown (and where the element is: its box in window points).
+pub struct Hover {
+    on: bool = false
+    /// a long press (Android): the card stays until a press closes it
+    held: bool = false
+    x: f32 = 0.0
+    y: f32 = 0.0
+    w: f32 = 0.0
+    h: f32 = 0.0
+}
+
+pub fn hover_of(text: str) -> Hover {
+    let f = text.trim().split(" ")
+    if f.len() < 5 || f[0] == "0" { return Hover {} }
+    Hover { on: true, held: f[0] == "L", x: num4(f[1]), y: num4(f[2]), w: num4(f[3]), h: num4(f[4]) }
+}
+
+/// A text that reports hover (id) and, when `open`, a card under it at window point (cx, cy) with a title and
+/// text (in the form: parent 1). Edits (id, hover report): cell.hover_of.
+pub fn FormOps.hover_card(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                          trigger: str, title: str, text: str, open: bool, cx: f32, cy: f32,
+                          card_bg: str, border: str, accent: str, color: str, muted: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "justifyContent", "center")
+    o.prop(id, "$$hover", "1")
+    o.prop(id, "hovered", if open { "1" } else { "0" })
+    o.text(id, id + 1, trigger, accent, size, false)
+    if !open { return }
+    o.hover_box(id + 5, cx, cy, 240.0, card_bg, border)
+    o.prop(id + 5, "$$press", "1")         // a press on the card closes it (a phone opened it with a long press)
+    o.text(id + 5, id + 6, title, color, size + 1.0, true)
+    if text != "" { o.text(id + 5, id + 8, text, muted, size - 1.0, false) }
+}
+
+/// The floating card of a hover card: absolutely placed in the form (element 1) at x, y.
+pub fn FormOps.hover_box(mut o: FormOps, id: u64, x: f32, y: f32, w: f32, bg: str, border: str) {
+    o.create(id, "view")
+    o.style(id, "position", "absolute")
+    o.style(id, "left", "${x}")
+    o.style(id, "top", "${y}")
+    o.style(id, "width", "${w}")
+    o.style(id, "padding", "12")
+    o.style(id, "gap", "6")
+    o.style(id, "borderRadius", "10")
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderWidth", "1")
+    o.style(id, "borderColor", border)
+    o.style(id, "boxShadow", "0 4px 16px rgba(0,0,0,0.4)")
+    o.add(1, id)
+}
+
+/// Where a hover card goes for an element at `h` (window points): under it, kept inside a `room_w` wide window.
+pub fn hover_spot(h: Hover, card_w: f32, room_w: f32) -> (f32, f32) {
+    let x = if h.x + card_w > room_w - 8.0 { room_w - 8.0 - card_w } else { h.x }
+    (if x < 8.0 { 8.0 } else { x }, h.y + h.h + 6.0)
+}
+
+// ---------------------------------------------------------------------------------------------- shortcut input
+
+/// "mod+shift+k" as people read it: "Ctrl+Shift+K".
+pub fn combo_label(c: str) -> str {
+    if c == "" { return "" }
+    let out = ""
+    for part in c.split("+") {
+        if out != "" { out.push("+") }
+        let p = part.clone()
+        out.push(if p == "mod" { "Ctrl" } else if p == "ctrl" { "Ctrl" } else if p == "alt" { "Alt" } else if p == "shift" { "Shift" }
+                 else if p == "escape" { "Esc" } else if p == "enter" { "Enter" } else if p == "backspace" { "Backspace" }
+                 else if p == "delete" { "Del" } else if p == "space" { "Space" } else if p == "tab" { "Tab" }
+                 else if p.len() == 1 { p.upper() } else if p.starts_with("f") && p.len() <= 3 { p.upper() }
+                 else { "${p[0..1].upper()}${p[1..p.len()]}" })
+    }
+    out
+}
+
+/// A field that records a key combination: click it (on a phone: tap it) and press the keys. `value` is the
+/// combination ("mod+shift+k"; "" none); `recording` shows that it is listening. Edits: (id + 1, combination,
+/// "" for Backspace, "@focus" / "@blur").
+pub fn FormOps.shortcut_input(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                              value: str, recording: bool, placeholder: str, bg: str, color: str, muted: str, accent: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "justifyContent", "center")
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "8")
+    o.style(id, "borderWidth", if recording { "2" } else { "1" })
+    o.style(id, "borderColor", if recording { accent.clone() } else { mix_colour(muted, bg, 0.4) })
+    o.create(id + 1, "input")
+    o.field_box(id + 1, h, size)
+    o.style(id + 1, "color", if value == "" { muted.clone() } else { color.clone() })
+    o.style(id + 1, "fontSize", "${size}")
+    o.style(id + 1, "paddingLeft", "10")
+    o.style(id + 1, "paddingRight", "10")
+    o.prop(id + 1, "value", combo_label(value))
+    o.prop(id + 1, "placeholder", if recording { "Press keys…" } else { placeholder.clone() })
+    o.prop(id + 1, "$$keys", "1")
+    o.prop(id + 1, "$$edit", "1")
+    o.add(id, id + 1)
+}
+
+// ---------------------------------------------------------------------------------------------- virtual list
+
+/// Rows drawn above and below the visible ones (a fast scroll shows no gap).
+pub const OVERSCAN: u64 = 4
+
+/// The rows a virtual list draws: first .. last (last not included) of `count`, for scroll `offset`.
+pub fn vlist_range(count: u64, row_h: f32, height: f32, offset: f32) -> (u64, u64) {
+    let rh = if row_h > 1.0 { row_h } else { 1.0 }
+    let top = (if offset > 0.0 { offset } else { 0.0 }) / rh
+    let first0 = top.to_u64()
+    let first = if first0 > OVERSCAN { first0 - OVERSCAN } else { 0u64 }
+    let shown = ((if height > 0.0 { height } else { 600.0 }) / rh).to_u64() + 2
+    let last0 = first0 + shown + OVERSCAN
+    (if first > count { count } else { first }, if last0 > count { count } else { last0 })
+}
+
+/// A list of `items` (one a line) that only makes the rows on the screen: a scroll (id) reporting its offset
+/// (edits: (id, offset)), the content id + 1 as tall as all rows, a spacer for the rows above, and the rows from
+/// id + 10 + j * 3 (j: the row's place among those drawn; presses: cell.vlist_row(part, ...)).
+pub fn FormOps.virtual_list(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                            items: str, selected: i64, offset: f32, row_h: f32,
+                            bg: str, line: str, sel_bg: str, color: str, size: f32) {
+    let rows = if items == "" { Vec.new<str>() } else { items.split("\n") }
+    let (first, last) = vlist_range(rows.len(), row_h, h, offset)
+    o.vlist_frame(parent, id, x, y, w, h, rows.len(), first, row_h, bg)
+    o.prop(id, "$$off", "${offset}")
+    for i in first..last {
+        let k = id + 10 + (i - first) * 3
+        o.create(k, "view")
+        o.style(k, "height", "${row_h}")
+        o.style(k, "justifyContent", "center")
+        o.style(k, "paddingLeft", "12")
+        o.style(k, "borderBottomWidth", "1")
+        o.style(k, "backgroundColor", if selected == i.to_i64() { sel_bg.clone() } else { bg.clone() })
+        o.prop(k, "$$press", "1")
+        o.add(id + 1, k)
+        o.text(k, k + 1, rows[i], color, size, false)
+        let _ = line
+    }
+}
+
+/// The scroll, its content and the spacer of a virtual list (rows go in id + 1 after the spacer).
+pub fn FormOps.vlist_frame(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                           count: u64, first: u64, row_h: f32, bg: str) {
+    o.place(parent, id, "scroll", x, y, w, h)
+    if bg != "" { o.style(id, "backgroundColor", bg) }
+    o.style(id, "borderRadius", "8")
+    o.prop(id, "$$scroll", "1")
+    o.create(id + 1, "view")
+    o.style(id + 1, "height", "${count.to_f32() * row_h}")
+    o.add(id, id + 1)
+    o.create(id + 2, "view")
+    o.style(id + 2, "height", "${first.to_f32() * row_h}")
+    o.add(id + 1, id + 2)
+}
+
+/// The row index of a press on part `part` of a virtual list scrolled to `offset` (-1: not a row).
+pub fn vlist_row(part: u64, count: u64, row_h: f32, height: f32, offset: f32) -> i64 {
+    if part < 10 { return -1 }
+    let (first, _) = vlist_range(count, row_h, height, offset)
+    (first + (part - 10) / 3).to_i64()
+}
+
+/// "1\n2\n...\nn": numbered rows for a virtual list.
+pub fn numbered_rows(n: u64, prefix: str) -> str {
+    let out = ""
+    for i in 0..n {
+        if i > 0 { out.push("\n") }
+        out.push("${prefix}${i + 1}")
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------------------- terminal
+
+const ANSI: [u32; 16] = [0x1c1c1e, 0xff5f56, 0x5af78e, 0xf3f99d, 0x57c7ff, 0xff6ac1, 0x9aedfe, 0xd0d0d0,
+                         0x686868, 0xff6e67, 0x5ffa68, 0xfffc67, 0x6871ff, 0xff77ff, 0x60fdff, 0xffffff]
+
+fn hex6(c: u32) -> str { "#${hex_byte((c >> 16) & 255u32)}${hex_byte((c >> 8) & 255u32)}${hex_byte(c & 255u32)}" }
+
+fn xterm256(n: u32) -> str {
+    if n < 16u32 { return hex6(ANSI[n.to_u64()]) }
+    if n >= 232u32 { let g = 8u32 + (n - 232u32) * 10u32; return hex6((g << 16) | (g << 8) | g) }
+    let i = n - 16u32
+    hex6((cube_level(i / 36u32) << 16) | (cube_level((i / 6u32) % 6u32) << 8) | cube_level(i % 6u32))
+}
+
+fn cube_level(v: u32) -> u32 { if v == 0u32 { 0u32 } else { 55u32 + v * 40u32 } }
+
+/// One line of terminal output as runs (text, colour, bold), its ANSI colour codes (SGR: 0, 1, 22, 30-37, 39,
+/// 90-97, 38;5;n, 38;2;r;g;b) applied; other escape sequences are dropped. `state` carries the colour into the
+/// next line ("colour bold").
+pub fn ansi_runs(line: str, fg: str, state: str) -> (Vec<str>, Vec<str>, Vec<bool>, str) {
+    let texts = Vec.new<str>()
+    let colours = Vec.new<str>()
+    let bolds = Vec.new<bool>()
+    let st = state.split(" ")
+    let colour = if st.len() > 0 && st[0] != "" { st[0].clone() } else { fg.clone() }
+    let bold = st.len() > 1 && st[1] == "1"
+    let cur = ""
+    let i = 0u64
+    let n = line.len()
+    while i < n {
+        let b = line.byte(i)
+        if b == 27u8 {
+            // ESC [ params letter
+            if i + 1 < n && line.byte(i + 1) == 91u8 {
+                let j = i + 2
+                while j < n && !(line.byte(j) >= 64u8 && line.byte(j) <= 126u8) { j = j + 1 }
+                if j < n && line.byte(j) == 109u8 {
+                    if cur != "" { texts.push(cur.clone()); colours.push(colour.clone()); bolds.push(bold); cur = "" }
+                    let ps = line[i + 2..j].clone().split(";")
+                    let q = 0u64
+                    while q < ps.len() {
+                        let c = std.num.parse_u64(ps[q]) ?? 0
+                        if c == 0 { colour = fg.clone(); bold = false }
+                        else if c == 1 { bold = true }
+                        else if c == 22 { bold = false }
+                        else if c == 39 { colour = fg.clone() }
+                        else if c >= 30 && c <= 37 { colour = hex6(ANSI[c - 30]) }
+                        else if c >= 90 && c <= 97 { colour = hex6(ANSI[c - 90 + 8]) }
+                        else if c == 38 && q + 2 < ps.len() && ps[q + 1] == "5" {
+                            colour = xterm256((std.num.parse_u64(ps[q + 2]) ?? 7).to_u32()); q = q + 2
+                        } else if c == 38 && q + 4 < ps.len() && ps[q + 1] == "2" {
+                            let r = (std.num.parse_u64(ps[q + 2]) ?? 0).to_u32()
+                            let g = (std.num.parse_u64(ps[q + 3]) ?? 0).to_u32()
+                            let bl = (std.num.parse_u64(ps[q + 4]) ?? 0).to_u32()
+                            colour = hex6(((r & 255u32) << 16) | ((g & 255u32) << 8) | (bl & 255u32)); q = q + 4
+                        }
+                        q = q + 1
+                    }
+                }
+                i = if j < n { j + 1 } else { n }
+                continue
+            }
+            i = i + 2
+            continue
+        }
+        if b == 13u8 || b == 7u8 { i = i + 1; continue }
+        // a whole character (UTF-8: its length from the lead byte)
+        let len: u64 = if b >= 240u8 { 4 } else if b >= 224u8 { 3 } else if b >= 192u8 { 2 } else { 1 }
+        let end = if i + len > n { n } else { i + len }
+        cur.push(line[i..end])
+        i = end
+    }
+    if cur != "" { texts.push(cur.clone()); colours.push(colour.clone()); bolds.push(bold) }
+    (texts, colours, bolds, "${colour} ${if bold { "1" } else { "0" }}")
+}
+
+/// Lines a terminal keeps (the oldest go first).
+pub const TERM_LINES: u64 = 400
+
+/// A terminal-style view: `output` (lines, with ANSI colours) in monospace in a scroll that follows the end,
+/// and a prompt with an input line under it. Typing: edits (id + 3, text); Enter: (id + 3, text + "\n"). Line j
+/// of those shown uses id + 100 + j * 20: `max_lines` 40 keeps a form's block (Ui.terminal reserves ten blocks
+/// and shows up to TERM_LINES).
+pub fn FormOps.terminal(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                        output: str, input: str, prompt: str, max_lines: u64, bg: str, fg: str, muted: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "8")
+    o.style(id, "padding", "8")
+    o.style(id, "gap", "4")
+    o.create(id + 1, "scroll")
+    o.style(id + 1, "flex", "1")
+    o.prop(id + 1, "follow", "end")
+    o.add(id, id + 1)
+    let lines = output.split("\n")
+    let keep = if max_lines > 0 && max_lines < TERM_LINES { max_lines } else { TERM_LINES }
+    let from = if lines.len() > keep { lines.len() - keep } else { 0u64 }
+    let state = ""
+    for j in from..lines.len() {
+        let k = id + 100 + (j - from) * 20
+        let (texts, colours, bolds, next) = ansi_runs(lines[j], fg, state)
+        state = next
+        o.create(k, "text")
+        o.style(k, "fontFamily", "monospace")
+        o.style(k, "fontSize", "${size}")
+        o.style(k, "color", fg)
+        if texts.len() <= 1 {
+            if texts.len() == 1 { o.style(k, "color", colours[0]); if bolds[0] { o.style(k, "fontWeight", "600") } }
+            o.create(k + 1, "#text")
+            o.line("t\t${k + 1}\t${op_esc(if texts.len() == 1 { texts[0].clone() } else { " " })}")
+            o.add(k, k + 1)
+        } else {
+            let runs = if texts.len() > 9 { 9u64 } else { texts.len() }
+            for r in 0..runs {
+                let rk = k + 2 + r * 2
+                // the last run takes the rest of the line
+                let t = if r + 1 == runs && texts.len() > runs { let s = ""; for q in r..texts.len() { s.push(texts[q]) }; s } else { texts[r].clone() }
+                o.create(rk, "text")
+                o.style(rk, "fontFamily", "monospace")
+                o.style(rk, "fontSize", "${size}")
+                o.style(rk, "color", colours[r])
+                if bolds[r] { o.style(rk, "fontWeight", "600") }
+                o.create(rk + 1, "#text")
+                o.line("t\t${rk + 1}\t${op_esc(t)}")
+                o.add(rk, rk + 1)
+                o.add(k, rk)
+            }
+        }
+        o.add(id + 1, k)
+    }
+    o.create(id + 2, "view")
+    o.style(id + 2, "flexDirection", "row")
+    o.style(id + 2, "alignItems", "center")
+    o.style(id + 2, "gap", "6")
+    o.style(id + 2, "height", "${size * 1.9}")
+    o.add(id, id + 2)
+    o.text(id + 2, id + 4, prompt, muted, size, true)
+    o.style(id + 4, "fontFamily", "monospace")
+    o.create(id + 3, "input")
+    o.style(id + 3, "flex", "1")
+    o.style(id + 3, "height", "${size * 1.9}")
+    o.style(id + 3, "fontFamily", "monospace")
+    o.style(id + 3, "fontSize", "${size}")
+    o.style(id + 3, "color", fg)
+    o.prop(id + 3, "value", input)
+    o.prop(id + 3, "placeholder", "type a command")
+    o.prop(id + 3, "$$submit", "1")
+    o.prop(id + 3, "$$edit", "1")
+    o.add(id + 2, id + 3)
+}
+
+// ---------------------------------------------------------------------------------------------- code editor
+
+const BLOOD_KEYWORDS: [str; 40] = ["fn", "pub", "let", "mut", "if", "else", "match", "for", "in", "while", "loop", "return",
+    "break", "continue", "struct", "enum", "impl", "trait", "namespace", "use", "const", "true", "false", "move",
+    "needs", "provide", "try", "catch", "defer", "is", "self", "Self", "type", "as", "priv", "test", "assert", "extern",
+    "service", "where"]
+const BLOOD_TYPES: [str; 18] = ["str", "bool", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64",
+    "Vec", "Map", "Option", "Result", "Some", "None"]
+
+fn is_word_byte(b: u8) -> bool { (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8) || b == 95u8 }
+
+fn is_keyword4(w: str) -> bool {
+    for i in 0..40u64 { if BLOOD_KEYWORDS[i] == w { return true } }
+    false
+}
+
+fn is_type4(w: str) -> bool {
+    for i in 0..18u64 { if BLOOD_TYPES[i] == w { return true } }
+    false
+}
+
+/// The colours of a syntax: keyword, type, string, comment, number.
+pub fn code_palette(dark: bool) -> Vec<str> {
+    if dark { ["#ff7ab2", "#5dd8ff", "#fc6a5d", "#7f8c98", "#d0bf69"] } else { ["#ad3da4", "#0b4f79", "#c41a16", "#5d6c79", "#1c00cf"] }
+}
+
+/// Coloured tokens of one line of `lang` code ("blood"; "" or "plain": none): "start,length,colour" in
+/// characters, ";" between. Keywords, types (and capitalised names), strings, // comments and numbers.
+pub fn code_line_spans(line: str, lang: str, dark: bool) -> str {
+    if lang == "" || lang == "plain" { return "" }
+    let pal = code_palette(dark)
+    let out = ""
+    let n = line.len()
+    let i = 0u64
+    let ch = 0u64          // characters before byte i
+    while i < n {
+        let b = line.byte(i)
+        let start_ch = ch
+        let colour = ""
+        let j = i + 1
+        if b == 47u8 && i + 1 < n && line.byte(i + 1) == 47u8 {
+            j = n
+            colour = pal[3].clone()
+        } else if b == 34u8 {
+            while j < n && line.byte(j) != 34u8 { if line.byte(j) == 92u8 { j = j + 1 }; j = j + 1 }
+            if j < n { j = j + 1 }
+            if j > n { j = n }
+            colour = pal[2].clone()
+        } else if b >= 48u8 && b <= 57u8 {
+            while j < n && (is_word_byte(line.byte(j)) || line.byte(j) == 46u8) { j = j + 1 }
+            colour = pal[4].clone()
+        } else if is_word_byte(b) {
+            while j < n && is_word_byte(line.byte(j)) { j = j + 1 }
+            let w = line[i..j].clone()
+            if is_keyword4(w) { colour = pal[0].clone() }
+            else if is_type4(w) || (b >= 65u8 && b <= 90u8) { colour = pal[1].clone() }
+        }
+        // characters in bytes i .. j
+        let count = 0u64
+        for q in i..j { if (line.byte(q) & 192u8) != 128u8 { count = count + 1 } }
+        if colour != "" {
+            if out != "" { out.push(";") }
+            out.push("${start_ch},${count},${colour}")
+        }
+        ch = ch + count
+        i = j
+    }
+    out
+}
+
+/// code_line_spans for every line of `text` ("\n" between lines).
+pub fn code_spans(text: str, lang: str, dark: bool) -> str {
+    let out = ""
+    let first = true
+    for l in text.split("\n") {
+        if !first { out.push("\n") }
+        out.push(code_line_spans(l, lang, dark))
+        first = false
+    }
+    out
+}
+
+/// A code editor: line numbers, `lang` syntax colours ("blood" or "plain"), monospace. Edits: (id + 1, the whole
+/// text).
+pub fn FormOps.code_editor(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                           value: str, lang: str, numbers: bool, dark: bool, bg: str, color: str, muted: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "8")
+    o.create(id + 1, "code")
+    o.style(id + 1, "flex", "1")
+    o.style(id + 1, "color", color)
+    o.style(id + 1, "fontSize", "${size}")
+    o.style(id + 1, "fontFamily", "monospace")
+    o.style(id + 1, "padding", "8")
+    o.style(id + 1, "tintColor", muted)
+    o.prop(id + 1, "value", value)
+    o.prop(id + 1, "spans", code_spans(value, lang, dark))
+    o.prop(id + 1, "gutter", if numbers { "1" } else { "0" })
+    o.prop(id + 1, "$$edit", "1")
+    o.add(id, id + 1)
+}
+
+// ---------------------------------------------------------------------------------------------- rich editor
+
+/// The rich editor's toolbar: bold, italic, heading, bullet list, numbered list, preview.
+pub const RICH_TOOLS: str = "B\nI\nH\n•\n1.\nPreview"
+
+/// `text` with toolbar action `what` (0 bold .. 4 numbered list) applied to its last line (the editor does not
+/// know the selection: the last line is where you type).
+pub fn rich_apply(text: str, what: i64) -> str {
+    let lines = text.split("\n")
+    let last = lines[lines.len() - 1].clone()
+    let head = if lines.len() > 1 { let s = ""; for i in 0..lines.len() - 1 { s.push(lines[i]); s.push("\n") }; s } else { "" }
+    let t = last.trim()
+    // bold and italic go inside a list mark or heading ("- **two**")
+    let mark = if t.starts_with("- ") || t.starts_with("* ") { 2u64 } else if numbered(t) > 0 { numbered(t) + 2 } else {
+        let hs = 0u64
+        while hs < t.len() && t.byte(hs) == 35u8 { hs = hs + 1 }
+        if hs > 0 && hs < t.len() && t.byte(hs) == 32u8 { hs + 1 } else { 0u64 }
+    }
+    if (what == 0 || what == 1) && mark > 0 && mark < t.len() {
+        let inner = rich_apply(t[mark..t.len()].clone(), what)
+        return "${head}${t[0..mark]}${inner}"
+    }
+    if what == 0 { return if t == "" { "${head}**bold**" } else if t.starts_with("**") && t.ends_with("**") && t.len() >= 4 { "${head}${t[2..t.len() - 2]}" } else { "${head}**${t}**" } }
+    if what == 1 { return if t == "" { "${head}_italic_" } else if t.starts_with("_") && t.ends_with("_") && t.len() >= 2 { "${head}${t[1..t.len() - 1]}" } else { "${head}_${t}_" } }
+    if what == 2 { return if t.starts_with("# ") { "${head}${t[2..t.len()]}" } else { "${head}# ${t}" } }
+    if what == 3 { return if t == "" { "${head}- " } else if t.starts_with("- ") { "${text}\n- " } else { "${head}- ${t}" } }
+    if what == 4 {
+        if t == "" { return "${head}1. " }
+        let dot = numbered(t)
+        if dot > 0 {
+            let next = (std.num.parse_u64(t[0..dot]) ?? 0) + 1
+            return "${text}\n${next}. "
+        }
+        return "${head}1. ${t}"
+    }
+    text.clone()
+}
+
+/// Markdown with at most `n` non-empty lines (the preview's ids fit its block).
+fn first_lines(text: str, n: u64) -> str {
+    let out = ""
+    let used = 0u64
+    for l in text.split("\n") {
+        if l.trim() != "" { used = used + 1 }
+        if used > n { break }
+        if out != "" { out.push("\n") }
+        out.push(l)
+    }
+    out
+}
+
+/// A rich text editor: a toolbar (part id + 10 + i * 10 for RICH_TOOLS line i) over a markdown text area
+/// (edits: (id + 101, text)) or, when `preview`, the markdown shown (FormOps.markdown, ids from id + 100).
+pub fn FormOps.rich_editor(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                           value: str, preview: bool, bg: str, raised: str, accent: str, color: str, muted: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "8")
+    o.style(id, "padding", "6")
+    o.style(id, "gap", "6")
+    o.create(id + 1, "view")
+    o.style(id + 1, "flexDirection", "row")
+    o.style(id + 1, "gap", "4")
+    o.add(id, id + 1)
+    let tools = RICH_TOOLS.split("\n")
+    for i in 0..tools.len() {
+        let k = id + 10 + i * 10
+        let last = i + 1 == tools.len()
+        o.create(k, "view")
+        o.style(k, "height", "30")
+        o.style(k, "minWidth", "34")
+        o.style(k, "paddingLeft", "8")
+        o.style(k, "paddingRight", "8")
+        o.style(k, "borderRadius", "6")
+        o.style(k, "justifyContent", "center")
+        o.style(k, "alignItems", "center")
+        o.style(k, "backgroundColor", if last && preview { accent.clone() } else { raised.clone() })
+        if last {
+            o.create(id + 5, "view")
+            o.style(id + 5, "flex", "1")
+            o.add(id + 1, id + 5)
+        }
+        o.prop(k, "$$press", "1")
+        o.add(id + 1, k)
+        o.text(k, k + 1, tools[i], if last && preview { "#ffffff" } else { color.clone() }, size, i == 0 || i == 2)
+        if i == 1 { o.style(k + 1, "fontStyle", "italic") }
+    }
+    if preview {
+        o.markdown(id, id + 100, FLOW, FLOW, -1.0, if h >= 0.0 { 0.0 } else { -1.0 }, first_lines(value, 100), color, muted, raised, accent, size)
+        if h >= 0.0 { o.style(id + 100, "flex", "1"); o.style(id + 100, "height", "auto") }
+    } else {
+        o.text_area(id, id + 100, FLOW, FLOW, -1.0, if h >= 0.0 { 0.0 } else { 160.0 }, value, "Write markdown…", bg, color, size)
+        if h >= 0.0 { o.style(id + 100, "flex", "1"); o.style(id + 100, "height", "auto") }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- dock
+
+/// A dock layout: groups separated by "|", their tabs by ","; a "*" before a tab marks the group's open one
+/// ("*Files,Search|*Editor"). These read and change it.
+pub fn dock_groups(layout: str) -> Vec<Vec<str>> {
+    let out = Vec.new<Vec<str>>()
+    for g in layout.split("|") {
+        let tabs = Vec.new<str>()
+        for t in g.split(",") { if t.trim() != "" { tabs.push(t.trim().clone()) } }
+        if tabs.len() > 0 { out.push(move tabs) }
+    }
+    out
+}
+
+fn dock_join(groups: Vec<Vec<str>>) -> str {
+    let out = ""
+    for g in groups {
+        if g.len() == 0 { continue }
+        if out != "" { out.push("|") }
+        let any = false
+        for t in g { if t.starts_with("*") { any = true } }
+        for i in 0..g.len() {
+            if i > 0 { out.push(",") }
+            if !any && i == 0 { out.push("*") }
+            out.push(g[i])
+        }
+    }
+    out
+}
+
+/// A tab's name without its "*".
+pub fn dock_name(tab: str) -> str { if tab.starts_with("*") { tab[1..tab.len()].clone() } else { tab.clone() } }
+
+/// The open tab of group `g` (its name).
+pub fn dock_active(layout: str, g: u64) -> str {
+    let gs = dock_groups(layout)
+    if g >= gs.len() { return "" }
+    for t in gs[g] { if t.starts_with("*") { return dock_name(t) } }
+    dock_name(gs[g][0])
+}
+
+/// The layout with tab t of group g open.
+pub fn dock_open(layout: str, g: u64, t: u64) -> str {
+    let gs = dock_groups(layout)
+    let out = Vec.new<Vec<str>>()
+    for gi in 0..gs.len() {
+        let row = Vec.new<str>()
+        for ti in 0..gs[gi].len() {
+            let name = dock_name(gs[gi][ti])
+            row.push(if gi == g { if ti == t { "*${name}" } else { name } } else { gs[gi][ti].clone() })
+        }
+        out.push(move row)
+    }
+    dock_join(out)
+}
+
+/// The layout with tab t of group g moved to group `to` (opened there); `to` = the group count makes a new group
+/// at the right end, -1 one at the left. Empty groups go.
+pub fn dock_move(layout: str, g: u64, t: u64, to: i64) -> str {
+    let gs = dock_groups(layout)
+    if g >= gs.len() || t >= gs[g].len() { return layout.clone() }
+    let moved = dock_name(gs[g][t])
+    let out = Vec.new<Vec<str>>()
+    for gi in 0..gs.len() {
+        let row = Vec.new<str>()
+        let was_open = false
+        for ti in 0..gs[gi].len() {
+            if gi == g && ti == t { was_open = gs[gi][ti].starts_with("*"); continue }
+            row.push(if gi.to_i64() == to { dock_name(gs[gi][ti]) } else { gs[gi][ti].clone() })
+        }
+        let _ = was_open
+        if gi.to_i64() == to { row.push("*${moved}") }
+        out.push(move row)
+    }
+    if to < 0 { let a: Vec<str> = ["*${moved}"]; let all = Vec.new<Vec<str>>(); all.push(move a); for r in out { all.push(r.clone()) }; return dock_join(all) }
+    if to.to_u64() >= gs.len() { let a: Vec<str> = ["*${moved}"]; out.push(move a) }
+    dock_join(out)
+}
+
+/// Where a tab dragged in a dock of `groups` groups lands, from its report (measured in the dock's box): a group
+/// index, `groups` for a new group at the right edge, -1 at the left edge (at most `max` groups).
+pub fn dock_drop(text: str, groups: u64, max: u64) -> i64 {
+    let d = drag_of(text)
+    if d.w <= 0.0 { return -2 }
+    if groups < max && d.x > d.w * 0.9 { return groups.to_i64() }
+    if groups < max && d.x < d.w * 0.06 { return -1 }
+    let g = (d.x / d.w * groups.to_f32()).to_i64()
+    if g < 0 { 0 } else if g >= groups.to_i64() { groups.to_i64() - 1 } else { g }
+}
+
+/// Group g's ids in a dock: its column (base), tab strip (base + 1), content (base + 2), tab t (base + 10 + t * 6).
+pub fn dock_base(id: u64, g: u64) -> u64 { id + 100 + g * 200 }
+
+/// A dock: groups of tabs side by side, each with its open tab's content (id + 100 + g * 200 + 2: a code app
+/// fills it). Tabs (dock_base + 10 + t * 6) report drags measured in the dock's box: dock_drop says where
+/// they go; a drag that does not move is a press (open that tab). `drag_g` / `drag_t` is the tab being dragged
+/// (-1 none) and `over` where it would land (dock_drop's answer).
+pub fn FormOps.dock(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                    layout: str, drag_g: i64, drag_t: i64, over: i64,
+                    bg: str, strip: str, raised: str, accent: str, color: str, muted: str, size: f32) {
+    let gs = dock_groups(layout)
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "flexDirection", "row")
+    o.style(id, "gap", "6")
+    // the edge markers (a tab dragged there splits off) are always there: the same children while a tab is dragged
+    o.create(id + 5, "view")
+    o.style(id + 5, "width", "4")
+    o.style(id + 5, "borderRadius", "2")
+    o.style(id + 5, "backgroundColor", if drag_g >= 0 && over == -1 { accent.clone() } else { "transparent" })
+    o.add(id, id + 5)
+    for g in 0..gs.len() {
+        let b = dock_base(id, g)
+        let target = drag_g >= 0 && over == g.to_i64() && over != drag_g
+        o.create(b, "view")
+        o.style(b, "flex", "1")
+        o.style(b, "backgroundColor", bg)
+        o.style(b, "borderRadius", "8")
+        o.style(b, "borderWidth", if target { "2" } else { "1" })
+        o.style(b, "borderColor", if target { accent.clone() } else { strip.clone() })
+        o.add(id, b)
+        o.create(b + 1, "view")
+        o.style(b + 1, "flexDirection", "row")
+        o.style(b + 1, "height", "34")
+        o.style(b + 1, "backgroundColor", strip)
+        o.style(b + 1, "borderTopLeftRadius", "8")
+        o.style(b + 1, "borderTopRightRadius", "8")
+        o.add(b, b + 1)
+        let open = dock_active(layout, g)
+        let n = if gs[g].len() > 30 { 30u64 } else { gs[g].len() }
+        for t in 0..n {
+            let k = b + 10 + t * 6
+            let name = dock_name(gs[g][t])
+            let on = name == open
+            let lifted = drag_g == g.to_i64() && drag_t == t.to_i64()
+            o.create(k, "view")
+            o.style(k, "paddingLeft", "12")
+            o.style(k, "paddingRight", "12")
+            o.style(k, "justifyContent", "center")
+            o.style(k, "backgroundColor", if lifted { mix_colour(accent, bg, 0.35) } else if on { bg.clone() } else { strip.clone() })
+            o.style(k, "borderTopLeftRadius", "8")
+            o.style(k, "borderTopRightRadius", "8")
+            if on { o.style(k, "borderBottomWidth", "2") }
+            o.prop(k, "$$drag", "3")
+            o.add(b + 1, k)
+            o.text(k, k + 1, name, if on { color.clone() } else { muted.clone() }, size, on)
+        }
+        o.create(b + 2, "view")
+        o.style(b + 2, "flex", "1")
+        o.style(b + 2, "padding", "10")
+        o.style(b + 2, "gap", "6")
+        o.add(b, b + 2)
+        let _ = raised
+    }
+    o.create(id + 6, "view")
+    o.style(id + 6, "width", "4")
+    o.style(id + 6, "borderRadius", "2")
+    o.style(id + 6, "backgroundColor", if drag_g >= 0 && over == gs.len().to_i64() { accent.clone() } else { "transparent" })
+    o.add(id, id + 6)
+}
+
+/// The group and tab of a dock part (from dock_base), or (-1, -1).
+pub fn dock_part(part: u64) -> (i64, i64) {
+    if part < 100 { return (-1, -1) }
+    let g = (part - 100) / 200
+    let r = (part - 100) % 200
+    if r < 10 { return (g.to_i64(), -1) }
+    (g.to_i64(), ((r - 10) / 6).to_i64())
+}
+
+// ---------------------------------------------------------------------------------------------- drag state for forms
+
+/// Field `i` of a drag state ("2 4" / "0 1 3"), -1 when there is none.
+pub fn drag_state(state: str, i: u64) -> i64 {
+    let f = state.trim().split(" ")
+    if state.trim() == "" || i >= f.len() { return if i == 2 { -3 } else { -1 } }
+    std.num.parse_i64(f[i]) ?? -1
+}
+
+/// A drag list after a drag report on part `part`: (its rows, the drag state to show: "row over" or "",
+/// the row dropped (-1 none), where: before row N, or -2 on the target).
+pub fn drag_list_after(items: str, part: u64, text: str, has_target: bool) -> (str, str, i64, i64) {
+    if part < 10 { return (items.clone(), "", -1, -1) }
+    let i = ((part - 10) / 4).to_i64()
+    let n = if items == "" { 0u64 } else { items.split("\n").len() }
+    let d = drag_of(text)
+    let to = drop_index(text, n, has_target)
+    if d.phase == "c" || d.tap() { return (items.clone(), "", -1, -1) }
+    if d.phase != "e" { return (items.clone(), "${i} ${to}", -1, -1) }
+    if to == -2 { return (list_remove(items, i), "", i, -2) }
+    if to == i || to == i + 1 { return (items.clone(), "", -1, -1) }
+    (list_move(items, i, to), "", i, to)
+}
+
+/// A dock after a drag report on part `part`: (its layout, the drag state to show: "group tab over" or "").
+pub fn dock_after(layout: str, part: u64, text: str) -> (str, str) {
+    let (g, t) = dock_part(part)
+    if g < 0 || t < 0 { return (layout.clone(), "") }
+    let d = drag_of(text)
+    if d.phase == "c" { return (layout.clone(), "") }
+    if d.tap() { return (dock_open(layout, g.to_u64(), t.to_u64()), "") }
+    let groups = dock_groups(layout)
+    let to = dock_drop(text, groups.len(), 3)
+    if d.phase != "e" { return (layout.clone(), "${g} ${t} ${to}") }
+    if to == g || to == -2 { return (layout.clone(), "") }
+    if groups[g.to_u64()].len() == 1 && (to < 0 || to.to_u64() >= groups.len()) { return (layout.clone(), "") }
+    (dock_move(layout, g.to_u64(), t.to_u64(), to), "")
+}

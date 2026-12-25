@@ -1,0 +1,144 @@
+namespace celltui
+
+/// Kinds that never draw in place (components, and overlays drawn on top when opened).
+pub fn Kind.nonvisual(k: Kind) -> bool {
+    k == .Timer || k == .Shortcuts || k == .Toast || k == .PopupMenu || k == .ConfirmDialog || k == .InputDialog || k == .CommandPalette
+}
+/// Kinds that take the keyboard focus.
+pub fn Kind.focusable(k: Kind) -> bool {
+    match k {
+        .Button | .Edit | .Memo | .MaskedEdit | .NumberEdit | .DateEdit | .CheckBox | .Switch | .RadioGroup |
+        .ComboBox | .ListBox | .Table | .DataGrid | .Tree | .Tabs | .Collapsible | .Slider | .Calendar |
+        .MessageList | .Markdown | .Log | .Link | .AlarmBanner | .FilePicker | .Terminal => true
+        _ => false
+    }
+}
+/// Kinds whose children are placed inside them.
+pub fn Kind.container(k: Kind) -> bool {
+    k == .Panel || k == .Tabs || k == .TabSheet || k == .ScrollBox || k == .SplitPane || k == .Collapsible
+}
+/// Where a container's children count their x/y from (cells; the IDE uses the same insets).
+pub fn client_of(c: Control, r: batatui.Rect) -> batatui.Rect {
+    match c.kind {
+        .Panel | .ScrollBox => if c.style == "None" { if c.text.is_empty() { r } else { batatui.rect(r.x,r.y+1,r.w,batatui.sub(r.h,1)) } } else { r.inner(1,1) }
+        .Tabs => if c.style == "Wizard" { r } else { batatui.rect(r.x+1,r.y+2,batatui.sub(r.w,2),batatui.sub(r.h,3)) }
+        .Collapsible => batatui.rect(r.x,r.y+1,r.w,batatui.sub(r.h,1))
+        _ => r
+    }
+}
+priv fn grow(v: u64, d: i64) -> u64 { if d >= 0 { v+d.to_u64() } else { batatui.sub(v,(0-d).to_u64()) } }
+
+/// Places every control for a terminal of size `screen`: anchors stretch or move controls when the terminal
+/// is bigger or smaller than the designed form; pages, collapsed sections and scroll boxes hide children.
+pub fn Form.layout(mut f: Form, screen: batatui.Rect) {
+    f.screen = screen
+    let n = f.controls.len()
+    let gx: Vec<i64> = []
+    let gy: Vec<i64> = []
+    for i in 0..n {
+        let kind = f.controls[i].kind
+        let p = f.controls[i].parent
+        let anchors = f.controls[i].anchors
+        let x = f.controls[i].x
+        let y = f.controls[i].y
+        let w = f.controls[i].w
+        let h = f.controls[i].h
+        let base = screen
+        let px: i64 = screen.w.to_i64()-f.w.to_i64()
+        let py: i64 = screen.h.to_i64()-f.h.to_i64()
+        let shown = f.controls[i].visible && !kind.nonvisual()
+        let has_parent = p != NONE && p < i
+        let pkind: Kind = .Label
+        if has_parent {
+            pkind = f.controls[p].kind
+            base = client_of(f.controls[p],f.rects[p])
+            px = gx[p]
+            py = gy[p]
+            shown = shown && f.shown[p]
+            if pkind == .Collapsible { shown = shown && f.controls[p].checked }
+        }
+        let left = anchors & ANCHOR_LEFT != 0
+        let right = anchors & ANCHOR_RIGHT != 0
+        let top = anchors & ANCHOR_TOP != 0
+        let bottom = anchors & ANCHOR_BOTTOM != 0
+        x = base.x+x
+        y = base.y+y
+        if right && left { w = grow(w,px) } else if right { x = grow(x,px) }
+        if bottom && top { h = grow(h,py) } else if bottom { y = grow(y,py) }
+        let dx: i64 = if right && left { px } else { 0 }
+        let dy: i64 = if bottom && top { py } else { 0 }
+        if has_parent && pkind == .ScrollBox {
+            let sc = f.controls[p].scroll
+            if y < base.y+sc || y+h > base.bottom()+sc { shown = false }
+            y = batatui.sub(y,sc)
+        }
+        if has_parent && pkind == .SplitPane {
+            // the first two children fill the two sides
+            let k: u64 = 0
+            for j in 0..i { if f.controls[j].parent == p { k += 1 } }
+            let pr = f.rects[p]
+            let ratio = f.controls[p].value
+            if f.controls[p].has(F_HORIZONTAL) {
+                let cut = (pr.h.to_i64()*ratio/100).to_u64()
+                if k == 0 { x = pr.x; y = pr.y; w = pr.w; h = cut }
+                if k == 1 { x = pr.x; y = pr.y+cut+1; w = pr.w; h = batatui.sub(pr.h,cut+1) }
+            } else {
+                let cut = (pr.w.to_i64()*ratio/100).to_u64()
+                if k == 0 { x = pr.x; y = pr.y; w = cut; h = pr.h }
+                if k == 1 { x = pr.x+cut+1; y = pr.y; w = batatui.sub(pr.w,cut+1); h = pr.h }
+            }
+            dx = px
+            dy = py
+        }
+        if kind == .TabSheet && has_parent {
+            let r = client_of(f.controls[p],f.rects[p])
+            x = r.x
+            y = r.y
+            w = r.w
+            h = r.h
+            dx = gx[p]
+            dy = gy[p]
+            shown = shown && f.controls[p].index == f.page_of(i).to_i64()
+        }
+        f.rects[i] = batatui.rect(x,y,std.num.max(w,1),std.num.max(h,1))
+        f.shown[i] = shown
+        gx.push(dx)
+        gy.push(dy)
+    }
+    if f.focus == NONE || f.focus >= n || !f.can_focus(f.focus) { f.focus_next(true) }
+}
+/// The rows a scroll box's children use (for its scroll bar and scrolling limit).
+pub fn Form.content_height(f: Form, box: u64) -> u64 {
+    let h: u64 = 0
+    for c in f.controls { if c.parent == box { h = std.num.max(h,c.y+c.h) } }
+    h
+}
+pub fn Form.can_focus(f: Form, i: u64) -> bool {
+    if i >= f.controls.len() || !f.controls[i].enabled || !f.controls[i].kind.focusable() { return false }
+    if f.controls[i].kind == .Tabs && f.controls[i].style == "Wizard" { return false }
+    if f.shown[i] { return true }
+    let p = f.controls[i].parent
+    p != NONE && f.controls[p].kind == .ScrollBox && f.shown[p] && f.controls[i].visible
+}
+/// Moves the focus to the next (or previous) control that takes it, in tab order.
+pub fn Form.focus_next(mut f: Form, forward: bool) {
+    let n = f.controls.len()
+    if n == 0 { return }
+    let start = if f.focus == NONE || f.focus >= n { if forward { n-1 } else { 0 } } else { f.focus }
+    let i = start
+    for _ in 0..n {
+        i = if forward { (i+1)%n } else { (i+n-1)%n }
+        if f.can_focus(i) { f.focus = i; f.reveal(i); return }
+    }
+    if !f.can_focus(f.focus) { f.focus = NONE }
+}
+/// Scrolls a scroll box so control `i` (inside it) is in view.
+pub fn Form.reveal(mut f: Form, i: u64) {
+    let p = f.controls[i].parent
+    if p == NONE || f.controls[p].kind != .ScrollBox { return }
+    let view = batatui.sub(f.controls[p].h,2)
+    let y = f.controls[i].y
+    let hh = f.controls[i].h
+    if y < f.controls[p].scroll { f.controls[p].scroll = y }
+    if y+hh > f.controls[p].scroll+view { f.controls[p].scroll = batatui.sub(y+hh,view) }
+}

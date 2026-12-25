@@ -1,0 +1,75 @@
+namespace celltui
+
+/// A colour from 0xRRGGBB.
+pub fn hex(v: u64) -> batatui.Color { .Rgb((v/65536%256).to_u8(),(v/256%256).to_u8(),(v%256).to_u8()) }
+
+/// A colour from "#rrggbb", a terminal colour name ("red", "lightgreen", ...) or "" (the theme's text).
+pub fn color_of(s: str, fallback: batatui.Color) -> batatui.Color {
+    let t = s.trim()
+    if t.is_empty() { return fallback }
+    if t.starts_with("#") && t.len() == 7 {
+        let v: u64 = 0
+        for i in 1..7 {
+            let c = t.byte(i).to_u64()
+            let d: u64 = if c >= 48 && c <= 57 { c-48 } else if c >= 97 && c <= 102 { c-87 } else if c >= 65 && c <= 70 { c-55 } else { 0 }
+            v = v*16+d
+        }
+        return hex(v)
+    }
+    match t {
+        "black" => .Black, "red" => .Red, "green" => .Green, "yellow" => .Yellow, "blue" => .Blue,
+        "magenta" => .Magenta, "cyan" => .Cyan, "gray" | "grey" => .Gray, "darkgray" | "darkgrey" => .DarkGray,
+        "lightred" => .LightRed, "lightgreen" => .LightGreen, "lightyellow" => .LightYellow,
+        "lightblue" => .LightBlue, "lightmagenta" => .LightMagenta, "lightcyan" => .LightCyan, "white" => .White,
+        _ => fallback
+    }
+}
+
+/// The colours every control draws with. `Theme.dark()` is the default; `Theme.light()` for light terminals.
+pub struct Theme {
+    pub name: str = "dark"
+    pub bg: batatui.Color = hex(0x0d1117)
+    pub surface: batatui.Color = hex(0x161b22)
+    pub text: batatui.Color = hex(0xe6edf3)
+    pub muted: batatui.Color = hex(0x7d8590)
+    pub border: batatui.Color = hex(0x30363d)
+    pub accent: batatui.Color = hex(0x3b9bff)
+    pub accent_text: batatui.Color = hex(0x001a3a)
+    pub select_bg: batatui.Color = hex(0x264f78)
+    pub select_fg: batatui.Color = hex(0xffffff)
+    pub field: batatui.Color = hex(0x21262d)
+    pub ok: batatui.Color = hex(0x3fb950)
+    pub warn: batatui.Color = hex(0xd29922)
+    pub err: batatui.Color = hex(0xf85149)
+    pub info: batatui.Color = hex(0x58a6ff)
+}
+pub fn Theme.dark() -> Theme { Theme {} }
+pub fn Theme.light() -> Theme {
+    Theme {
+        name: "light", bg: hex(0xffffff), surface: hex(0xf6f8fa), text: hex(0x1f2328), muted: hex(0x656d76),
+        border: hex(0xd0d7de), accent: hex(0x0066cc), accent_text: hex(0xffffff), select_bg: hex(0x0969da),
+        select_fg: hex(0xffffff), field: hex(0xeaeef2), ok: hex(0x1a7f37), warn: hex(0x9a6700), err: hex(0xcf222e),
+        info: hex(0x0969da)
+    }
+}
+pub fn Theme.named(name: str) -> Theme { if name == "light" { Theme.light() } else { Theme.dark() } }
+pub fn Theme.base(t: Theme) -> batatui.Style { batatui.Style { fg: t.text, bg: t.bg } }
+pub fn Theme.focus(t: Theme) -> batatui.Style { batatui.Style { fg: t.accent_text, bg: t.accent, add: batatui.BOLD } }
+pub fn Theme.selected(t: Theme) -> batatui.Style { batatui.Style { fg: t.select_fg, bg: t.select_bg } }
+pub fn Theme.dim(t: Theme) -> batatui.Style { batatui.fg(t.muted) }
+pub fn Theme.input(t: Theme) -> batatui.Style { batatui.Style { fg: t.text, bg: t.field } }
+
+/// Eight distinct series colours (charts, pie slices).
+pub fn series_color(t: Theme, i: u64) -> batatui.Color {
+    let light = t.name == "light"
+    match i % 8 {
+        0 => if light { hex(0x0969da) } else { hex(0x58a6ff) }
+        1 => if light { hex(0xc4122f) } else { hex(0xff6375) }
+        2 => if light { hex(0x1a7f37) } else { hex(0x3fb950) }
+        3 => if light { hex(0x9a6700) } else { hex(0xd29922) }
+        4 => if light { hex(0x8250df) } else { hex(0xbc8cff) }
+        5 => if light { hex(0x1b7c83) } else { hex(0x39c5cf) }
+        6 => if light { hex(0xbc4c00) } else { hex(0xffa657) }
+        _ => if light { hex(0x57606a) } else { hex(0x8b949e) }
+    }
+}

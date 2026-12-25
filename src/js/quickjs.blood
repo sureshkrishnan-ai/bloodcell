@@ -1,0 +1,155 @@
+namespace cell
+
+/// QuickJS inside the app (native/quickjs/cell_quickjs.c over third_party/quickjs-ng).
+pub shareable extern service Js {
+    @target(os = "linux")
+    priv fn eval_raw(src: [u8], mut out: [u8], mut failed: i32) -> i32 = "blood_cell_js_eval";
+    @target(os = "linux")
+    priv fn set_input(text: [u8]) -> i32 = "blood_cell_js_set_input";
+    @target(os = "linux")
+    priv fn call_raw(src: [u8], mut failed: i32) -> i32 = "blood_cell_js_call";
+    @target(os = "linux")
+    priv fn result_copy(mut out: [u8]) -> i32 = "blood_cell_js_result_copy";
+    @target(os = "linux")
+    priv fn run_module_raw(path: [u8]) -> i32 = "blood_cell_js_run_module";
+    @target(os = "linux")
+    priv fn set_module_dir(dir: [u8]) -> () = "blood_cell_js_set_module_dir";
+    @target(os = "linux")
+    priv fn set_global(name: [u8], text: [u8]) -> i32 = "blood_cell_js_set_global";
+    @target(os = "linux")
+    priv fn write_file_raw(path: [u8], text: [u8]) -> i32 = "blood_cell_write_file";
+    @target(os = "linux")
+    priv fn eprint_raw(text: [u8]) -> () = "blood_cell_eprint";
+    @target(os = "linux")
+    priv fn read_file_raw(path: [u8]) -> i32 = "blood_cell_read_file";
+    @target(os = "linux")
+    priv fn set_ctx(ctx: u64) -> () = "blood_cell_tsx_set_ctx"
+    @target(os = "linux")
+    priv fn request_raw() -> i32 = "blood_cell_tsx_request"
+    @target(os = "linux")
+    priv fn reply_raw(text: [u8]) -> () = "blood_cell_tsx_reply"
+    @target(os = "linux")
+    priv fn push_raw(text: [u8]) -> () = "blood_cell_tsx_push"
+    @target(os = "linux")
+    priv fn run_command_raw(cmd: [u8]) -> i32 = "blood_cell_run_command";
+}
+
+/// A whole file's text, or None when it cannot be read.
+pub fn host_read_file(path: str) -> Option<str> needs { Js } {
+    let n = Js.read_file_raw(std.bytes.of_str(path))
+    if n < 0 { .None } else { .Some(js_result(n)) }
+}
+
+/// A command's standard output (no shell: words split on spaces), or "" when it could not run.
+pub fn host_run(cmd: str) -> str needs { Js } {
+    let n = Js.run_command_raw(std.bytes.of_str(cmd))
+    if n < 0 { "" } else { js_result(n) }
+}
+
+/// Writes `text` to `path` (through a temporary file). False when it could not.
+pub fn host_write_file(path: str, text: str) -> bool needs { Js } {
+    Js.write_file_raw(std.bytes.of_str(path), std.bytes.of_str(text)) == 0
+}
+
+/// A line on standard error.
+pub fn host_eprint(text: str) needs { Js } { Js.eprint_raw(std.bytes.of_str(text)) }
+
+fn js_result(n: i32) -> str needs { Js } {
+    let buf = Vec.new<u8>()
+    for _ in 0..n.to_u64() { buf.push(0u8) }
+    let got = Js.result_copy(mut buf)
+    std.text.from_utf8(buf.slice(0, got.to_u64())) ?? ""
+}
+
+/// Runs JavaScript (global code); the result as text, of any length. A throw comes back as its message + stack.
+pub fn js_call(src: str) -> str needs { Js } {
+    let failed: i32 = 0
+    let n = Js.call_raw(std.bytes.of_str(src), mut failed)
+    js_result(n)
+}
+
+/// Where the runtime's modules ("nsh", "nsh:rt", ...) are: the runtime folder.
+pub fn js_runtime_dir(dir: str) needs { Js } { Js.set_module_dir(std.bytes.of_str(dir)) }
+
+/// Loads and runs an app bundle (an ES module); "" when it ran, else the error.
+pub fn js_run_module(path: str) -> str needs { Js } {
+    let n = Js.run_module_raw(std.bytes.of_str(path))
+    if n == 0 { "" } else { js_result(n) }
+}
+
+/// Sets globalThis[name] to a string.
+pub fn js_set_global(name: str, text: str) needs { Js } {
+    let _ = Js.set_global(std.bytes.of_str(name), std.bytes.of_str(text))
+}
+
+/// Runs JavaScript in the app's one JS context (globals persist between calls) and returns the result as text,
+/// or `Error: ...` when it throws. Results longer than 64 KiB are cut.
+pub fn js_eval(src: str) -> str needs { Js } {
+    let buf = Vec.new<u8>()
+    for _ in 0..65536u64 { buf.push(0u8) }
+    let failed: i32 = 0
+    let n = Js.eval_raw(std.bytes.of_str(src), mut buf, mut failed)
+    std.text.from_utf8(buf.slice(0, n.to_u64())) ?? ""
+}
+
+/// A JavaScript string literal for `s`.
+fn js_quote(s: str) -> str {
+    let q = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+    "\"${q}\""
+}
+
+/// Runs a TSX app (compiled to one JavaScript file, see tools/build-tsx.sh) in a native window: QuickJS renders
+/// it into a list of widgets, the same engine as Blood apps keeps the GTK widgets in step, and presses and typing
+/// go back to the app's handlers. Returns 0 when the window closes, 1 if the script fails, 2 without a window.
+pub fn run_js(title: str, w: i32, h: i32, script: str) -> u8 needs { Gtk, Js } {
+    let _ = js_eval(script)
+    if js_eval("typeof __cell") != "object" { return 1 }
+    if Gtk.app_open(std.bytes.of_str(title), w, h) != 0 { return 2 }
+    let e = Engine.new()
+    while true {
+        let frame = js_eval("__cell.frame()")
+        let v = View.new<u8>()
+        for line in frame.split("\n") {
+            let f = line.split("\t")
+            if f.len() >= 7 {
+                let kind = (std.num.parse_i64(f[1]) ?? 0).to_i32()
+                v.node(f[0], kind, f[2], f[3].replace("\r", "\n"), f[4].replace("\r", "\n"), f[6], .None)
+            }
+        }
+        let _ = e.sync(v)
+        let target: i32 = 0
+        let ev = Gtk.next_event(mut target)
+        if ev == EV_CLOSED { break }
+        let key = js_quote(e.key_of.lookup(target) ?? "")
+        if ev == EV_CLICK { let _ = js_eval("__cell.press(${key})") }
+        if ev == EV_TEXT {
+            let typed = event_text()
+            e.shown.insert(target, typed.clone())
+            let _ = Js.set_input(std.bytes.of_str(typed))
+            let _ = js_eval("__cell.change(${key})")
+        }
+    }
+    Gtk.app_close()
+    0
+}
+
+test "js_quote escapes quotes and backslashes" {
+    assert js_quote("a\"b\\c") == "\"a\\\"b\\\\c\""
+}
+
+test "QuickJS adds" {
+    provide { Js } { assert js_eval("1 + 2") == "3" }
+}
+
+test "QuickJS runs modern JavaScript and keeps globals" {
+    provide { Js } {
+        assert js_eval("[1, 2, 3].map(x => x * 2).join(',')") == "2,4,6"
+        let _ = js_eval("globalThis.greet = (n) => `Hello, $${n}!`")
+        assert js_eval("greet('Blood')") == "Hello, Blood!"
+        assert js_eval("JSON.stringify({ a: [1, { b: true }] })") == "{\"a\":[1,{\"b\":true}]}"
+    }
+}
+
+test "a JavaScript error comes back as text" {
+    provide { Js } { assert js_eval("nope()").starts_with("ReferenceError") }
+}

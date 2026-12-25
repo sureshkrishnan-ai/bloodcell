@@ -1,0 +1,498 @@
+{
+ "apps/ledgerline/docs/ledgerline-desktop-dark.webp": [
+  1280,
+  800
+ ],
+ "apps/ledgerline/docs/ledgerline-desktop.webp": [
+  1280,
+  800
+ ],
+ "apps/ledgerline/docs/ledgerline-phone.webp": [
+  400,
+  820
+ ],
+ "apps/notes/docs/notes-desktop-dark.webp": [
+  1180,
+  760
+ ],
+ "apps/notes/docs/notes-desktop.webp": [
+  1180,
+  760
+ ],
+ "apps/notes/docs/notes-phone.webp": [
+  400,
+  820
+ ],
+ "apps/photos/docs/photos-desktop-dark.webp": [
+  1180,
+  780
+ ],
+ "apps/photos/docs/photos-desktop.webp": [
+  1180,
+  780
+ ],
+ "apps/photos/docs/photos-phone.webp": [
+  400,
+  820
+ ],
+ "apps/settings/docs/settings-desktop-dark.webp": [
+  1080,
+  760
+ ],
+ "apps/settings/docs/settings-desktop.webp": [
+  1080,
+  760
+ ],
+ "apps/settings/docs/settings-phone.webp": [
+  400,
+  820
+ ],
+ "apps/tasks/docs/tasks-desktop-dark.webp": [
+  1160,
+  740
+ ],
+ "apps/tasks/docs/tasks-desktop.webp": [
+  1160,
+  740
+ ],
+ "apps/tasks/docs/tasks-phone.webp": [
+  400,
+  820
+ ],
+ "apps/weather/docs/weather-desktop-dark.webp": [
+  1180,
+  800
+ ],
+ "apps/weather/docs/weather-desktop.webp": [
+  1180,
+  800
+ ],
+ "apps/weather/docs/weather-phone.webp": [
+  400,
+  820
+ ],
+ "apps/week/docs/week-desktop-dark.webp": [
+  1280,
+  820
+ ],
+ "apps/week/docs/week-desktop.webp": [
+  1280,
+  820
+ ],
+ "apps/week/docs/week-phone.webp": [
+  400,
+  820
+ ],
+ "assets/apps/ledgerline-desktop-dark.webp": [
+  1280,
+  800
+ ],
+ "assets/apps/ledgerline-desktop.webp": [
+  1280,
+  800
+ ],
+ "assets/apps/ledgerline-phone.webp": [
+  400,
+  820
+ ],
+ "assets/apps/notes-desktop-dark.webp": [
+  1180,
+  760
+ ],
+ "assets/apps/notes-desktop.webp": [
+  1180,
+  760
+ ],
+ "assets/apps/notes-phone.webp": [
+  400,
+  820
+ ],
+ "assets/apps/photos-desktop-dark.webp": [
+  1180,
+  780
+ ],
+ "assets/apps/photos-desktop.webp": [
+  1180,
+  780
+ ],
+ "assets/apps/photos-phone.webp": [
+  400,
+  820
+ ],
+ "assets/apps/settings-desktop-dark.webp": [
+  1080,
+  760
+ ],
+ "assets/apps/settings-desktop.webp": [
+  1080,
+  760
+ ],
+ "assets/apps/settings-phone.webp": [
+  400,
+  820
+ ],
+ "assets/apps/tasks-desktop-dark.webp": [
+  1160,
+  740
+ ],
+ "assets/apps/tasks-desktop.webp": [
+  1160,
+  740
+ ],
+ "assets/apps/tasks-phone.webp": [
+  400,
+  820
+ ],
+ "assets/apps/weather-desktop-dark.webp": [
+  1180,
+  800
+ ],
+ "assets/apps/weather-desktop.webp": [
+  1180,
+  800
+ ],
+ "assets/apps/weather-phone.webp": [
+  400,
+  820
+ ],
+ "assets/apps/week-desktop-dark.webp": [
+  1280,
+  820
+ ],
+ "assets/apps/week-desktop.webp": [
+  1280,
+  820
+ ],
+ "assets/apps/week-phone.webp": [
+  400,
+  820
+ ],
+ "assets/shots/bloodwork-ide.webp": [
+  1200,
+  760
+ ],
+ "assets/shots/c-accordion.webp": [
+  400,
+  199
+ ],
+ "assets/shots/c-alert.webp": [
+  400,
+  306
+ ],
+ "assets/shots/c-avatar-group.webp": [
+  138,
+  66
+ ],
+ "assets/shots/c-avatar.webp": [
+  180,
+  92
+ ],
+ "assets/shots/c-badge.webp": [
+  107,
+  56
+ ],
+ "assets/shots/c-bar-chart.webp": [
+  373,
+  182
+ ],
+ "assets/shots/c-breadcrumb.webp": [
+  217,
+  45
+ ],
+ "assets/shots/c-button.webp": [
+  185,
+  72
+ ],
+ "assets/shots/c-calendar.webp": [
+  316,
+  287
+ ],
+ "assets/shots/c-card.webp": [
+  400,
+  161
+ ],
+ "assets/shots/c-carousel.webp": [
+  400,
+  236
+ ],
+ "assets/shots/c-check.webp": [
+  111,
+  96
+ ],
+ "assets/shots/c-chip.webp": [
+  226,
+  66
+ ],
+ "assets/shots/c-col-row.webp": [
+  400,
+  143
+ ],
+ "assets/shots/c-color-picker.webp": [
+  400,
+  170
+ ],
+ "assets/shots/c-combobox.webp": [
+  400,
+  156
+ ],
+ "assets/shots/c-command-palette.webp": [
+  416,
+  424
+ ],
+ "assets/shots/c-date-picker.webp": [
+  400,
+  72
+ ],
+ "assets/shots/c-dialog.webp": [
+  376,
+  179
+ ],
+ "assets/shots/c-diff-view.webp": [
+  400,
+  154
+ ],
+ "assets/shots/c-divider.webp": [
+  400,
+  112
+ ],
+ "assets/shots/c-donut-chart.webp": [
+  399,
+  158
+ ],
+ "assets/shots/c-empty-state.webp": [
+  187,
+  174
+ ],
+ "assets/shots/c-expander.webp": [
+  400,
+  228
+ ],
+ "assets/shots/c-icon.webp": [
+  181,
+  86
+ ],
+ "assets/shots/c-kbd.webp": [
+  196,
+  58
+ ],
+ "assets/shots/c-label.webp": [
+  160,
+  112
+ ],
+ "assets/shots/c-line-chart.webp": [
+  401,
+  188
+ ],
+ "assets/shots/c-link.webp": [
+  237,
+  51
+ ],
+ "assets/shots/c-list.webp": [
+  400,
+  196
+ ],
+ "assets/shots/c-markdown.webp": [
+  213,
+  213
+ ],
+ "assets/shots/c-menu.webp": [
+  171,
+  72
+ ],
+ "assets/shots/c-nav-bar.webp": [
+  400,
+  67
+ ],
+ "assets/shots/c-number.webp": [
+  400,
+  72
+ ],
+ "assets/shots/c-otp.webp": [
+  321,
+  84
+ ],
+ "assets/shots/c-pagination.webp": [
+  284,
+  68
+ ],
+ "assets/shots/c-panel.webp": [
+  276,
+  146
+ ],
+ "assets/shots/c-password.webp": [
+  400,
+  72
+ ],
+ "assets/shots/c-picture.webp": [
+  364,
+  156
+ ],
+ "assets/shots/c-popover.webp": [
+  316,
+  113
+ ],
+ "assets/shots/c-progress.webp": [
+  400,
+  65
+ ],
+ "assets/shots/c-radio.webp": [
+  116,
+  136
+ ],
+ "assets/shots/c-rating.webp": [
+  164,
+  51
+ ],
+ "assets/shots/c-scroll.webp": [
+  400,
+  317
+ ],
+ "assets/shots/c-search.webp": [
+  400,
+  72
+ ],
+ "assets/shots/c-segmented.webp": [
+  400,
+  68
+ ],
+ "assets/shots/c-select.webp": [
+  400,
+  72
+ ],
+ "assets/shots/c-sheet.webp": [
+  420,
+  219
+ ],
+ "assets/shots/c-skeleton.webp": [
+  400,
+  98
+ ],
+ "assets/shots/c-slider.webp": [
+  390,
+  83
+ ],
+ "assets/shots/c-spacer.webp": [
+  400,
+  72
+ ],
+ "assets/shots/c-spinner.webp": [
+  153,
+  58
+ ],
+ "assets/shots/c-split.webp": [
+  273,
+  256
+ ],
+ "assets/shots/c-stat.webp": [
+  210,
+  137
+ ],
+ "assets/shots/c-steps.webp": [
+  399,
+  60
+ ],
+ "assets/shots/c-switch.webp": [
+  400,
+  104
+ ],
+ "assets/shots/c-table.webp": [
+  400,
+  216
+ ],
+ "assets/shots/c-tabs.webp": [
+  400,
+  154
+ ],
+ "assets/shots/c-text-area.webp": [
+  400,
+  156
+ ],
+ "assets/shots/c-text-box.webp": [
+  400,
+  120
+ ],
+ "assets/shots/c-time-field.webp": [
+  269,
+  72
+ ],
+ "assets/shots/c-timeline.webp": [
+  157,
+  160
+ ],
+ "assets/shots/c-toast.webp": [
+  194,
+  412
+ ],
+ "assets/shots/c-toggle-group.webp": [
+  400,
+  70
+ ],
+ "assets/shots/c-toggle.webp": [
+  195,
+  72
+ ],
+ "assets/shots/c-toolbar.webp": [
+  400,
+  76
+ ],
+ "assets/shots/c-tooltip.webp": [
+  176,
+  62
+ ],
+ "assets/shots/c-tree.webp": [
+  400,
+  236
+ ],
+ "assets/shots/platforms/linux-form-gallery.webp": [
+  1200,
+  830
+ ],
+ "assets/shots/platforms/linux-gallery.webp": [
+  1100,
+  760
+ ],
+ "assets/shots/platforms/linux-showcase.webp": [
+  420,
+  820
+ ],
+ "assets/shots/platforms/web-gallery.webp": [
+  1100,
+  800
+ ],
+ "assets/shots/tui/charts.webp": [
+  597,
+  381
+ ],
+ "assets/shots/tui/dates.webp": [
+  597,
+  381
+ ],
+ "assets/shots/tui/dialog.webp": [
+  597,
+  381
+ ],
+ "assets/shots/tui/inputs-light.webp": [
+  597,
+  381
+ ],
+ "assets/shots/tui/inputs.webp": [
+  597,
+  381
+ ],
+ "assets/shots/tui/layout.webp": [
+  597,
+  381
+ ],
+ "assets/shots/tui/lists.webp": [
+  597,
+  381
+ ],
+ "assets/shots/tui/palette.webp": [
+  597,
+  381
+ ],
+ "assets/shots/tui/text.webp": [
+  597,
+  381
+ ]
+}

@@ -1,0 +1,364 @@
+namespace cell
+
+// Bloodcell core: the element tree (like nsh-core). The JS runtime (runtime/core.js) queues what the app
+// changed as operations; Tree.apply applies them to this copy of the elements and works out the Look of every
+// element they touched (core/style.blood). Hosts draw the tree (hosts/gpu).
+
+/// One element: a view, text, input, scroll, image, overlay, a text node (`#text`) or a slot (`#slot`, a hidden
+/// place keeper).
+pub struct Elem {
+    alive: bool = false
+    tag: str = ""
+    text: str = ""
+    parent: u64 = 0
+    kids: Vec<u64> = []
+    props: Map<str, str> = Map.new<str, str>()
+    style: Map<str, str> = Map.new<str, str>()
+    hover: Map<str, str> = Map.new<str, str>()
+    active: Map<str, str> = Map.new<str, str>()
+    /// a scroll view's contentStyle
+    content: Map<str, str> = Map.new<str, str>()
+    look: Look = Look {}
+    /// a plot's strokes, from its "$paint"
+    segs: Vec<Seg> = []
+    /// a plot's filled shapes ("F" entries) and texts ("T" entries), from its "$paint"
+    fills: Vec<Fill> = []
+    labels: Vec<Label> = []
+}
+
+/// A filled polygon of a plot: points x0, y0, x1, y1, ... in the plot's 0..1 box (hosts fill it as a fan from the
+/// first point: convex and star-shaped polygons come out right).
+pub struct Fill { colour: Rgba = Rgba {}, pts: Vec<f32> = [] }
+
+/// A text of a plot: its top-left corner in the 0..1 box, its size in points.
+pub struct Label { x: f32 = 0.0, y: f32 = 0.0, size: f32 = 12.0, colour: Rgba = Rgba {}, text: str = "" }
+
+/// One stroke segment of a plot, in the plot's 0..1 box.
+@derive(Copy) pub struct Seg { x1: f32 = 0.0, y1: f32 = 0.0, x2: f32 = 0.0, y2: f32 = 0.0, width: f32 = 1.0, colour: Rgba = Rgba {} }
+
+/// A size from the style: unset, a number of points, or the whole room ("100%").
+@derive(Copy, Eq) pub enum Len { Auto, Pt(f32), Full, Pct(f32) }
+
+/// What drawing needs of an element, worked out from its style when it changes.
+pub struct Look {
+    row: bool = false
+    w: Len = Len.Auto
+    h: Len = Len.Auto
+    flex: f32 = 0.0
+    gap: f32 = 0.0
+    pad: Edges = Edges { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }
+    align: Align = Align.Start
+    stretch: bool = true
+    justify: Justify = Justify.Start
+    bg: Option<Rgba> = .None
+    hover_bg: Option<Rgba> = .None
+    active_bg: Option<Rgba> = .None
+    color: Option<Rgba> = .None
+    font: f32 = 14.0
+    face: u8 = 0u8
+    text_align: TextAlign = TextAlign.Left
+    radius: f32 = 0.0
+    border_w: f32 = 0.0
+    border: Option<Rgba> = .None
+    opacity: f32 = 1.0
+    shadow: f32 = 0.0
+    min_w: f32 = 0.0
+    max_w: f32 = 0.0
+    min_h: f32 = 0.0
+    max_h: f32 = 0.0
+    absolute: bool = false
+    left: f32 = -1.0
+    top: f32 = -1.0
+    right: f32 = -1.0
+    bottom: f32 = -1.0
+    tint: Option<Rgba> = .None
+    hidden: bool = false
+    press: bool = false
+    /// outside space (margin*)
+    margin: Edges = Edges { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }
+    /// a scroll view's content padding and gap (contentStyle)
+    content_pad: Edges = Edges { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }
+    content_gap: f32 = 0.0
+    /// a scroll view's content laid out as a row, wrapping, and its cross-axis alignment (contentStyle)
+    content_row: bool = false
+    content_wrap: bool = false
+    content_align: Align = Align.Start
+    content_stretch: bool = true
+    /// flexWrap: "wrap": children go on as many lines as they need
+    wrap: bool = false
+    /// flexShrink (RN default 0), flexBasis (-1: auto), alignSelf ("" = the parent's alignItems)
+    shrink: f32 = 0.0
+    basis: f32 = -1.0
+    self_align: str = ""
+    /// alignItems as written ("" = stretch)
+    align_items: str = ""
+}
+
+pub struct Tree {
+    elems: Vec<Elem> = []
+    root: u64 = 0
+    keys: Vec<str> = []
+    dark: bool = false
+    /// icons by their `src` ("asset:/..."), read from `assets`
+    icons: Map<str, Icon> = Map.new<str, Icon>()
+    assets: str = ""
+    /// icons named by "src" props, read by the host that has file access (Tree.apply in the JS host)
+    wanted_icons: Vec<str> = Vec.new<str>()
+    /// pictures (png / jpeg / webp / gif / bmp) named by "src" props, for the host to decode and upload; the host
+    /// puts its handle for each in `images` (0: not loaded)
+    wanted_images: Vec<str> = Vec.new<str>()
+    images: Map<str, u64> = Map.new<str, u64>()
+    /// the app asked to close (a "Q" operation)
+    quit: bool = false
+    /// text widths for layout (the host measures them with its font; until then an estimate)
+    metrics: Metrics = Metrics {}
+    /// bumped by every change (apply_ops): a host lays out again only when it or the window size changed
+    version: u64 = 0
+    /// apps choose element ids freely (a form numbers controls in blocks of 1000); the tree keeps its elements
+    /// in dense slots: `index` id -> slot, `ids` slot -> id (slot 0: none). Everything inside the core and the
+    /// hosts works on slots; ids are used only where operations come in and events and output go out.
+    index: Map<u64, u64> = Map.new<u64, u64>()
+    ids: Vec<u64> = Vec.new<u64>()
+}
+
+/// The slot of element `id`, made when new (0 for id 0: none).
+pub fn Tree.slot(mut t: Tree, id: u64) -> u64 {
+    if t.elems.len() == 0 { t.elems.push(Elem {}); t.ids.push(0) }
+    if id == 0 { return 0 }
+    if t.index.lookup(id) is .Some(s) { return s }
+    let s = t.elems.len()
+    t.elems.push(Elem {})
+    t.ids.push(id)
+    t.index.insert(id, s)
+    s
+}
+
+/// The slot of element `id`, or 0 when the tree has none.
+pub fn Tree.find(t: Tree, id: u64) -> u64 { t.index.lookup(id) ?? 0 }
+
+/// The app's id of the element in `slot`.
+pub fn Tree.id_of(t: Tree, slot: u64) -> u64 { if slot < t.ids.len() { t.ids[slot] } else { 0 } }
+
+fn Tree.ensure(mut t: Tree, id: u64) {
+    while t.elems.len() <= id { t.elems.push(Elem {}) }
+}
+
+fn Tree.detach(mut t: Tree, id: u64) {
+    let p = t.elems[id].parent
+    if p == 0 { return }
+    let kept = Vec.new<u64>()
+    for k in t.elems[p].kids { if k != id { kept.push(k) } }
+    t.elems[p].kids = move kept
+    t.elems[id].parent = 0
+}
+
+fn Tree.attach(mut t: Tree, parent: u64, id: u64, before: u64) {
+    t.detach(id)
+    let kids = Vec.new<u64>()
+    let placed = false
+    for k in t.elems[parent].kids {
+        if k == before && !placed { kids.push(id); placed = true }
+        kids.push(k)
+    }
+    if !placed { kids.push(id) }
+    t.elems[parent].kids = move kids
+    t.elems[id].parent = parent
+}
+
+fn Tree.remove(mut t: Tree, id: u64) {
+    t.detach(id)
+    let stack: Vec<u64> = [id]
+    while stack.len() > 0 {
+        let x = stack.pop() ?? 0
+        for k in t.elems[x].kids { stack.push(k) }
+        t.elems[x] = Elem {}
+    }
+}
+
+/// A plot's "$paint" ("colour width x,y x,y ...|...", points in 0..10000) as segments in its 0..1 box.
+fn parse_paint(p: str) -> Vec<Seg> {
+    let out = Vec.new<Seg>()
+    for stroke in p.split("|") {
+        let parts = stroke.split(" ")
+        if parts.len() < 4 { continue }
+        if parts[0] == "F" || parts[0] == "T" { continue }       // fills and texts: parse_shapes
+        let colour = css_colour(parts[0]) ?? Rgba { rgb: 0x0a84ffu32 }
+        let width = number(parts[1], 1.0)
+        let px: f32 = -1.0
+        let py: f32 = -1.0
+        for i in 2..parts.len() {
+            let xy = parts[i].split(",")
+            if xy.len() != 2 { continue }
+            let x = number(xy[0], 0.0) / 10000.0
+            let y = number(xy[1], 0.0) / 10000.0
+            if i > 2 { out.push(Seg { x1: px, y1: py, x2: x, y2: y, width, colour }) }
+            px = x
+            py = y
+        }
+    }
+    out
+}
+
+/// A plot's filled shapes: "F colour x,y x,y ..." entries of its "$paint".
+fn parse_fills(p: str) -> Vec<Fill> {
+    let out = Vec.new<Fill>()
+    for stroke in p.split("|") {
+        let parts = stroke.split(" ")
+        if parts.len() < 5 || parts[0] != "F" { continue }
+        let pts = Vec.new<f32>()
+        for i in 2..parts.len() {
+            let xy = parts[i].split(",")
+            if xy.len() != 2 { continue }
+            pts.push(number(xy[0], 0.0) / 10000.0)
+            pts.push(number(xy[1], 0.0) / 10000.0)
+        }
+        out.push(Fill { colour: css_colour(parts[1]) ?? Rgba { rgb: 0x0a84ffu32 }, pts })
+    }
+    out
+}
+
+/// A plot's texts: "T colour size x,y text" entries ("%7C" is a |, "%25" a %).
+fn parse_labels(p: str) -> Vec<Label> {
+    let out = Vec.new<Label>()
+    for stroke in p.split("|") {
+        let parts = stroke.split(" ")
+        if parts.len() < 5 || parts[0] != "T" { continue }
+        let xy = parts[3].split(",")
+        if xy.len() != 2 { continue }
+        let text = ""
+        for i in 4..parts.len() {
+            if i > 4 { text.push(" ") }
+            text.push(parts[i])
+        }
+        out.push(Label { x: number(xy[0], 0.0) / 10000.0, y: number(xy[1], 0.0) / 10000.0, size: number(parts[2], 12.0),
+                         colour: css_colour(parts[1]) ?? Rgba { rgb: 0xffffffu32 }, text: text.replace("%7C", "|").replace("%25", "%") })
+    }
+    out
+}
+
+fn unescape(s: str) -> str {
+    if !s.contains("\\") { return s.clone() }
+    // one pass, left to right: "\\n" (an escaped backslash, then n) stays a backslash and an n
+    let out = ""
+    let i = 0u64
+    let n = s.len()
+    while i < n {
+        let b = s.byte(i)
+        if b == 92u8 && i + 1 < n {
+            let c = s.byte(i + 1)
+            if c == 116u8 { out.push("\t"); i = i + 2; continue }
+            if c == 110u8 { out.push("\n"); i = i + 2; continue }
+            if c == 114u8 { out.push("\r"); i = i + 2; continue }
+            if c == 92u8 { out.push("\\"); i = i + 2; continue }
+        }
+        // copy up to the next backslash in one piece (keeps multi-byte characters whole)
+        let j = i + 1
+        while j < n && s.byte(j) != 92u8 { j = j + 1 }
+        out.push(s[i..j])
+        i = j
+    }
+    out
+}
+
+fn field(f: Vec<str>, i: u64) -> str {
+    if i < f.len() { unescape(f[i]) } else { "" }
+}
+
+fn id_at(f: Vec<str>, i: u64) -> u64 {
+    if i < f.len() { std.num.parse_u64(f[i]) ?? 0 } else { 0 }
+}
+
+/// Applies the operations runtime/core.js queued (one per line; the list is there), then works out the Look
+/// of every element they touched.
+/// Applies the screen operations (one per line), without any host service: what a Blood app's host calls.
+pub fn Tree.apply_ops(mut t: Tree, ops: str) {
+    if ops != "" { t.version = t.version + 1 }
+    let touched = Vec.new<u64>()
+    for line in ops.split("\n") {
+        let f = line.split("\t")
+        if f.len() == 0 || f[0] == "" { continue }
+        let op = f[0].clone()
+        if op == "Q" { t.quit = true; continue }
+        if op == "V" { continue }      // the format version; a close request (the host acts on it)
+        if op == "K" {
+            t.keys = Vec.new<str>()
+            for i in 1..f.len() { if f[i] != "" { t.keys.push(f[i].clone()) } }
+            continue
+        }
+        if op == "M" { t.dark = field(f, 1) == "dark"; continue }
+        let id = t.slot(id_at(f, 1))
+        if op == "c" {
+            t.elems[id] = Elem { alive: true, tag: field(f, 2) }
+            touched.push(id)
+        } else if op == "a" {
+            let child = t.slot(id_at(f, 2))
+            t.attach(id, child, t.find(id_at(f, 3)))
+        } else if op == "d" { t.detach(id) }
+        else if op == "r" { t.remove(id) }
+        else if op == "X" {
+            // this element alone (Tree.sync): its children are detached, not removed
+            t.detach(id)
+            for k in t.elems[id].kids { t.elems[k].parent = 0 }
+            t.elems[id] = Elem {}
+        }
+        else if op == "t" { t.elems[id].text = field(f, 2) }
+        else if op == "R" { t.root = id }
+        else if op == "p" {
+            let name = field(f, 2)
+            let value = field(f, 3)
+            if name == "src" {
+                // built-in icons are parsed here (pure); files are read by a host that can (JS host: apply)
+                let svg_text = builtin_icon(value)
+                if svg_text != "" { if !t.icons.contains(value) { t.icons.insert(value.clone(), parse_icon(svg_text)) } }
+                else if is_picture(value) { if !t.images.contains(value) { t.wanted_images.push(value.clone()) } }
+                else { t.wanted_icons.push(value.clone()) }
+            }
+            if name == "$$paint" { t.elems[id].segs = parse_paint(value); t.elems[id].fills = parse_fills(value); t.elems[id].labels = parse_labels(value) }
+            t.elems[id].props.insert(move name, move value)
+            touched.push(id)
+        }
+        else if op == "P" { let _ = t.elems[id].props.remove(field(f, 2)); touched.push(id) }
+        else if op == "y" || op == "Y" {
+            let group = field(f, 2)
+            let key = field(f, 3)
+            let v = field(f, 4)
+            let set = op == "y"
+            if key == "class" && (group == "s" || group == "h" || group == "a") { t.set_classes(id, v, set) }
+            else if group == "s" { if set { t.elems[id].style.insert(move key, move v) } else { let _ = t.elems[id].style.remove(key) } }
+            else if group == "h" { if set { t.elems[id].hover.insert(move key, move v) } else { let _ = t.elems[id].hover.remove(key) } }
+            else if group == "a" { if set { t.elems[id].active.insert(move key, move v) } else { let _ = t.elems[id].active.remove(key) } }
+            else if group == "c" { if set { t.elems[id].content.insert(move key, move v) } else { let _ = t.elems[id].content.remove(key) } }
+            touched.push(id)
+        }
+    }
+    for id in touched {
+        if t.elems[id].alive { t.elems[id].look = look_of(t.elems[id]) }
+    }
+}
+
+/// Utility classes (style key `class`, src/core/classes.blood): the keys the element's old classes set are
+/// removed, then the new classes' keys are set. Keys written after the classes win; a key both a class and an
+/// explicit style set goes when the class is taken away.
+fn Tree.set_classes(mut t: Tree, id: u64, v: str, set: bool) {
+    let old = t.elems[id].style.lookup("class") ?? ""
+    for line in class_styles(old) {
+        let f = line.split("\t")
+        if f[0] == "s" { let _ = t.elems[id].style.remove(f[1]) }
+        else if f[0] == "h" { let _ = t.elems[id].hover.remove(f[1]) }
+        else { let _ = t.elems[id].active.remove(f[1]) }
+    }
+    if !set { let _ = t.elems[id].style.remove("class"); return }
+    t.elems[id].style.insert("class", v.clone())
+    for line in class_styles(v) {
+        let f = line.split("\t")
+        if f[0] == "s" { t.elems[id].style.insert(f[1].clone(), f[2].clone()) }
+        else if f[0] == "h" { t.elems[id].hover.insert(f[1].clone(), f[2].clone()) }
+        else { t.elems[id].active.insert(f[1].clone(), f[2].clone()) }
+    }
+}
+
+/// A raster picture by its file name (the hosts decode these; .svg files are icons).
+pub fn is_picture(src: str) -> bool {
+    let l = src.lower()
+    l.ends_with(".png") || l.ends_with(".jpg") || l.ends_with(".jpeg") || l.ends_with(".webp") || l.ends_with(".gif") || l.ends_with(".bmp")
+}

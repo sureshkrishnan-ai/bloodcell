@@ -1,0 +1,255 @@
+# Section | Title | file (site/content/<file>.md)
+Start | Introduction | index
+Start | Goals and design | goals
+Start | Getting started | getting-started
+Start | Your first app | first-app
+Start | Project layout | project-layout
+Start | Examples | examples
+Start | Gallery | gallery
+Apps | Apps gallery | apps
+Apps | Ledgerline | app-ledgerline
+Apps | Notes | app-notes
+Apps | Week | app-week
+Apps | Tasks | app-tasks
+Apps | Gauges | app-gauges
+Apps | Settings | app-settings
+Apps | Photos | app-photos
+Apps | Weather | app-weather
+Effects | Effects | effects
+Effects | Springs and timing | fx-springs
+Effects | Shader | fx-shader
+Effects | Glass | fx-glass
+Effects | 3D tilt | fx-3d
+Effects | Gestures and pointer effects | fx-gestures
+Effects | Palette from a picture | fx-palette
+Effects | The Smooth look | fx-smooth
+Effects | Demo: Headline | fx-headline
+Effects | Demo: Top up | fx-topup
+Effects | Demo: Card pack | fx-pack
+Effects | Demo: Glass recorder | fx-recorder
+Effects | Demo: Kinetic grid | fx-grid
+Effects | Demo: Focus timer | fx-focus
+Platforms | Platform matrix | p-matrix
+Platforms | The GPU desktop host | gpu-host
+Platforms | Linux | linux
+Platforms | Drawing on Linux | p-linux-drawing
+Platforms | Android | android
+Platforms | The Mounter | p-android-mounter
+Platforms | The JNI step | p-android-step
+Platforms | Building the APK | p-android-apk
+Platforms | Web | web
+Platforms | Windows | windows
+Platforms | macOS | macos
+Platforms | iOS | ios
+Platforms | Terminal (TUI) | tui
+Platforms | Terminal controls | tui-controls
+Platforms | Native code (C) | native-code
+Platforms | Native components | native-components
+Platforms | Writing a host | p-new-host
+Concepts | Architecture | architecture
+Concepts | Three ways to write an app | three-ways
+Concepts | Components: Blood and TSX | jsx-and-components
+Concepts | Reactivity | reactivity
+Concepts | The app loop | app-loop
+Concepts | Ids and parts | ids-and-parts
+Concepts | The retained tree | retained-tree
+Concepts | Layout | layout
+Concepts | Styling | styling
+Concepts | Utility classes | tailwind
+Concepts | Fonts | fonts
+Concepts | Images and assets | images-and-assets
+Concepts | Text measuring | text-measuring
+Concepts | Screen operations | operations
+Building apps | Design guides | design-guides
+Building apps | Coding guides | coding-guides
+Building apps | Touch and gestures | touch-and-gestures
+Building apps | Scrolling | scrolling
+Building apps | Lists | lists
+Building apps | Navigation | navigation
+Building apps | Forms and the keyboard | forms-and-keyboard
+Building apps | Animation | animation
+Building apps | Canvas | canvas
+Building apps | Web view and video | web-view-and-video
+Building apps | Networking | networking
+Building apps | Device and environment | device-and-environment
+Building apps | Internationalisation | i18n
+Building apps | Accessibility | accessibility
+Building apps | Platform-specific code | platform-specific
+Guides | All guides | guides
+Guides | Writing apps in Blood | blood-api
+Guides | Writing apps in TSX | tsx
+Guides | Designing forms visually | forms
+Guides | State and events | g-state
+Guides | Lists of items | g-lists
+Guides | Inputs and checking values | g-inputs
+Guides | Screens and navigation | g-screens
+Guides | Dialogs and overlays | g-overlays
+Guides | Dates and times | g-dates
+Guides | Tables and trees | g-tables-trees
+Guides | Pictures and assets | g-pictures
+Guides | Theming | g-theming
+Guides | Layout recipes | g-layout-recipes
+Guides | Your own components | g-custom
+Guides | Building for Android | g-android
+Guides | A TSX app, step by step | g-tsx
+Guides | Porting a React Native screen | g-porting-rn
+Guides | Testing layout | g-testing
+Guides | Debugging | g-debugging
+Guides | Performance | g-performance
+Components | All components | components
+Components | Label, caption, title | c-label
+Components | Button | c-button
+Components | Link | c-link
+Components | Toggle button | c-toggle
+Components | Chip | c-chip
+Components | Badge | c-badge
+Components | Divider | c-divider
+Components | Avatar | c-avatar
+Components | Icon | c-icon
+Components | Picture | c-picture
+Components | Text box | c-text-box
+Components | Text area | c-text-area
+Components | Password | c-password
+Components | Search | c-search
+Components | Number | c-number
+Components | Check box | c-check
+Components | Switch | c-switch
+Components | Radio button | c-radio
+Components | Slider | c-slider
+Components | Segmented | c-segmented
+Components | Select | c-select
+Components | Rating | c-rating
+Components | Calendar | c-calendar
+Components | Date picker | c-date-picker
+Components | Time field | c-time-field
+Components | List | c-list
+Components | Tabs | c-tabs
+Components | Table | c-table
+Components | Tree | c-tree
+Components | Bar chart | c-bar-chart
+Components | Pagination | c-pagination
+Components | Breadcrumb | c-breadcrumb
+Components | Menu | c-menu
+Components | Progress | c-progress
+Components | Spinner | c-spinner
+Components | Alert | c-alert
+Components | Steps | c-steps
+Components | Toast | c-toast
+Components | Tooltip (Hint) | c-tooltip
+Components | Dialog | c-dialog
+Components | Column and row | c-col-row
+Components | Card | c-card
+Components | Spacer | c-spacer
+Components | Expander | c-expander
+Components | Split | c-split
+Components | Panel | c-panel
+Components | Scroll view | c-scroll
+Components | Plot (TSX) | c-plot
+Components | Line chart | c-line-chart
+Components | Donut chart | c-donut-chart
+Components | Stat | c-stat
+Components | Timeline | c-timeline
+Components | Markdown | c-markdown
+Components | Diff view | c-diff-view
+Components | Nav bar | c-nav-bar
+Components | Toolbar | c-toolbar
+Components | Accordion | c-accordion
+Components | Toggle group | c-toggle-group
+Components | Combobox | c-combobox
+Components | Colour picker | c-color-picker
+Components | One-time code | c-otp
+Components | Popover | c-popover
+Components | Sheet | c-sheet
+Components | Command palette | c-command-palette
+Components | Empty state | c-empty-state
+Components | Skeleton | c-skeleton
+Components | Key cap | c-kbd
+Components | Avatar group | c-avatar-group
+Components | Carousel | c-carousel
+Components | Web view | c-web-view
+Components | Video | c-video
+Components | Busy bar | c-busy-bar
+Components | Canvas | c-canvas
+Components | More charts | c-charts-more
+Components | Three-state check box | c-check3
+Components | Code editor | c-code-editor
+Components | Content card and hero | c-content-card
+Components | Context menu | c-context-menu
+Components | Data table | c-data-table
+Components | Date range | c-date-range
+Components | Dock | c-dock
+Components | Drag list | c-drag-list
+Components | Dragger | c-dragger
+Components | Emoji picker | c-emoji-picker
+Components | Grid | c-grid
+Components | Hover card and hover tip | c-hover-card
+Components | List view | c-list-view
+Components | Menu bar | c-menu-bar
+Components | Nav stack | c-nav-stack
+Components | Range slider | c-range-slider
+Components | Resizable | c-resizable
+Components | Rich editor | c-rich-editor
+Components | Shortcut input | c-shortcut-input
+Components | Sidebar layout | c-sidebar-layout
+Components | Split button | c-split-button
+Components | Status badge | c-status-badge
+Components | Tag input | c-tag-input
+Components | Terminal | c-terminal
+Components | Title bar | c-title-bar
+Components | Tree table | c-tree-table
+Components | Virtual list | c-virtual-list
+API | API reference | api
+API | cell.App | api-app
+API | cell.run, run_themed | api-run
+API | cell.Ui | api-ui
+API | Ui.screen and Ui.quit | api-ui-screen
+API | Shortcuts and timers | api-shortcuts-timers
+API | cell.Event | api-event
+API | cell.Layout | api-layout
+API | cell.Theme | api-theme
+API | FormOps | api-formops
+API | FormOps building blocks | api-formops-basic
+API | FormOps recipes | api-formops-recipes
+API | Part ids | api-formops-parts
+API | Style keys | api-style
+API | Flex keys | api-style-flex
+API | Size keys | api-style-size
+API | Spacing keys | api-style-spacing
+API | Position keys | api-style-position
+API | Colour keys | api-style-colours
+API | Borders and shadow | api-style-borders
+API | Text keys | api-style-text
+API | Style groups | api-style-groups
+API | Built-in icons | api-icons
+API | Date and time helpers | api-helpers-dates
+API | Text and item helpers | api-helpers-text
+API | Tree | api-tree
+API | Tree.sync | api-tree-sync
+API | Tree.layout and Frames | api-layout-engine
+API | Metrics | api-metrics
+API | Look and colours | api-look
+API | GPU host | api-gpu-host
+API | JS host interface | api-js-host
+API | TSX runtime module | api-tsx-runtime
+API | Compiled TSX calls | api-tsx-rt
+API | TSX base components | api-tsx-base
+API | TSX environment | api-tsx-env
+API | Storage and clipboard | api-tsx-storage
+API | Keyboard | api-tsx-keymap
+API | Desktop menus | api-tsx-desktop
+Ship | Packaging | packaging
+Ship | Publish | publish
+Ship | Packages | packages
+Ship | Updates, signed packages and extensions | updates-and-extensions
+Ship | Sandbox and capabilities | sandbox-and-capabilities
+Ship | Compatibility | compatibility
+Tools | Command line | cli
+Tools | Dev loop and debugging | dev-server-and-debugging
+Tools | Testing and trace | testing-and-trace
+Tools | MCP and AI tools | mcp
+Reference | Performance numbers | perf
+Reference | Known limits | r-limits
+Reference | Status and later | r-status
+Reference | FAQ | r-faq
+Reference | Glossary | r-glossary
+Reference | Roadmap and gaps | roadmap

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} · Bloodcell</title>
+<link rel="stylesheet" href="assets/site.css">
+<script>try { const v = localStorage.getItem('cell-scheme'); if (v === 'light' || v === 'dark') document.documentElement.dataset.theme = v } catch {}</script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html"><span class="drop"></span>Bloodcell</a>
+  <nav class="links"><a href="getting-started.html">Docs</a><a href="components.html">Components</a><a href="api.html">API</a><a href="gallery.html">Gallery</a><a href="apps.html">Apps</a><a href="tui-controls.html">Terminal</a><a href="operations.html">Spec</a><a class="other" href="../bloodwork/index.html">Bloodwork docs</a>
+    <span class="tools">
+      <details class="ver"><summary>v0.1.0 ▾</summary><div class="menu"><span>Versions</span><a href="index.html">v0.1.0 · latest</a><a href="getting-started.html">Getting started</a></div></details>
+      <span class="find"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="find" type="search" placeholder="Search  /" aria-label="Search the docs and components" autocomplete="off"><span class="hits" id="hits" hidden></span></span>
+      <span class="scheme" role="group" aria-label="Light or dark"><button type="button" data-scheme="system" aria-label="Follow the system"><svg viewBox="0 0 24 24"><path d="M3 5h18v11H3zM8 20h8M12 16v4"/></svg></button><button type="button" data-scheme="light" aria-label="Light"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button><button type="button" data-scheme="dark" aria-label="Dark"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></button></span>
+    </span></nav>
+</header>
+<div class="page">
+  <aside class="side">{{nav}}</aside>
+  <main class="doc">
+    <p class="crumb">{{section}}</p>
+    {{content}}
+    <footer class="pager">{{prev}}{{next}}</footer>
+  </main>
+</div>
+<script src="assets/site.js"></script>
+</body>
+</html>

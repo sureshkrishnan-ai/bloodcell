@@ -1,0 +1,20 @@
+{
+ "compilerOptions": {
+  "jsx": "react-jsx",
+  "jsxImportSource": "cell",
+  "strict": false,
+  "target": "ES2022",
+  "module": "ESNext",
+  "moduleResolution": "Bundler",
+  "noEmit": true,
+  "skipLibCheck": true,
+  "paths": {
+   "cell": [
+    "../../runtime/ui/index"
+   ],
+   "cell/*": [
+    "../../runtime/ui/*"
+   ]
+  }
+ }
+}

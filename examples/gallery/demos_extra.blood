@@ -1,0 +1,168 @@
+namespace cell_gallery
+
+// More demos on the Button and Checkbox pages: sizes, icon buttons with names for screen readers, a button that
+// works for a while, hold to confirm, choice cards and a checklist. All of them are built from the components
+// (buttons, tap rows, pointer areas, progress, checks); only the arrangement is the gallery's.
+
+/// A round icon button; `name` is what a screen reader says (an invisible label inside) and the tooltip.
+fn icon_button(mut ui: cell.Ui, key: str, icon: str, name: str, ink: str) {
+    let d = ui.theme.dark
+    let k = key.clone()
+    let ic = icon.clone()
+    let nm = name.clone()
+    let c = ink.clone()
+    ui.hover_tip("${key}_tip", name, { mut ui =>
+        ui.tap_col(k.clone(), cell.Layout { width: 40.0, height: 40.0, align: "center", justify: "center",
+                                      cls: "rounded-[20] border border-[${k_card_line(d)}] bg-[${k_card(d)}] hover:bg-[${k_hover(d)}]" }) { mut ui =>
+            tinted(mut ui, ic.clone(), 17.0, c.clone())
+            ui.text(nm.clone(), 1.0, "#00000000", false)
+            ui.style("position", "absolute")
+        }
+    })
+}
+
+fn button_extras(s: Gallery, mut ui: cell.Ui) {
+    let d = ui.theme.dark
+    sec(mut ui, "Sizes", "Small, regular and large", { mut ui =>
+        ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+            // sizes come from the theme's control height and text size
+            let h0 = ui.theme.control_h
+            let f0 = ui.theme.control_font
+            ui.theme.control_h = 32.0
+            ui.theme.control_font = 13.0
+            ui.button("sz_s", "Small")
+            ui.theme.control_h = h0
+            ui.theme.control_font = f0
+            ui.button("sz_m", "Regular")
+            ui.theme.control_h = 48.0
+            ui.theme.control_font = 17.0
+            ui.primary("sz_l", "Large")
+            ui.theme.control_h = h0
+            ui.theme.control_font = f0
+        }
+    })
+    sec(mut ui, "Icon buttons", "Each has a name for screen readers", { mut ui =>
+        ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+            ui.col(cell.Layout { gap: 2.0, cls: "flex-1" }) { mut ui =>
+                ui.text("Harbour at dawn.jpg", 15.0, k_ink(d), true)
+                ui.caption("4032 × 3024 · 3.2 MB")
+            }
+            icon_button(mut ui, "ib_fav", "cell:star", "Add to favourites", k_ink2(d))
+            icon_button(mut ui, "ib_share", "cell:share", "Share", k_ink2(d))
+            icon_button(mut ui, "ib_down", "cell:download", "Download", k_ink2(d))
+            icon_button(mut ui, "ib_del", "cell:trash", "Delete", k_bad(d))
+        }
+        if s.xs.icon_said != "" { ui.caption(s.xs.icon_said) }
+    })
+    sec(mut ui, "Work that takes a while", "One press; the progress, then the result on the button", { mut ui =>
+        ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+            let w = s.xs.work_t
+            let label = if w == 0 { "Save changes" } else if w < 21 { "Saving… ${w * 5}%" } else { "Saved ✓" }
+            ui.primary("work_go", label)
+            if w > 0 && w < 21 { ui.style("opacity", "0.85") }
+            ui.button("upload_go", if s.xs.up_t == 0 { "Upload photos" } else if s.xs.up_t < 31 { "Uploading…" } else { "Uploaded 3 photos" })
+        }
+        if s.xs.up_t > 0 && s.xs.up_t < 31 { ui.progress(s.xs.up_t.to_f32() / 30.0) }
+        ui.text(if s.xs.work_t >= 21 { "Done: the result shows on the button for a moment" } else { "A spinner-free wait: the button says how far it is" }, 13.0, k_muted(d), false)
+    })
+    sec(mut ui, "Hold to confirm", "A destructive action that waits for a long press", { mut ui =>
+        ui.row(cell.Layout { gap: 12.0, align: "center" }) { mut ui =>
+            ui.col(cell.Layout { gap: 2.0, cls: "flex-1" }) { mut ui =>
+                ui.text("Delete “Q3 roadmap”", 15.0, k_ink(d), true)
+                ui.caption("Its 48 cards and their comments go with it")
+            }
+            let f = if s.xs.hold_done { 1.0 } else { s.xs.hold_t.to_f32() / 20.0 }
+            ui.pointer_area("hold_del", "press", cell.Layout { height: 40.0, width: 150.0, justify: "center", align: "center",
+                            cls: "rounded-[20] border border-[${k_bad(d)}]" }) { mut ui =>
+                // the fill grows while it is held
+                if f > 0.0 {
+                    ui.col(cell.Layout { width: 150.0 * f, height: 38.0, cls: "rounded-[19] bg-[${if d { "#ff696147" } else { "#d7001524" }}]" }) { mut ui => ui.spacer() }
+                    ui.style("position", "absolute")
+                    ui.style("left", "0")
+                    ui.style("top", "0")
+                }
+                ui.text(if s.xs.hold_done { "Deleted" } else if s.xs.hold_on { "Keep holding…" } else { "Hold to delete" }, 14.0, k_bad(d), true)
+            }
+        }
+    })
+}
+
+const CHOICES: [str; 3] = ["Push\tAs it happens\tcell:bell", "Email\tA daily digest\tcell:message", "SMS\tAdd a number first\tcell:send"]
+const TASKS: [str; 5] = ["Freeze the API", "Write the release notes", "Record the compatibility baseline", "Tag the release", "Announce it"]
+
+fn check_extras(s: Gallery, mut ui: cell.Ui) {
+    let d = ui.theme.dark
+    sec(mut ui, "Checklist", "A task done fades back; the bar fills", { mut ui =>
+        let done = 0i64
+        for i in 0..5u64 { if s.xs.tasks.contains(",${i},") { done = done + 1 } }
+        ui.row(cell.Layout { align: "center" }) { mut ui =>
+            ui.text("Release", 14.0, k_ink(d), true)
+            ui.spacer()
+            ui.status_badge("${done} of 5", if done == 5 { "success" } else { "info" }, "soft")
+        }
+        for i in 0..5u64 {
+            let on = s.xs.tasks.contains(",${i},")
+            ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+                ui.check("task${i}", "", on)
+                ui.text(TASKS[i], 14.5, if on { k_faint(d) } else { k_ink(d) }, false)
+                if on { ui.style("textDecorationLine", "line-through") }
+            }
+        }
+        ui.progress(done.to_f32() / 5.0)
+        ui.caption(if done == 5 { "All done" } else { "${5 - done} to go before the release" })
+    })
+    sec(mut ui, "Choice cards", "The whole card is the check box", { mut ui =>
+        ui.row(cell.Layout { gap: 10.0 }) { mut ui =>
+            for i in 0..3u64 {
+                let c = CHOICES[i]
+                let on = s.xs.choices.contains(",${i},")
+                let off = i == 2
+                let line = if on { k_accent(d) } else { k_card_line(d) }
+                ui.tap_col("choice${i}", cell.Layout { gap: 4.0, pad: 12.0, cls: "flex-1 rounded-[12] border border-[${line}] ${if on { "bg-[${k_sel(d)}]" } else { "" }}" }) { mut ui =>
+                    ui.row(cell.Layout { align: "center" }) { mut ui =>
+                        tinted(mut ui, field(c, 2), 16.0, if off { k_faint(d) } else { k_ink2(d) })
+                        ui.spacer()
+                        tinted(mut ui, if on { "cell:square-check" } else { "cell:square" }, 18.0, if on { k_accent(d) } else { k_faint(d) })
+                    }
+                    ui.text(field(c, 0), 14.5, if off { k_faint(d) } else { k_ink(d) }, true)
+                    ui.text(field(c, 1), 12.5, k_muted(d), false)
+                }
+                if off { ui.style("opacity", "0.6") }
+            }
+        }
+    })
+}
+
+fn on_extras(mut s: Gallery, e: cell.Event) {
+    if e.kind == "press" && e.key.starts_with("ib_") && !e.key.ends_with("_tip") {
+        s.xs.icon_said = if e.key == "ib_fav" { "Added to favourites" } else if e.key == "ib_share" { "Share sheet would open" } else if e.key == "ib_down" { "Downloading…" } else { "Moved to the bin" }
+    }
+    if e.pressed("work_go") && (s.xs.work_t == 0 || s.xs.work_t >= 21) { s.xs.work_t = 1 }
+    if e.pressed("upload_go") && (s.xs.up_t == 0 || s.xs.up_t >= 31) { s.xs.up_t = 1 }
+    if e.pointed("hold_del") {
+        let p = cell.Pointer.of(e.text)
+        if p.phase == "down" { s.xs.hold_on = true; s.xs.hold_t = 0; s.xs.hold_done = false }
+        if p.phase == "up" || p.phase == "leave" { s.xs.hold_on = false; if !s.xs.hold_done { s.xs.hold_t = 0 } }
+    }
+    if e.kind == "press" && e.key.starts_with("task") && !e.key.starts_with("tasks") {
+        let k = ",${e.key[4..e.key.len()]},"
+        s.xs.tasks = if s.xs.tasks.contains(k) { s.xs.tasks.replace(k, ",") } else { "${s.xs.tasks}${k[1..k.len()]}" }
+    }
+    if e.kind == "press" && e.key.starts_with("choice") {
+        let i = e.key[6..e.key.len()].clone()
+        let k = ",${i},"
+        if i != "2" { s.xs.choices = if s.xs.choices.contains(k) { s.xs.choices.replace(k, ",") } else { "${s.xs.choices}${k[1..k.len()]}" } }
+    }
+}
+
+/// Ticks move the waiting demos on.
+fn tick_extras(mut s: Gallery) {
+    if s.xs.work_t > 0 && s.xs.work_t < 40 { s.xs.work_t = s.xs.work_t + 1 }
+    if s.xs.work_t >= 40 { s.xs.work_t = 0 }
+    if s.xs.up_t > 0 && s.xs.up_t < 50 { s.xs.up_t = s.xs.up_t + 1 }
+    if s.xs.up_t >= 50 { s.xs.up_t = 0 }
+    if s.xs.hold_on && !s.xs.hold_done {
+        s.xs.hold_t = s.xs.hold_t + 1
+        if s.xs.hold_t >= 20 { s.xs.hold_done = true; show_toast(mut s, "“Q3 roadmap” deleted") }
+    }
+}

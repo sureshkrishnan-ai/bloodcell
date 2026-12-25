@@ -1,0 +1,1034 @@
+namespace cell
+
+// Still more Bloodcell components: charts (line, donut), sections (accordion), groups and bars (toggle group,
+// toolbar, nav bar), surfaces (popover, sheet, command palette), pickers (combobox, colour, OTP), media (carousel,
+// web view, video), documents (markdown, diff), and small pieces (stat, timeline, empty state, skeleton, kbd,
+// avatar group). Screen operations only, like form.blood; each recipe says which part ids press.
+
+// ---------------------------------------------------------------------------------------------- charts
+
+const PALETTE: [str; 8] = ["#0a84ff", "#ff9f0a", "#30d158", "#bf5af2", "#64d2ff", "#ffd60a", "#ff375f", "#ac8e68"]
+
+/// The i-th colour of a comma-separated list, else Bloodcell's chart palette.
+pub fn chart_colour(colors: str, i: u64) -> str {
+    let cs = colors.split(",")
+    if i < cs.len() && cs[i].trim() != "" { return cs[i].trim().clone() }
+    PALETTE[i % 8].clone()
+}
+
+fn numbers(csv: str) -> Vec<f64> {
+    let out = Vec.new<f64>()
+    for s in csv.split(",") { if s.trim() != "" { out.push(std.num.parse_f64(s.trim()) ?? 0.0) } }
+    out
+}
+
+fn p10k(x: f64) -> str { "${(x * 10000.0).to_i64()}" }
+
+/// A line chart: `series` one a line (comma-separated values), `labels` under the x axis (one a line), light grid
+/// lines across. Colours from `colors` (comma-separated) or the palette.
+pub fn FormOps.line_chart(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                          series: str, labels: str, colors: str, grid: str, muted: str, size: f32) {
+    let rows = Vec.new<Vec<f64>>()
+    for line in series.split("\n") { if line.trim() != "" { rows.push(numbers(line)) } }
+    let lo: f64 = 0.0
+    let hi: f64 = 0.0
+    let n = 0u64
+    for r in rows {
+        if r.len() > n { n = r.len() }
+        for v in r { if v > hi { hi = v }; if v < lo { lo = v } }
+    }
+    if hi == lo { hi = lo + 1.0 }
+    let paint = ""
+    // grid: four lines across
+    for g in 0..5u64 {
+        let gy = 0.04 + 0.92 * g.to_f64() / 4.0
+        if paint != "" { paint.push("|") }
+        paint.push("${grid} 1 0,${p10k(gy)} 10000,${p10k(gy)}")
+    }
+    for si in 0..rows.len() {
+        let r = rows[si]
+        if r.len() < 2 { continue }
+        paint.push("|${chart_colour(colors, si)} 2.5")
+        for i in 0..r.len() {
+            let px = if n > 1 { i.to_f64() / (n - 1).to_f64() } else { 0.0 }
+            let py = 0.04 + 0.92 * (1.0 - (r[i] - lo) / (hi - lo))
+            paint.push(" ${p10k(px)},${p10k(py)}")
+        }
+    }
+    o.place(parent, id, "view", x, y, w, h)
+    if h < 0.0 { o.style(id, "height", "180") }
+    o.style(id, "gap", "4")
+    o.create(id + 1, "plot")
+    o.style(id + 1, "flex", "1")
+    o.prop(id + 1, "$$paint", paint)
+    o.add(id, id + 1)
+    o.create(id + 2, "view")
+    o.style(id + 2, "flexDirection", "row")
+    o.style(id + 2, "justifyContent", "space-between")
+    o.add(id, id + 2)
+    let names = labels.split("\n")
+    for i in 0..(if names.len() > 98 { 98 } else { names.len() }) {
+        if names[i] != "" { o.text(id + 2, id + 10 + i * 4, names[i], muted, size - 2.0, false) }
+    }
+}
+
+/// A donut chart: `values` (comma-separated) as a ring, with a legend (labels one a line) beside it.
+pub fn FormOps.donut_chart(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                           values: str, labels: str, colors: str, color: str, muted: str, size: f32) {
+    let vs = numbers(values)
+    let total: f64 = 0.0
+    for v in vs { total = total + v }
+    let d = if h > 0.0 { h } else { 140.0 }
+    let ring = d * 0.2
+    let paint = ""
+    let at: f64 = 0.0
+    for i in 0..vs.len() {
+        if total <= 0.0 { break }
+        let share = vs[i] / total
+        let steps = (share * 160.0).to_u64() + 2
+        // the ring as thin arcs side by side (one thick stroke shows gaps where its pieces turn)
+        let rings = (ring / 1.5).to_u64() + 1
+        let rn = (ring / d).to_f64()
+        for ri in 0..rings {
+            let rad = 0.4 - rn / 2.0 + rn * ri.to_f64() / (rings - 1).to_f64()
+            if paint != "" { paint.push("|") }
+            paint.push("${chart_colour(colors, i)} 2")
+            for k in 0..steps + 1 {
+                let a = (at + share * k.to_f64() / steps.to_f64()) * 6.283185307
+                // from 12 o'clock clockwise
+                let px = 0.5 + rad * sin_of(a)
+                let py = 0.5 - rad * cos_of(a)
+                paint.push(" ${p10k(px)},${p10k(py)}")
+            }
+        }
+        at = at + share
+    }
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "flexDirection", "row")
+    o.style(id, "alignItems", "center")
+    o.style(id, "gap", "16")
+    o.create(id + 1, "plot")
+    o.style(id + 1, "width", "${d}")
+    o.style(id + 1, "height", "${d}")
+    o.prop(id + 1, "$$paint", paint)
+    o.add(id, id + 1)
+    o.create(id + 2, "view")
+    o.style(id + 2, "gap", "6")
+    o.style(id + 2, "flex", "1")
+    o.add(id, id + 2)
+    let names = labels.split("\n")
+    for i in 0..(if vs.len() > 60 { 60 } else { vs.len() }) {
+        let k = id + 10 + i * 10
+        o.create(k, "view")
+        o.style(k, "flexDirection", "row")
+        o.style(k, "alignItems", "center")
+        o.style(k, "gap", "8")
+        o.add(id + 2, k)
+        o.create(k + 1, "view")
+        o.style(k + 1, "width", "10")
+        o.style(k + 1, "height", "10")
+        o.style(k + 1, "borderRadius", "5")
+        o.style(k + 1, "backgroundColor", chart_colour(colors, i))
+        o.add(k, k + 1)
+        o.text(k, k + 2, if i < names.len() { names[i].clone() } else { "" }, color, size - 1.0, false)
+        o.style(k + 2, "flex", "1")
+        let pct = if total > 0.0 { (vs[i] / total * 100.0 + 0.5).to_i64() } else { 0 }
+        o.text(k, k + 4, "${pct}%", muted, size - 1.0, false)
+    }
+}
+
+/// sin and cos by Taylor series after folding into -pi..pi (no float intrinsics needed).
+pub fn sin_of(a0: f64) -> f64 {
+    let pi = 3.141592653589793
+    let a = a0
+    while a > pi { a = a - 2.0 * pi }
+    while a < 0.0 - pi { a = a + 2.0 * pi }
+    let a2 = a * a
+    a * (1.0 - a2 / 6.0 * (1.0 - a2 / 20.0 * (1.0 - a2 / 42.0 * (1.0 - a2 / 72.0 * (1.0 - a2 / 110.0)))))
+}
+pub fn cos_of(a: f64) -> f64 { sin_of(a + 1.5707963267948966) }
+
+// ---------------------------------------------------------------------------------------------- sections and bars
+
+/// Sections that open and close: `items` one a line as "Title\tText". The open one is `open` (-1: none).
+/// Header i presses as id + 10 + i * 10.
+pub fn FormOps.accordion(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                         items: str, open: i64, bg: str, line: str, color: str, muted: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "10")
+    let parts = items.split("\n")
+    for i in 0..(if parts.len() > 98 { 98 } else { parts.len() }) {
+        let k = id + 10 + i * 10
+        let tab = parts[i].find("\t") ?? parts[i].len()
+        let title = parts[i][0..tab].clone()
+        let body = if tab < parts[i].len() { parts[i][tab + 1..parts[i].len()].clone() } else { "" }
+        let on = i.to_i64() == open
+        if i > 0 {
+            o.create(k + 8, "view")
+            o.style(k + 8, "height", "1")
+            o.style(k + 8, "backgroundColor", line)
+            o.add(id, k + 8)
+        }
+        o.create(k, "view")
+        o.style(k, "flexDirection", "row")
+        o.style(k, "alignItems", "center")
+        o.style(k, "height", "44")
+        o.style(k, "paddingLeft", "14")
+        o.style(k, "paddingRight", "12")
+        o.prop(k, "$$press", "1")
+        o.add(id, k)
+        o.text(k, k + 1, title, color, size, true)
+        o.style(k + 1, "flex", "1")
+        o.icon(k, k + 3, if on { "cell:chevron-up" } else { "cell:chevron-down" }, 16.0, muted)
+        if on && body != "" {
+            o.create(k + 4, "view")
+            o.style(k + 4, "paddingLeft", "14")
+            o.style(k + 4, "paddingRight", "14")
+            o.style(k + 4, "paddingBottom", "12")
+            o.add(id, k + 4)
+            o.text(k + 4, k + 5, body, muted, size - 1.0, false)
+        }
+    }
+}
+
+/// Several choices that can all be on: like a segmented control, `selected` lists the ones on (",0,2,").
+/// Item i presses as id + 10 + i * 10 (the app flips it: cell.tree_toggle(selected, i)).
+pub fn FormOps.toggle_group(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                            items: str, selected: str, bg: str, on_bg: str, color: str, on_color: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "flexDirection", "row")
+    o.style(id, "gap", "6")
+    let parts = items.split("\n")
+    for i in 0..parts.len() {
+        let k = id + 10 + i * 10
+        let on = is_expanded(selected, i)
+        o.create(k, "view")
+        o.style(k, "flex", "1")
+        o.style(k, "height", "${if h > 0.0 { h } else { 34.0 }}")
+        o.style(k, "borderRadius", "8")
+        o.style(k, "justifyContent", "center")
+        o.style(k, "alignItems", "center")
+        o.style(k, "backgroundColor", if on { on_bg } else { bg })
+        o.prop(k, "$$press", "1")
+        o.add(id, k)
+        o.text(k, k + 1, item_text(parts[i]), if on { on_color } else { color }, size, on)
+    }
+}
+
+/// A bar of tool buttons: items one a line, "cell:icon" shows the icon, "cell:icon:Label" icon and label, other
+/// text a text button; "|" alone is a separator. Item i presses as id + 10 + i * 10.
+pub fn FormOps.toolbar(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                       items: str, bg: str, line: str, color: str, size: f32) {
+    let hh = if h > 0.0 { h } else { 40.0 }
+    o.place(parent, id, "view", x, y, w, h)
+    if h < 0.0 { o.style(id, "height", "40") }
+    o.style(id, "flexDirection", "row")
+    o.style(id, "alignItems", "center")
+    o.style(id, "gap", "2")
+    o.style(id, "paddingLeft", "4")
+    o.style(id, "paddingRight", "4")
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "10")
+    let parts = items.split("\n")
+    for i in 0..parts.len() {
+        let k = id + 10 + i * 10
+        let it = parts[i].trim()
+        if it == "|" {
+            o.create(k, "view")
+            o.style(k, "width", "1")
+            o.style(k, "height", "${hh * 0.5}")
+            o.style(k, "backgroundColor", line)
+            o.style(k, "marginLeft", "4")
+            o.style(k, "marginRight", "4")
+            o.add(id, k)
+            continue
+        }
+        o.create(k, "view")
+        o.style(k, "flexDirection", "row")
+        o.style(k, "alignItems", "center")
+        o.style(k, "gap", "6")
+        o.style(k, "height", "${hh - 8.0}")
+        o.style(k, "minWidth", "${hh - 8.0}")
+        o.style(k, "paddingLeft", "8")
+        o.style(k, "paddingRight", "8")
+        o.style(k, "borderRadius", "7")
+        o.style(k, "justifyContent", "center")
+        o.prop(k, "$$press", "1")
+        o.add(id, k)
+        if it.starts_with("cell:") {
+            let rest = it[5..it.len()].clone()
+            let c = rest.find(":") ?? rest.len()
+            o.icon(k, k + 3, "cell:${rest[0..c]}", 18.0, color)
+            if c < rest.len() { o.text(k, k + 1, rest[c + 1..rest.len()], color, size - 1.0, false) }
+        } else {
+            o.text(k, k + 1, it, color, size - 1.0, false)
+        }
+    }
+}
+
+/// A title bar: ‹ Back (presses as id + 1, when `back` is not ""), the title in the middle, and action
+/// buttons at the end (items one a line, "cell:icon" or text; item i presses as id + 10 + i * 10).
+pub fn FormOps.nav_bar(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                       title: str, back: str, actions: str, bg: str, line: str, color: str, accent: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    if h < 0.0 { o.style(id, "height", "48") }
+    o.style(id, "flexDirection", "row")
+    o.style(id, "alignItems", "center")
+    o.style(id, "paddingLeft", "6")
+    o.style(id, "paddingRight", "6")
+    o.style(id, "backgroundColor", bg)
+    // the line under it (a 1 pt view: the core draws whole borders only)
+    o.create(id + 9, "view")
+    o.style(id + 9, "position", "absolute")
+    o.style(id + 9, "left", "0")
+    o.style(id + 9, "right", "0")
+    o.style(id + 9, "bottom", "0")
+    o.style(id + 9, "height", "1")
+    o.style(id + 9, "backgroundColor", line)
+    o.add(id, id + 9)
+    // three columns: back | title | actions; the sides take equal room so the title stays centred
+    o.create(id + 3, "view")
+    o.style(id + 3, "flex", "1")
+    o.style(id + 3, "flexDirection", "row")
+    o.add(id, id + 3)
+    if back != "" {
+        o.create(id + 1, "view")
+        o.style(id + 1, "flexDirection", "row")
+        o.style(id + 1, "alignItems", "center")
+        o.style(id + 1, "height", "36")
+        o.style(id + 1, "paddingRight", "8")
+        o.prop(id + 1, "$$press", "1")
+        o.add(id + 3, id + 1)
+        o.icon(id + 1, id + 2, "cell:chevron-left", 20.0, accent)
+        o.text(id + 1, id + 4, back, accent, size, false)
+    }
+    o.text(id, id + 6, title, color, size + 1.0, true)
+    o.create(id + 8, "view")
+    o.style(id + 8, "flex", "1")
+    o.style(id + 8, "flexDirection", "row")
+    o.style(id + 8, "justifyContent", "flex-end")
+    o.style(id + 8, "gap", "4")
+    o.add(id, id + 8)
+    if actions == "" { return }
+    let parts = actions.split("\n")
+    for i in 0..parts.len() {
+        let k = id + 10 + i * 10
+        o.create(k, "view")
+        o.style(k, "height", "36")
+        o.style(k, "minWidth", "36")
+        o.style(k, "paddingLeft", "6")
+        o.style(k, "paddingRight", "6")
+        o.style(k, "justifyContent", "center")
+        o.style(k, "alignItems", "center")
+        o.prop(k, "$$press", "1")
+        o.add(id + 8, k)
+        if parts[i].starts_with("cell:") { o.icon(k, k + 3, parts[i], 20.0, accent) }
+        else { o.text(k, k + 1, parts[i], accent, size, false) }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- surfaces
+
+/// A popover: a raised card with a title and text near its anchor (placed where the designer put it), shown
+/// while `open`; × presses as id + 5.
+pub fn FormOps.popover(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                       open: bool, title: str, text: str, bg: str, border: str, color: str, muted: str, size: f32) {
+    if !open { return }
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "12")
+    o.style(id, "borderWidth", "1")
+    o.style(id, "borderColor", border)
+    o.style(id, "padding", "14")
+    o.style(id, "gap", "6")
+    o.style(id, "boxShadow", "0 4px 18px rgba(0,0,0,0.35)")
+    o.create(id + 1, "view")
+    o.style(id + 1, "flexDirection", "row")
+    o.style(id + 1, "alignItems", "center")
+    o.add(id, id + 1)
+    o.text(id + 1, id + 2, title, color, size, true)
+    o.style(id + 2, "flex", "1")
+    o.create(id + 5, "view")
+    o.style(id + 5, "width", "24")
+    o.style(id + 5, "height", "24")
+    o.style(id + 5, "justifyContent", "center")
+    o.style(id + 5, "alignItems", "center")
+    o.prop(id + 5, "$$press", "1")
+    o.add(id + 1, id + 5)
+    o.icon(id + 5, id + 6, "cell:close", 14.0, muted)
+    if text != "" { o.text(id, id + 8, text, muted, size - 1.0, false) }
+}
+
+/// A sheet from the bottom of the form (shown while `open`): a grabber, a title, text and buttons (one a line,
+/// the last in the accent colour). The dim above it presses as id + 1 (close it), button i as id + 10 + i * 10.
+pub fn FormOps.sheet(mut o: FormOps, id: u64, open: bool, title: str, text: str, buttons: str,
+                     bg: str, color: str, muted: str, raised: str, accent: str, on_accent: str, size: f32) {
+    if !open { return }
+    o.create(id, "view")
+    o.style(id, "position", "absolute")
+    o.style(id, "left", "0")
+    o.style(id, "top", "0")
+    o.style(id, "right", "0")
+    o.style(id, "bottom", "0")
+    o.style(id, "justifyContent", "flex-end")
+    o.add(1, id)
+    o.create(id + 1, "view")
+    o.style(id + 1, "flex", "1")
+    o.style(id + 1, "backgroundColor", "#0000008c")
+    o.prop(id + 1, "$$press", "1")
+    o.add(id, id + 1)
+    let p = id + 2
+    o.create(p, "view")
+    o.style(p, "backgroundColor", bg)
+    o.style(p, "borderRadius", "16")
+    o.style(p, "padding", "18")
+    o.style(p, "paddingTop", "10")
+    o.style(p, "gap", "10")
+    o.prop(p, "$$press", "1")
+    o.add(id, p)
+    o.create(id + 3, "view")
+    o.style(id + 3, "alignSelf", "center")
+    o.style(id + 3, "width", "40")
+    o.style(id + 3, "height", "5")
+    o.style(id + 3, "borderRadius", "3")
+    o.style(id + 3, "backgroundColor", muted)
+    o.add(p, id + 3)
+    o.text(p, id + 4, title, color, size + 3.0, true)
+    if text != "" { o.text(p, id + 6, text, muted, size, false) }
+    let parts = buttons.split("\n")
+    for i in 0..parts.len() {
+        if parts[i] == "" { continue }
+        let k = id + 10 + i * 10
+        let main = i + 1 == parts.len()
+        o.create(k, "view")
+        o.style(k, "height", "44")
+        o.style(k, "borderRadius", "10")
+        o.style(k, "justifyContent", "center")
+        o.style(k, "alignItems", "center")
+        o.style(k, "backgroundColor", if main { accent } else { raised })
+        o.prop(k, "$$press", "1")
+        o.add(p, k)
+        o.text(k, k + 1, parts[i], if main { on_accent } else { color }, size, main)
+    }
+}
+
+/// Lines of `items` that contain `query` (any case), with their line numbers.
+pub fn matching(items: str, query: str) -> Vec<u64> {
+    let out = Vec.new<u64>()
+    let q = query.lower()
+    let parts = items.split("\n")
+    for i in 0..parts.len() { if q == "" || parts[i].lower().contains(q) { out.push(i) } }
+    out
+}
+
+/// A command palette over the form (shown while `open`): a search field (edits: id + 3, text) and the items
+/// that match it; item i (its line in `items`) presses as id + 10 + i * 4 (up to 247). The dim presses as id.
+pub fn FormOps.command_palette(mut o: FormOps, id: u64, w: f32, open: bool, query: str, items: str,
+                               bg: str, field: str, color: str, muted: str, accent: str, size: f32) {
+    if !open { return }
+    o.create(id, "view")
+    o.style(id, "position", "absolute")
+    o.style(id, "left", "0")
+    o.style(id, "top", "0")
+    o.style(id, "right", "0")
+    o.style(id, "bottom", "0")
+    o.style(id, "backgroundColor", "#00000073")
+    o.style(id, "alignItems", "center")
+    o.style(id, "paddingTop", "60")
+    o.prop(id, "$$press", "1")
+    o.add(1, id)
+    o.create(id + 1, "view")
+    o.style(id + 1, "width", "${w}")
+    o.style(id + 1, "backgroundColor", bg)
+    o.style(id + 1, "borderRadius", "14")
+    o.style(id + 1, "padding", "8")
+    o.style(id + 1, "gap", "6")
+    o.prop(id + 1, "$$press", "1")
+    o.add(id, id + 1)
+    o.search(id + 1, id + 2, FLOW, FLOW, -1.0, 40.0, query, "Type a command", field, color, muted, size)
+    // search() owns id + 2 .. id + 8; its field is id + 3
+    let hits = matching(items, query)
+    let parts = items.split("\n")
+    let list = id + 9
+    o.create(list, "scroll")
+    o.style(list, "maxHeight", "300")
+    o.style(list, "height", "${(if hits.len() > 8 { 8 } else { hits.len() }).to_f32() * 36.0}")
+    o.add(id + 1, list)
+    for n in 0..(if hits.len() > 247 { 247 } else { hits.len() }) {
+        let i = hits[n]
+        let k = id + 10 + i * 4
+        o.create(k, "view")
+        o.style(k, "height", "36")
+        o.style(k, "justifyContent", "center")
+        o.style(k, "paddingLeft", "12")
+        o.style(k, "borderRadius", "8")
+        if n == 0 { o.style(k, "backgroundColor", accent) }
+        o.prop(k, "$$press", "1")
+        o.add(list, k)
+        o.text(k, k + 1, item_text(parts[i]), color, size, false)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- pickers
+
+/// A combobox: a field you type in (edits: id + 1, text), the items that contain the text listed under it while
+/// `open` (item i of `items` presses as id + 10 + i * 4), and ▾ (presses as id + 5) to open all.
+pub fn FormOps.combobox(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                        value: str, items: str, open: bool, placeholder: str, bg: str, color: str, muted: str, size: f32) {
+    let hh = if h > 0.0 { h } else { 36.0 }
+    o.place(parent, id, "view", x, y, w, h)
+    if h < 0.0 { o.style(id, "height", "36") }
+    o.style(id, "flexDirection", "row")
+    o.style(id, "alignItems", "center")
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "8")
+    o.style(id, "borderWidth", "1")
+    o.style(id, "borderColor", "#48484a")
+    o.style(id, "paddingLeft", "10")
+    o.create(id + 1, "input")
+    o.field_box(id + 1, hh - 2.0, size)
+    o.style(id + 1, "flex", "1")
+    o.style(id + 1, "color", color)
+    o.style(id + 1, "fontSize", "${size}")
+    o.prop(id + 1, "value", value)
+    o.prop(id + 1, "placeholder", placeholder)
+    o.prop(id + 1, "$$edit", "1")
+    o.add(id, id + 1)
+    o.create(id + 5, "view")
+    o.style(id + 5, "width", "32")
+    o.style(id + 5, "height", "${hh - 2.0}")
+    o.style(id + 5, "justifyContent", "center")
+    o.style(id + 5, "alignItems", "center")
+    o.prop(id + 5, "$$press", "1")
+    o.add(id, id + 5)
+    o.icon(id + 5, id + 6, if open { "cell:chevron-up" } else { "cell:chevron-down" }, 16.0, muted)
+    if !open { return }
+    let hits = matching(items, value)
+    let parts = items.split("\n")
+    let shown = if hits.len() > 8 { 8 } else { hits.len() }
+    let list = id + 7
+    let lh = 8.0 + 32.0 * shown.to_f32()
+    if x >= 0.0 { o.place(1, list, "scroll", x, y + hh + 4.0, w, lh) } else { o.place(parent, list, "scroll", FLOW, FLOW, w, lh) }
+    o.style(list, "backgroundColor", bg)
+    o.style(list, "borderRadius", "8")
+    o.style(list, "borderWidth", "1")
+    o.style(list, "borderColor", "#48484a")
+    o.line("y\t${list}\tc\tpadding\t4")
+    for n in 0..(if hits.len() > 247 { 247 } else { hits.len() }) {
+        let i = hits[n]
+        let k = id + 10 + i * 4
+        o.create(k, "view")
+        o.style(k, "height", "32")
+        o.style(k, "justifyContent", "center")
+        o.style(k, "paddingLeft", "8")
+        o.style(k, "borderRadius", "6")
+        o.prop(k, "$$press", "1")
+        o.add(list, k)
+        o.text(k, k + 1, item_text(parts[i]), color, size, false)
+    }
+}
+
+const SWATCHES: [str; 18] = ["#ff453a", "#ff9f0a", "#ffd60a", "#30d158", "#64d2ff", "#0a84ff", "#5e5ce6", "#bf5af2",
+                             "#ff375f", "#ac8e68", "#8e8e93", "#ffffff", "#dc1f3a", "#1c1c1e", "#2c6e49", "#004e89",
+                             "#f4a261", "#6d597a"]
+
+/// A colour picker: the colour (`value`, "#rrggbb") and its code, and a grid of swatches; swatch i presses as
+/// id + 10 + i * 4 (its colour: cell.swatch(i)). The code field edits as (id + 3, text).
+pub fn FormOps.color_picker(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                            value: str, bg: str, field: str, color: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "12")
+    o.style(id, "padding", "12")
+    o.style(id, "gap", "10")
+    o.create(id + 1, "view")
+    o.style(id + 1, "flexDirection", "row")
+    o.style(id + 1, "alignItems", "center")
+    o.style(id + 1, "gap", "10")
+    o.add(id, id + 1)
+    o.create(id + 2, "view")
+    o.style(id + 2, "width", "36")
+    o.style(id + 2, "height", "36")
+    o.style(id + 2, "borderRadius", "8")
+    o.style(id + 2, "borderWidth", "1")
+    o.style(id + 2, "borderColor", "#48484a")
+    o.style(id + 2, "backgroundColor", value)
+    o.add(id + 1, id + 2)
+    o.create(id + 4, "view")
+    o.style(id + 4, "flex", "1")
+    o.style(id + 4, "height", "36")
+    o.style(id + 4, "backgroundColor", field)
+    o.style(id + 4, "borderRadius", "8")
+    o.style(id + 4, "justifyContent", "center")
+    o.add(id + 1, id + 4)
+    o.create(id + 3, "input")
+    o.field_box(id + 3, 36.0, size)
+    o.style(id + 3, "color", color)
+    o.style(id + 3, "fontSize", "${size}")
+    o.style(id + 3, "paddingLeft", "10")
+    o.prop(id + 3, "value", value)
+    o.prop(id + 3, "$$edit", "1")
+    o.add(id + 4, id + 3)
+    o.create(id + 5, "view")
+    o.style(id + 5, "flexDirection", "row")
+    o.style(id + 5, "flexWrap", "wrap")
+    o.style(id + 5, "gap", "8")
+    o.add(id, id + 5)
+    for i in 0..18u64 {
+        let k = id + 10 + i * 4
+        let on = SWATCHES[i].lower() == value.lower()
+        o.create(k, "view")
+        o.style(k, "width", "28")
+        o.style(k, "height", "28")
+        o.style(k, "borderRadius", "14")
+        o.style(k, "backgroundColor", SWATCHES[i])
+        o.style(k, "borderWidth", if on { "3" } else { "1" })
+        o.style(k, "borderColor", if on { color } else { "#48484a" })
+        o.prop(k, "$$press", "1")
+        o.add(id + 5, k)
+    }
+}
+
+/// The colour of swatch i of the colour picker.
+pub fn swatch(i: u64) -> str { if i < 18 { SWATCHES[i].clone() } else { "#000000" } }
+
+/// A one-time code: `length` cells showing what is typed (a field over them takes the typing: edits as
+/// (id + 1, text), up to `length` characters kept by the app).
+pub fn FormOps.otp(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                   value: str, length: i64, bg: str, border: str, color: str, size: f32) {
+    let hh = if h > 0.0 { h } else { 48.0 }
+    o.place(parent, id, "view", x, y, w, h)
+    if h < 0.0 { o.style(id, "height", "48") }
+    o.style(id, "flexDirection", "row")
+    o.style(id, "gap", "8")
+    let n = if length > 12 { 12 } else if length < 1 { 1 } else { length }
+    let chars = Vec.new<str>()
+    for c in value.chars() { chars.push(std.text.from_scalar(c)) }
+    for i in 0..n.to_u64() {
+        let k = id + 10 + i * 4
+        o.create(k, "view")
+        o.style(k, "width", "${hh * 0.85}")
+        o.style(k, "height", "${hh}")
+        o.style(k, "borderRadius", "10")
+        o.style(k, "borderWidth", if i == chars.len() { "2" } else { "1" })
+        o.style(k, "borderColor", border)
+        o.style(k, "backgroundColor", bg)
+        o.style(k, "justifyContent", "center")
+        o.style(k, "alignItems", "center")
+        o.add(id, k)
+        o.text(k, k + 1, if i < chars.len() { chars[i].clone() } else { "" }, color, size + 6.0, true)
+    }
+    // the typing goes to a field over the cells, its own text invisible
+    o.create(id + 1, "input")
+    o.style(id + 1, "position", "absolute")
+    o.style(id + 1, "left", "0")
+    o.style(id + 1, "top", "0")
+    o.style(id + 1, "right", "0")
+    o.style(id + 1, "bottom", "0")
+    o.style(id + 1, "color", "transparent")
+    o.style(id + 1, "backgroundColor", "transparent")
+    o.prop(id + 1, "value", value)
+    o.prop(id + 1, "$$edit", "1")
+    o.add(id, id + 1)
+}
+
+// ---------------------------------------------------------------------------------------------- media
+
+/// A carousel of pictures (`items`: one file / asset:/ name a line), the one at `index` shown, with ‹ ›
+/// (presses: id + 1, id + 3) and dots (dot i presses as id + 10 + i * 4).
+pub fn FormOps.carousel(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                        items: str, index: i64, accent: str, muted: str) {
+    let parts = items.split("\n")
+    let n = parts.len()
+    let i = if index < 0 { 0u64 } else if index.to_u64() >= n { n - 1 } else { index.to_u64() }
+    o.place(parent, id, "view", x, y, w, h)
+    if h < 0.0 { o.style(id, "height", "200") }
+    o.style(id, "gap", "8")
+    o.create(id + 5, "view")
+    o.style(id + 5, "flex", "1")
+    o.add(id, id + 5)
+    o.create(id + 6, "image")
+    o.prop(id + 6, "src", if n > 0 { parts[i].clone() } else { "" })
+    o.prop(id + 6, "resizeMode", "cover")
+    o.style(id + 6, "position", "absolute")
+    o.style(id + 6, "left", "0")
+    o.style(id + 6, "top", "0")
+    o.style(id + 6, "right", "0")
+    o.style(id + 6, "bottom", "0")
+    o.style(id + 6, "borderRadius", "12")
+    o.add(id + 5, id + 6)
+    for side in [1u64, 3u64] {
+        o.create(id + side, "view")
+        o.style(id + side, "position", "absolute")
+        o.style(id + side, "top", "0")
+        o.style(id + side, "bottom", "0")
+        o.style(id + side, if side == 1 { "left" } else { "right" }, "0")
+        o.style(id + side, "width", "44")
+        o.style(id + side, "justifyContent", "center")
+        o.style(id + side, "alignItems", "center")
+        o.prop(id + side, "$$press", "1")
+        o.add(id + 5, id + side)
+        o.create(id + side + 100, "view")
+        o.style(id + side + 100, "width", "30")
+        o.style(id + side + 100, "height", "30")
+        o.style(id + side + 100, "borderRadius", "15")
+        o.style(id + side + 100, "backgroundColor", "#00000066")
+        o.style(id + side + 100, "justifyContent", "center")
+        o.style(id + side + 100, "alignItems", "center")
+        o.add(id + side, id + side + 100)
+        o.icon(id + side + 100, id + side + 1, if side == 1 { "cell:chevron-left" } else { "cell:chevron-right" }, 16.0, "#ffffff")
+    }
+    o.create(id + 8, "view")
+    o.style(id + 8, "flexDirection", "row")
+    o.style(id + 8, "justifyContent", "center")
+    o.style(id + 8, "gap", "6")
+    o.add(id, id + 8)
+    for d in 0..(if n > 60 { 60 } else { n }) {
+        let k = id + 10 + d * 4
+        o.create(k, "view")
+        o.style(k, "width", if d == i { "18" } else { "7" })
+        o.style(k, "height", "7")
+        o.style(k, "borderRadius", "4")
+        o.style(k, "backgroundColor", if d == i { accent } else { muted })
+        o.prop(k, "$$press", "1")
+        o.add(id + 8, k)
+    }
+}
+
+/// A web page (`url`): Android shows it in its own web view; Linux has no web engine and shows the address.
+pub fn FormOps.web_view(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                        url: str, bg: str, muted: str) {
+    o.place(parent, id, "web", x, y, w, h)
+    o.prop(id, "src", url)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "10")
+    o.style(id, "justifyContent", "center")
+    o.style(id, "alignItems", "center")
+    // U+2063 first: a host that can show the page itself (the web build's page) finds the box by its name
+    o.prop(id, "$$press", "1")
+    o.text(id, id + 1, "\u{2063}${url}", muted, 13.0, false)
+}
+
+/// A video (`src`: a file or asset:/ name, or a URL): Android plays it with its own player and controls; Linux
+/// has no video player yet and shows the name.
+pub fn FormOps.video(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                     src: str, bg: str, muted: str) {
+    o.place(parent, id, "video", x, y, w, h)
+    o.prop(id, "src", src)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "10")
+    o.style(id, "justifyContent", "center")
+    o.style(id, "alignItems", "center")
+    o.prop(id, "$$press", "1")
+    o.text(id, id + 1, "\u{2063}▶ ${src}", muted, 13.0, false)
+}
+
+// ---------------------------------------------------------------------------------------------- documents
+
+/// Markdown as text: # headings, - and 1. lists, > quotes, ``` code blocks, paragraphs (inline ** and ` marks
+/// are taken out). Up to 120 blocks, in a scroll view when `h` is set.
+pub fn FormOps.markdown(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                        text: str, color: str, muted: str, code_bg: str, accent: str, size: f32) {
+    o.place(parent, id, if h >= 0.0 { "scroll" } else { "view" }, x, y, w, h)
+    if h >= 0.0 { o.line("y\t${id}\tc\tgap\t8") } else { o.style(id, "gap", "8") }
+    let lines = text.split("\n")
+    let b = 0u64
+    let i = 0u64
+    while i < lines.len() && b < 120 {
+        let l = lines[i].clone()
+        let k = id + 10 + b * 8
+        if l.trim() == "" { i = i + 1; continue }
+        if l.starts_with("```") {
+            let code = ""
+            i = i + 1
+            while i < lines.len() && !lines[i].starts_with("```") {
+                if code != "" { code.push("\n") }
+                code.push(lines[i])
+                i = i + 1
+            }
+            i = i + 1
+            o.create(k, "view")
+            o.style(k, "backgroundColor", code_bg)
+            o.style(k, "borderRadius", "8")
+            o.style(k, "padding", "10")
+            o.add(id, k)
+            o.text(k, k + 1, code, color, size - 1.0, false)
+            b = b + 1
+            continue
+        }
+        let hashes = 0u64
+        while hashes < l.len() && l.byte(hashes) == 35u8 { hashes = hashes + 1 }
+        if hashes > 0 && hashes < 7 && hashes < l.len() && l.byte(hashes) == 32u8 {
+            let fs = if hashes == 1 { size + 10.0 } else if hashes == 2 { size + 6.0 } else { size + 2.0 }
+            o.text(id, k, plain(l[hashes + 1..l.len()].clone()), color, fs, true)
+        } else if l.starts_with("- ") || l.starts_with("* ") {
+            o.bullet(id, k, "•", plain(l[2..l.len()].clone()), color, muted, size)
+        } else if l.starts_with("> ") {
+            o.create(k, "view")
+            o.style(k, "flexDirection", "row")
+            o.style(k, "gap", "10")
+            o.add(id, k)
+            o.create(k + 3, "view")
+            o.style(k + 3, "width", "3")
+            o.style(k + 3, "borderRadius", "2")
+            o.style(k + 3, "backgroundColor", accent)
+            o.add(k, k + 3)
+            o.text(k, k + 1, plain(l[2..l.len()].clone()), muted, size, false)
+            o.style(k + 1, "flex", "1")
+        } else if numbered(l) > 0 {
+            let dot = numbered(l)
+            o.bullet(id, k, l[0..dot + 1].clone(), plain(l[dot + 2..l.len()].clone()), color, muted, size)
+        } else {
+            // a paragraph: this line and the plain lines after it
+            let para = l.trim().clone()
+            while i + 1 < lines.len() && lines[i + 1].trim() != "" && !starts_block(lines[i + 1]) {
+                i = i + 1
+                para.push(" ")
+                para.push(lines[i].trim())
+            }
+            o.text(id, k, plain(para), color, size, false)
+        }
+        b = b + 1
+        i = i + 1
+    }
+}
+
+fn FormOps.bullet(mut o: FormOps, parent: u64, k: u64, mark: str, text: str, color: str, muted: str, size: f32) {
+    o.create(k, "view")
+    o.style(k, "flexDirection", "row")
+    o.style(k, "gap", "8")
+    o.style(k, "paddingLeft", "4")
+    o.add(parent, k)
+    o.text(k, k + 1, mark, muted, size, false)
+    o.text(k, k + 3, text, color, size, false)
+    o.style(k + 3, "flex", "1")
+}
+
+/// "12. text" -> 2 (the dot's place), else 0.
+fn numbered(l: str) -> u64 {
+    let d = 0u64
+    while d < l.len() && l.byte(d) >= 48u8 && l.byte(d) <= 57u8 { d = d + 1 }
+    if d > 0 && d + 1 < l.len() && l.byte(d) == 46u8 && l.byte(d + 1) == 32u8 { d } else { 0 }
+}
+
+fn starts_block(l: str) -> bool {
+    l.starts_with("#") || l.starts_with("- ") || l.starts_with("* ") || l.starts_with("> ") || l.starts_with("```") || numbered(l) > 0
+}
+
+/// Text without Markdown's inline marks (**, __, `).
+pub fn plain(s: str) -> str { s.replace("**", "").replace("__", "").replace("`", "") }
+
+/// Two texts compared line by line: unchanged lines plain, removed ones red with −, added ones green with +.
+/// Up to 120 lines each side; in a scroll view.
+pub fn FormOps.diff_view(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                         old: str, new: str, bg: str, color: str, muted: str, size: f32) {
+    let a = old.split("\n")
+    let b = new.split("\n")
+    let n = if a.len() > 120 { 120 } else { a.len() }
+    let m = if b.len() > 120 { 120 } else { b.len() }
+    // longest common subsequence table, (n + 1) x (m + 1)
+    let t = Vec.new<u64>()
+    for _ in 0..(n + 1) * (m + 1) { t.push(0) }
+    let i = n
+    while i > 0 {
+        i = i - 1
+        let j = m
+        while j > 0 {
+            j = j - 1
+            t[i * (m + 1) + j] = if a[i] == b[j] { t[(i + 1) * (m + 1) + j + 1] + 1 }
+                else if t[(i + 1) * (m + 1) + j] >= t[i * (m + 1) + j + 1] { t[(i + 1) * (m + 1) + j] }
+                else { t[i * (m + 1) + j + 1] }
+        }
+    }
+    // with a height it scrolls; without, it is as tall as its lines
+    o.place(parent, id, if h >= 0.0 { "scroll" } else { "view" }, x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "8")
+    if h >= 0.0 {
+        o.line("y\t${id}\tc\tpaddingTop\t4")
+        o.line("y\t${id}\tc\tpaddingBottom\t4")
+    } else {
+        o.style(id, "paddingTop", "4")
+        o.style(id, "paddingBottom", "4")
+    }
+    let row = 0u64
+    let x0 = 0u64
+    let y0 = 0u64
+    while (x0 < n || y0 < m) && row < 247 {
+        let k = id + 10 + row * 4
+        if x0 < n && y0 < m && a[x0] == b[y0] {
+            o.diff_line(id, k, " ", a[x0], "", color, size)
+            x0 = x0 + 1
+            y0 = y0 + 1
+        } else if x0 < n && (y0 >= m || t[(x0 + 1) * (m + 1) + y0] >= t[x0 * (m + 1) + y0 + 1]) {
+            // removed lines before the added ones that replace them
+            o.diff_line(id, k, "−", a[x0], "#ff453a26", "#ff6961", size)
+            x0 = x0 + 1
+        } else {
+            o.diff_line(id, k, "+", b[y0], "#30d15826", "#30d158", size)
+            y0 = y0 + 1
+        }
+        row = row + 1
+    }
+    let _ = muted
+}
+
+fn FormOps.diff_line(mut o: FormOps, parent: u64, k: u64, mark: str, text: str, bg: str, color: str, size: f32) {
+    o.create(k, "view")
+    o.style(k, "flexDirection", "row")
+    o.style(k, "paddingLeft", "8")
+    o.style(k, "paddingRight", "8")
+    o.style(k, "minHeight", "22")
+    o.style(k, "alignItems", "center")
+    if bg != "" { o.style(k, "backgroundColor", bg) }
+    o.add(parent, k)
+    o.text(k, k + 1, "${mark} ${text}", color, size - 1.0, false)
+}
+
+// ---------------------------------------------------------------------------------------------- small pieces
+
+/// A number to read at a glance: a caption, the value, and a change (green when it starts with +, red with −).
+pub fn FormOps.stat(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                    caption: str, value: str, change: str, bg: str, color: str, muted: str) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "12")
+    o.style(id, "padding", "14")
+    o.style(id, "gap", "4")
+    o.text(id, id + 1, caption, muted, 12.0, false)
+    o.text(id, id + 3, value, color, 26.0, true)
+    if change != "" {
+        let c = if change.starts_with("+") { "#30d158" } else if change.starts_with("-") || change.starts_with("−") { "#ff453a" } else { muted }
+        o.text(id, id + 5, change, c, 12.0, true)
+    }
+}
+
+/// A timeline: events one a line ("When\tWhat"), each a dot on a line.
+pub fn FormOps.timeline(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                        items: str, accent: str, line: str, color: str, muted: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    let parts = items.split("\n")
+    for i in 0..(if parts.len() > 98 { 98 } else { parts.len() }) {
+        let k = id + 10 + i * 10
+        let tab = parts[i].find("\t") ?? parts[i].len()
+        o.create(k, "view")
+        o.style(k, "flexDirection", "row")
+        o.style(k, "gap", "12")
+        o.add(id, k)
+        o.create(k + 1, "view")
+        o.style(k + 1, "width", "12")
+        o.style(k + 1, "alignItems", "center")
+        o.add(k, k + 1)
+        o.create(k + 2, "view")
+        o.style(k + 2, "width", "10")
+        o.style(k + 2, "height", "10")
+        o.style(k + 2, "borderRadius", "5")
+        o.style(k + 2, "marginTop", "4")
+        o.style(k + 2, "backgroundColor", accent)
+        o.add(k + 1, k + 2)
+        if i + 1 < parts.len() {
+            o.create(k + 3, "view")
+            o.style(k + 3, "width", "2")
+            o.style(k + 3, "flex", "1")
+            o.style(k + 3, "minHeight", "18")
+            o.style(k + 3, "backgroundColor", line)
+            o.add(k + 1, k + 3)
+        }
+        o.create(k + 4, "view")
+        o.style(k + 4, "flex", "1")
+        o.style(k + 4, "paddingBottom", "14")
+        o.add(k, k + 4)
+        o.text(k + 4, k + 5, parts[i][0..tab], muted, size - 2.0, false)
+        if tab < parts[i].len() { o.text(k + 4, k + 7, parts[i][tab + 1..parts[i].len()], color, size, false) }
+    }
+}
+
+/// An empty state: an icon, a title, a line of text and a button (presses as id + 7; "" for none).
+pub fn FormOps.empty_state(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                           icon: str, title: str, text: str, button: str, color: str, muted: str, accent: str, on_accent: str) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "alignItems", "center")
+    o.style(id, "justifyContent", "center")
+    o.style(id, "gap", "8")
+    o.style(id, "padding", "20")
+    o.icon(id, id + 1, if icon == "" { "cell:folder" } else { icon }, 40.0, muted)
+    o.text(id, id + 2, title, color, 17.0, true)
+    if text != "" { o.text(id, id + 4, text, muted, 14.0, false); o.style(id + 4, "textAlign", "center") }
+    if button != "" {
+        o.create(id + 7, "view")
+        o.style(id + 7, "height", "36")
+        o.style(id + 7, "paddingLeft", "16")
+        o.style(id + 7, "paddingRight", "16")
+        o.style(id + 7, "marginTop", "6")
+        o.style(id + 7, "borderRadius", "8")
+        o.style(id + 7, "justifyContent", "center")
+        o.style(id + 7, "backgroundColor", accent)
+        o.prop(id + 7, "$$press", "1")
+        o.add(id, id + 7)
+        o.text(id + 7, id + 8, button, on_accent, 14.0, true)
+    }
+}
+
+/// Grey bars where content will come (`lines` of them; the last shorter).
+pub fn FormOps.skeleton(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32, lines: i64, bg: str) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "gap", "10")
+    let n = if lines > 60 { 60 } else if lines < 1 { 1 } else { lines }
+    for i in 0..n.to_u64() {
+        let k = id + 10 + i
+        o.create(k, "view")
+        o.style(k, "height", "14")
+        o.style(k, "borderRadius", "7")
+        o.style(k, "backgroundColor", bg)
+        if i + 1 == n.to_u64() && n > 1 { o.style(k, "width", "60%") }
+        o.add(id, k)
+    }
+}
+
+/// A key on the keyboard ("⌘ K"): text in a key-cap box.
+pub fn FormOps.kbd(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                   text: str, bg: str, border: str, color: str) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderWidth", "1")
+    o.style(id, "borderColor", border)
+    o.style(id, "borderRadius", "5")
+    o.style(id, "paddingLeft", "6")
+    o.style(id, "paddingRight", "6")
+    o.style(id, "height", "22")
+    o.style(id, "justifyContent", "center")
+    o.style(id, "alignItems", "center")
+    o.text(id, id + 1, text, color, 12.0, true)
+}
+
+/// Overlapping avatars (names one a line), at most `limit` and "+n" for the rest.
+pub fn FormOps.avatar_group(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                            names: str, limit: i64, ring: str, color: str) {
+    let d = if h > 0.0 { h } else { 36.0 }
+    let parts = names.split("\n")
+    let lim = if limit < 1 { 1u64 } else { limit.to_u64() }
+    let shown = if parts.len() > lim { lim } else { parts.len() }
+    let more = parts.len() - shown
+    let total = shown + (if more > 0 { 1 } else { 0 })
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "width", "${d + (total - 1).to_f32() * d * 0.7}")
+    o.style(id, "height", "${d}")
+    for i in 0..total {
+        let k = id + 10 + i * 4
+        o.create(k, "view")
+        o.style(k, "position", "absolute")
+        o.style(k, "left", "${i.to_f32() * d * 0.7}")
+        o.style(k, "top", "0")
+        o.style(k, "width", "${d}")
+        o.style(k, "height", "${d}")
+        o.style(k, "borderRadius", "${d / 2.0}")
+        o.style(k, "borderWidth", "2")
+        o.style(k, "borderColor", ring)
+        o.style(k, "backgroundColor", if i < shown { PALETTE[i % 8] } else { "#636366" })
+        o.style(k, "justifyContent", "center")
+        o.style(k, "alignItems", "center")
+        o.add(id, k)
+        o.text(k, k + 1, if i < shown { initials(parts[i]) } else { "+${more}" }, color, d * 0.36, true)
+    }
+}

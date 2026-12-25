@@ -1,0 +1,138 @@
+namespace effects
+
+// Effects: six small demos of Bloodcell's motion and effect building blocks. Each is its own file:
+//   headline.blood  letters that open into little faces under the pointer (springs, pointer proximity)
+//   topup.blood     an amount, a swipe to confirm, a light that wells up, a card that tilts (pan, shader, 3D)
+//   pack.blood      a pack you tear open, cards dealt out and turned in the hand (pan + fling, timelines, 3D)
+//   recorder.blood  a glass voice recorder over a wallpaper (glass, ripple, springs)
+//   grid.blood      a cloth of lines pulled by the pointer, a wave on press (shader, springs)
+//   focus.blood     a focus timer: a ring of dots and rolling dot-matrix digits (drag, timelines)
+// CELL_EFFECT=1..6 runs one; 0 (or unset) all, with a tab bar. CELL_SCHEME=dark for the dark look;
+// CELL_MOTION="calm", "reduced", "speed=1.5" for the motion preferences (also on the settings sheet).
+
+/// The colours the demos use: neutral surfaces and the system blue; red only for what deletes.
+pub struct Pal {
+    dark: bool = false
+    bg: str = "#f2f2f7"
+    surface: str = "#ffffff"
+    raised: str = "#e5e5ea"
+    fg: str = "#1c1c1e"
+    muted: str = "#6e6e73"
+    line: str = "#d1d1d6"
+    accent: str = "#007aff"
+    on_accent: str = "#ffffff"
+    danger: str = "#ff3b30"
+}
+
+pub fn pal(dark: bool) -> Pal {
+    if !dark { return Pal {} }
+    Pal { dark: true, bg: "#000000", surface: "#1c1c1e", raised: "#2c2c2e", fg: "#f2f2f7", muted: "#98989d", line: "#38383a"
+          accent: "#0a84ff", on_accent: "#ffffff", danger: "#ff453a" }
+}
+
+pub fn theme_of(p: Pal) -> cell.Theme {
+    cell.Theme { bg: p.bg.clone(), fg: p.fg.clone(), muted: p.muted.clone(), field: p.surface.clone(), raised: p.raised.clone()
+                 accent: p.accent.clone(), on_accent: p.on_accent.clone(), dark: p.dark }
+}
+
+pub const NAMES: str = "Text\nTop up\nPack\nGlass\nGrid\nTimer"
+
+pub struct Fx {
+    /// 1..6 the demo shown; solo: only that one (no tab bar)
+    demo: u64 = 1
+    solo: bool = false
+    dark: bool = false
+    prefs: cell.MotionPrefs = cell.MotionPrefs {}
+    settings: bool = false
+    /// local time, seconds since 1970 (ticks carry it)
+    now: i64 = 0
+    /// the host's clock in ms at the last frame (Event.frame)
+    ms: i64 = 0
+    top: TopUp = TopUp {}
+    pack: Pack = Pack {}
+    rec: Recorder = Recorder {}
+    grid: Grid = Grid {}
+    focus: Focus = Focus {}
+}
+
+impl cell.App for Fx {
+    fn view(s: Fx, mut ui: cell.Ui) {
+        let p = pal(s.dark)
+        ui.use_theme(theme_of(p))
+        ui.motion_prefs(s.prefs)
+        ui.col(cell.Layout { grow: true, bg: p.bg.clone() }) { mut ui =>
+            if !s.solo {
+                ui.col(cell.Layout { pad: 8.0 }) { mut ui => ui.segmented("demo", NAMES, (s.demo - 1).to_i64()) }
+            }
+            ui.col(cell.Layout { grow: true }) { mut ui =>
+                if s.demo == 1 { headline_view(s, p, mut ui) }
+                else if s.demo == 2 { topup_view(s.top, p, mut ui) }
+                else if s.demo == 3 { pack_view(s.pack, p, mut ui) }
+                else if s.demo == 4 { recorder_view(s.rec, s.ms, p, mut ui) }
+                else if s.demo == 5 { grid_view(s.grid, p, mut ui) }
+                else { focus_view(s.focus, s.now, p, mut ui) }
+            }
+            // the motion preferences, a small button in the corner (all demos)
+            if !s.solo {
+                ui.at(318.0, 736.0, 92.0, 32.0, cell.Layout {}) { mut ui => ui.button("settings", "Motion") }
+            }
+            if s.settings { settings_view(s, p, mut ui) }
+        }
+    }
+
+    fn on(mut s: Fx, e: cell.Event) {
+        if e.kind == "clock" { s.now = std.num.parse_i64(e.text) ?? 0 }
+        if e.ticked() && e.text != "" { s.now = std.num.parse_i64(e.text) ?? s.now }
+        if e.frame() { s.ms = e.index }
+        if e.chosen("demo") { s.demo = (e.index + 1).to_u64() }
+        if e.pressed("settings") { s.settings = !s.settings }
+        if e.pressed("settings-done") { s.settings = false }
+        if e.changed("calm") { s.prefs.calm = !s.prefs.calm }
+        if e.changed("reduced") { s.prefs.reduced = !s.prefs.reduced }
+        if e.changed("dark") { s.dark = !s.dark }
+        if e.changed("speed") { s.prefs.speed = (std.num.parse_f64(e.text) ?? 1.0).to_f32() }
+        if s.demo == 2 { topup_on(mut s.top, e) }
+        if s.demo == 3 { pack_on(mut s.pack, e) }
+        if s.demo == 4 { recorder_on(mut s.rec, e) }
+        if s.demo == 5 { grid_on(mut s.grid, e) }
+        if s.demo == 6 { focus_on(mut s.focus, s.now, e) }
+    }
+}
+
+/// The motion preferences, on a sheet over the demo: they apply to every spring and timeline in it.
+fn settings_view(s: Fx, p: Pal, mut ui: cell.Ui) {
+    let up = ui.spring_from("sheet", 260.0, 0.0, cell.Spring.smooth())
+    ui.at(12.0, 56.0 + up, 396.0, -1.0, cell.Layout { gap: 10.0, pad: 16.0, bg: p.surface.clone(), radius: 16.0 }) { mut ui =>
+        ui.text("Motion", 17.0, p.fg, true)
+        ui.switch("calm", "Calm (no overshoot)", s.prefs.calm)
+        ui.switch("reduced", "Reduce motion", s.prefs.reduced)
+        ui.switch("dark", "Dark", s.dark)
+        ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+            ui.caption("Speed ${fmt1(s.prefs.speed)}×")
+            ui.col(cell.Layout { grow: true }) { mut ui => ui.slider("speed", s.prefs.speed, 0.25, 3.0) }
+        }
+        ui.primary("settings-done", "Done")
+    }
+    ui.shadow(30.0, 10.0, 0.25)
+}
+
+pub fn fmt1(x: f32) -> str {
+    let n = (x * 10.0 + 0.5).to_i64()
+    "${n / 10}.${n % 10}"
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+    provide { std.sys.SystemFs } {
+        provide { ui.WindowHost, cell.FxGpu } {
+            let t = std.sys.Clock.wall()
+            let now = t.ns / 1000000000 + (try { std.sys.Clock.zone_offset(t)? } catch { _ => 0 })
+            let demo = std.num.parse_u64(try { std.os.env("CELL_EFFECT")? } catch { _ => "" }) ?? 0
+            let dark = (try { std.os.env("CELL_SCHEME")? } catch { _ => "" }) == "dark"
+            let motion = cell.MotionPrefs.parse(try { std.os.env("CELL_MOTION")? } catch { _ => "" })
+            let s = Fx { demo: if demo >= 1 && demo <= 6 { demo } else { 1u64 }, solo: demo >= 1 && demo <= 6, dark, prefs: motion }
+            cell.run_fx("Effects", 420.0, 780.0, theme_of(pal(dark)), move s, now)
+        }
+    }
+    }
+}

@@ -1,0 +1,849 @@
+namespace cell
+
+// More Bloodcell components: pictures, text areas, overlays (dialog, toast, tooltip, menu), data (table, tree,
+// chart, pagination), dates and times, and small pieces (avatar, chip, link, alert, rating, breadcrumb, steps,
+// spinner). Like form.blood: screen operations only, the same on every host. Ids: a control's block is id ..
+// id + 999; a press on a part comes back as that part's id (each recipe says which).
+
+// ---------------------------------------------------------------------------------------------- Media
+
+/// A built-in icon ("cell:star", "cell:calendar", ...) `size` points square, tinted.
+pub fn FormOps.icon(mut o: FormOps, parent: u64, id: u64, src: str, size: f32, tint: str) {
+    o.create(id, "image")
+    o.prop(id, "src", src)
+    o.style(id, "width", "${size}")
+    o.style(id, "height", "${size}")
+    if tint != "" { o.style(id, "tintColor", tint) }
+    o.add(parent, id)
+}
+
+/// A picture: png, jpeg, webp, gif or bmp, a file path or "asset:/name.png" (the app's assets folder). `fit`:
+/// "contain" shows all of it inside the box, "cover" / "stretch" fill the box.
+pub fn FormOps.picture(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                       src: str, fit: str, radius: f32) {
+    o.place(parent, id, "image", x, y, w, h)
+    o.prop(id, "src", src)
+    o.prop(id, "resizeMode", fit)
+    if radius > 0.0 { o.style(id, "borderRadius", "${radius}") }
+}
+
+// ---------------------------------------------------------------------------------------------- Text
+
+/// Several lines of text. Edits come back as (id + 1, the whole text, lines joined with "\n").
+pub fn FormOps.text_area(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                         value: str, placeholder: str, bg: str, color: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "8")
+    o.create(id + 1, "textarea")
+    if h >= 0.0 { o.style(id + 1, "flex", "1") }
+    o.style(id + 1, "color", color)
+    o.style(id + 1, "fontSize", "${size}")
+    o.style(id + 1, "padding", "8")
+    o.prop(id + 1, "value", value)
+    o.prop(id + 1, "placeholder", placeholder)
+    o.prop(id + 1, "$$edit", "1")
+    o.add(id, id + 1)
+}
+
+/// A one-line field that shows dots for what is typed. Edits come back as (id + 1, text).
+pub fn FormOps.password(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                        value: str, placeholder: str, bg: str, color: str, size: f32) {
+    o.input(parent, id, x, y, w, h, value, placeholder, bg, color, size)
+    o.prop(id + 1, "secure", "true")
+}
+
+/// A search field: a magnifier, the text, and × to clear it (presses as id + 5). Edits: (id + 1, text).
+pub fn FormOps.search(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                      value: str, placeholder: str, bg: str, color: str, muted: str, size: f32) {
+    let hh = if h > 0.0 { h } else { 36.0 }
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "flexDirection", "row")
+    o.style(id, "alignItems", "center")
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "${hh / 2.0}")
+    o.style(id, "paddingLeft", "12")
+    o.style(id, "paddingRight", "6")
+    o.style(id, "gap", "6")
+    if h < 0.0 { o.style(id, "height", "36") }
+    o.icon(id, id + 3, "cell:search", 16.0, muted)
+    o.create(id + 1, "input")
+    o.field_box(id + 1, hh, size)
+    o.style(id + 1, "flex", "1")
+    o.style(id + 1, "color", color)
+    o.style(id + 1, "fontSize", "${size}")
+    o.prop(id + 1, "value", value)
+    o.prop(id + 1, "placeholder", placeholder)
+    o.prop(id + 1, "$$edit", "1")
+    o.add(id, id + 1)
+    // × is always there (invisible and not pressable while empty): a row whose children change would take the
+    // keyboard away from the field on Android
+    o.create(id + 5, "view")
+    o.style(id + 5, "width", "26")
+    o.style(id + 5, "height", "26")
+    o.style(id + 5, "justifyContent", "center")
+    o.style(id + 5, "alignItems", "center")
+    if value != "" { o.prop(id + 5, "$$press", "1") }
+    o.add(id, id + 5)
+    o.icon(id + 5, id + 6, "cell:close", 14.0, if value != "" { muted } else { "transparent" })
+}
+
+/// A link: text in the accent colour that presses as id.
+pub fn FormOps.link(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                    text: str, color: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "justifyContent", "center")
+    o.style(id, "alignItems", "flex-start")
+    o.prop(id, "$$press", "1")
+    // the underline: a 1 pt line as wide as the text (hosts draw it the same; no font decoration needed)
+    o.create(id + 3, "view")
+    o.style(id + 3, "gap", "1")
+    o.add(id, id + 3)
+    o.text(id + 3, id + 1, text, color, size, false)
+    o.create(id + 5, "view")
+    o.style(id + 5, "height", "1")
+    o.style(id + 5, "backgroundColor", color)
+    o.add(id + 3, id + 5)
+}
+
+// ---------------------------------------------------------------------------------------------- Overlays
+
+/// A modal dialog over the whole form (shown while `open`): a card `w` wide in the middle with a title, a
+/// message and buttons (one a line; the last is the main one, in the accent colour). Button i presses as
+/// id + 10 + i * 10. Put it last: it covers the controls before it.
+pub fn FormOps.dialog(mut o: FormOps, id: u64, w: f32, open: bool, title: str, message: str, buttons: str,
+                      bg: str, color: str, muted: str, raised: str, accent: str, on_accent: str, size: f32) {
+    if !open { return }
+    o.create(id, "view")
+    o.style(id, "position", "absolute")
+    o.style(id, "left", "0")
+    o.style(id, "top", "0")
+    o.style(id, "right", "0")
+    o.style(id, "bottom", "0")
+    o.style(id, "backgroundColor", "#0000008c")
+    o.style(id, "justifyContent", "center")
+    o.style(id, "alignItems", "center")
+    o.prop(id, "$$press", "1")                    // the dim takes the presses: the form under it waits
+    o.add(1, id)
+    let card = id + 1
+    o.create(card, "view")
+    o.style(card, "width", "${w}")
+    o.style(card, "backgroundColor", bg)
+    o.style(card, "borderRadius", "14")
+    o.style(card, "padding", "20")
+    o.style(card, "gap", "10")
+    o.prop(card, "$$press", "1")
+    o.add(id, card)
+    o.text(card, id + 2, title, color, size + 3.0, true)
+    if message != "" { o.text(card, id + 4, message, muted, size, false) }
+    o.create(id + 6, "view")
+    o.style(id + 6, "flexDirection", "row")
+    o.style(id + 6, "justifyContent", "flex-end")
+    o.style(id + 6, "gap", "8")
+    o.style(id + 6, "marginTop", "6")
+    o.add(card, id + 6)
+    let parts = buttons.split("\n")
+    for i in 0..parts.len() {
+        let k = id + 10 + i * 10
+        let main = i + 1 == parts.len()
+        o.create(k, "view")
+        o.style(k, "height", "36")
+        o.style(k, "paddingLeft", "16")
+        o.style(k, "paddingRight", "16")
+        o.style(k, "borderRadius", "8")
+        o.style(k, "justifyContent", "center")
+        o.style(k, "alignItems", "center")
+        o.style(k, "backgroundColor", if main { accent } else { raised })
+        o.prop(k, "$$press", "1")
+        o.add(id + 6, k)
+        o.text(k, k + 1, parts[i], if main { on_accent } else { color }, size, main)
+    }
+}
+
+/// A short message at the bottom of the form (shown while `shown`; the app hides it, e.g. on the next press).
+pub fn FormOps.toast(mut o: FormOps, id: u64, text: str, shown: bool, bg: str, color: str, size: f32) {
+    if !shown { return }
+    o.create(id, "view")
+    o.style(id, "position", "absolute")
+    o.style(id, "left", "0")
+    o.style(id, "right", "0")
+    o.style(id, "bottom", "28")
+    o.style(id, "alignItems", "center")
+    o.add(1, id)
+    o.create(id + 1, "view")
+    o.style(id + 1, "backgroundColor", bg)
+    o.style(id + 1, "borderRadius", "18")
+    o.style(id + 1, "paddingLeft", "16")
+    o.style(id + 1, "paddingRight", "16")
+    o.style(id + 1, "paddingTop", "9")
+    o.style(id + 1, "paddingBottom", "9")
+    o.add(id, id + 1)
+    o.text(id + 1, id + 2, text, color, size, false)
+}
+
+/// A small dark label (shown while `shown`), placed where the designer put it.
+pub fn FormOps.tooltip(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                       text: str, shown: bool, bg: str, color: str) {
+    if !shown { return }
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "6")
+    o.style(id, "paddingLeft", "8")
+    o.style(id, "paddingRight", "8")
+    o.style(id, "paddingTop", "4")
+    o.style(id, "paddingBottom", "4")
+    o.style(id, "justifyContent", "center")
+    o.text(id, id + 1, text, color, 12.0, false)
+}
+
+/// A menu button: the caption (or ⋯) presses as id and opens the items (one a line) under it; item i presses
+/// as id + 10 + i * 10. With a designer position the open list floats over the form.
+/// A drop-down list `list` under the control `id` in the flow: placed in the control's box (left or right edge),
+/// so it floats over what is under the control instead of pushing it aside.
+pub fn FormOps.drop_under(mut o: FormOps, id: u64, list: u64, top: f32, w: f32, h: f32, right: bool) {
+    o.create(list, "view")
+    o.style(list, "position", "absolute")
+    if right { o.style(list, "right", "0") } else { o.style(list, "left", "0") }
+    o.style(list, "top", "${top}")
+    o.style(list, "width", "${w}")
+    o.style(list, "height", "${h}")
+    o.add(id, list)
+}
+
+pub fn FormOps.menu(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                    caption: str, items: str, open: bool, bg: str, color: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "flexDirection", "row")
+    o.style(id, "alignItems", "center")
+    o.style(id, "justifyContent", "center")
+    o.style(id, "gap", "6")
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "8")
+    o.style(id, "paddingLeft", "10")
+    o.style(id, "paddingRight", "10")
+    if h < 0.0 { o.style(id, "height", "36") }
+    o.prop(id, "$$press", "1")
+    if caption != "" {
+        o.text(id, id + 1, caption, color, size, false)
+        o.icon(id, id + 3, "cell:chevron-down", 14.0, color)
+    } else {
+        o.icon(id, id + 3, "cell:more", 18.0, color)
+    }
+    if !open { return }
+    let parts = items.split("\n")
+    let list = id + 5
+    let lw = if w > 160.0 { w } else { 160.0 }
+    let lh = 8.0 + 32.0 * parts.len().to_f32()
+    // wider than the button: it lines up with the button's right edge (a menu at the right stays on the form)
+    let lx = if lw > w && x + w - lw >= 0.0 { x + w - lw } else { x }
+    if x >= 0.0 { o.place(1, list, "view", lx, y + (if h > 0.0 { h } else { 36.0 }) + 4.0, lw, lh) }
+    else { o.drop_under(id, list, (if h > 0.0 { h } else { 36.0 }) + 4.0, lw, lh, caption == "") }
+    o.style(list, "backgroundColor", bg)
+    o.style(list, "borderRadius", "8")
+    o.style(list, "borderWidth", "1")
+    o.style(list, "borderColor", "#48484a")
+    o.style(list, "padding", "4")
+    for i in 0..parts.len() {
+        let k = id + 10 + i * 10
+        o.create(k, "view")
+        o.style(k, "height", "32")
+        o.style(k, "justifyContent", "center")
+        o.style(k, "paddingLeft", "10")
+        o.style(k, "borderRadius", "6")
+        o.prop(k, "$$press", "1")
+        o.add(list, k)
+        o.text(k, k + 1, item_text(parts[i]), color, size, false)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- Data
+
+/// A table: `columns` (tab-separated titles) over `rows` (one a line, cells tab-separated), the rows in a scroll
+/// view, the chosen one highlighted. Row i presses as id + 20 + i * 20 (up to 48 rows, 8 columns).
+pub fn FormOps.table(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                     columns: str, rows: str, selected: i64, bg: str, head_bg: str, sel_bg: str,
+                     color: str, muted: str, size: f32) {
+    let heads = columns.split("\t")
+    let nc = if heads.len() > 8 { 8 } else { heads.len() }
+    let lines = if rows == "" { Vec.new<str>() } else { rows.split("\n") }
+    let nr = if lines.len() > 48 { 48 } else { lines.len() }
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "8")
+    o.create(id + 1, "view")
+    o.style(id + 1, "flexDirection", "row")
+    o.style(id + 1, "alignItems", "center")
+    o.style(id + 1, "height", "32")
+    o.style(id + 1, "paddingLeft", "10")
+    o.style(id + 1, "paddingRight", "10")
+    o.style(id + 1, "backgroundColor", head_bg)
+    o.style(id + 1, "borderRadius", "8")
+    o.add(id, id + 1)
+    for c in 0..nc {
+        o.text(id + 1, id + 2 + c * 2, heads[c], muted, size - 1.0, true)
+        o.style(id + 2 + c * 2, "flex", "1")
+    }
+    let body = id + 18
+    o.create(body, "scroll")
+    if h >= 0.0 { o.style(body, "flex", "1") } else { o.style(body, "height", "${(if nr < 8 { nr } else { 8 }).to_f32() * 32.0}") }
+    o.add(id, body)
+    for i in 0..nr {
+        let k = id + 20 + i * 20
+        o.create(k, "view")
+        o.style(k, "flexDirection", "row")
+        o.style(k, "alignItems", "center")
+        o.style(k, "height", "32")
+        o.style(k, "paddingLeft", "10")
+        o.style(k, "paddingRight", "10")
+        if i.to_i64() == selected { o.style(k, "backgroundColor", sel_bg) }
+        o.prop(k, "$$press", "1")
+        o.add(body, k)
+        let cells = lines[i].split("\t")
+        for c in 0..nc {
+            o.text(k, k + 2 + c * 2, if c < cells.len() { cells[c].clone() } else { "" }, color, size, false)
+            o.style(k + 2 + c * 2, "flex", "1")
+        }
+    }
+}
+
+/// A tree: items one a line, two leading spaces per level. A row whose next line is deeper has children: its
+/// chevron (id + 13 + i * 4) opens / closes it, `expanded` lists the open rows (",2,5,"). Row i presses as
+/// id + 10 + i * 4 (up to 247 lines).
+pub fn FormOps.tree(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                    items: str, expanded: str, selected: i64, bg: str, sel_bg: str, color: str, muted: str, size: f32) {
+    o.place(parent, id, "scroll", x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "8")
+    o.line("y\t${id}\tc\tpadding\t4")
+    let lines = items.split("\n")
+    let n = if lines.len() > 247 { 247 } else { lines.len() }
+    let hide_below: i64 = -1
+    for i in 0..n {
+        let d = depth_of(lines[i])
+        if hide_below >= 0 && d.to_i64() > hide_below { continue }
+        hide_below = -1
+        let kids = i + 1 < n && depth_of(lines[i + 1]) > d
+        let open = kids && is_expanded(expanded, i)
+        if kids && !open { hide_below = d.to_i64() }
+        let k = id + 10 + i * 4
+        o.create(k, "view")
+        o.style(k, "flexDirection", "row")
+        o.style(k, "alignItems", "center")
+        o.style(k, "height", "30")
+        o.style(k, "paddingLeft", "${4.0 + d.to_f32() * 16.0}")
+        o.style(k, "gap", "4")
+        o.style(k, "borderRadius", "6")
+        if i.to_i64() == selected { o.style(k, "backgroundColor", sel_bg) }
+        o.prop(k, "$$press", "1")
+        o.add(id, k)
+        if kids {
+            o.icon(k, k + 3, if open { "cell:chevron-down" } else { "cell:chevron-right" }, 14.0, muted)
+            o.prop(k + 3, "$$press", "1")
+        } else {
+            o.create(k + 3, "view")
+            o.style(k + 3, "width", "14")
+            o.add(k, k + 3)
+        }
+        o.text(k, k + 1, lines[i].trim(), color, size, false)
+    }
+}
+
+/// A tree line's level (two spaces each).
+pub fn depth_of(line: str) -> u64 {
+    let n = 0u64
+    while n < line.len() && line.byte(n) == 32u8 { n = n + 1 }
+    n / 2
+}
+
+/// Whether row i is in an `expanded` list (",2,5,").
+pub fn is_expanded(expanded: str, i: u64) -> bool { expanded.contains(",${i},") }
+
+/// `expanded` with row i opened or closed.
+pub fn tree_toggle(expanded: str, i: u64) -> str {
+    let mark = ",${i},"
+    if expanded.contains(mark) { return expanded.replace(mark, ",") }
+    if expanded == "" { mark } else if expanded.ends_with(",") { "${expanded}${i}," } else { "${expanded},${i}," }
+}
+
+/// A bar chart: `values` (comma-separated numbers) as bars, `labels` (one a line) under them.
+pub fn FormOps.bar_chart(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                         values: str, labels: str, color: str, muted: str, size: f32) {
+    let vs = Vec.new<f64>()
+    for s in values.split(",") { if s.trim() != "" { vs.push(std.num.parse_f64(s.trim()) ?? 0.0) } }
+    let names = labels.split("\n")
+    let n = if vs.len() > 98 { 98 } else { vs.len() }
+    let top: f64 = 0.0
+    for v in vs { if v > top { top = v } }
+    let room = (if h > 0.0 { h } else { 160.0 }) - 44.0
+    o.place(parent, id, "view", x, y, w, h)
+    if h < 0.0 { o.style(id, "height", "160") }
+    o.style(id, "flexDirection", "row")
+    o.style(id, "alignItems", "flex-end")
+    o.style(id, "gap", "6")
+    o.style(id, "padding", "4")
+    for i in 0..n {
+        let k = id + 10 + i * 10
+        let frac = if top > 0.0 { vs[i] / top } else { 0.0 }
+        o.create(k, "view")
+        o.style(k, "flex", "1")
+        o.style(k, "alignItems", "center")
+        o.style(k, "gap", "3")
+        o.add(id, k)
+        o.text(k, k + 4, show_value(vs[i]), muted, size - 3.0, false)
+        o.create(k + 1, "view")
+        o.style(k + 1, "width", "70%")
+        o.style(k + 1, "height", "${(frac * room.to_f64()).to_f32() + 1.0}")
+        o.style(k + 1, "backgroundColor", color)
+        o.style(k + 1, "borderRadius", "4")
+        o.add(k, k + 1)
+        o.text(k, k + 2, if i < names.len() { names[i].clone() } else { "" }, muted, size - 2.0, false)
+    }
+}
+
+fn show_value(x: f64) -> str { let i = x.to_i64(); if i.to_f64() == x { "${i}" } else { "${x}" } }
+
+/// Page buttons: ‹ (presses as id + 1), up to seven page numbers around `current` (page p, from 0, presses as
+/// id + 10 + p * 10; up to 98 pages), › (id + 3).
+pub fn FormOps.pagination(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                          pages: i64, current: i64, bg: str, on_bg: str, color: str, on_color: str, size: f32) {
+    let np = if pages > 98 { 98 } else if pages < 1 { 1 } else { pages }
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "flexDirection", "row")
+    o.style(id, "alignItems", "center")
+    o.style(id, "gap", "4")
+    o.page_arrow(id, id + 1, id + 2, "cell:chevron-left", bg, color)
+    // the pages shown: all of them up to 7; past that the first and the last, the ones around the current page,
+    // and "…" for the ones left out
+    let shown = Vec.new<i64>()
+    if np <= 7 {
+        for p in 0..np { shown.push(p) }
+    } else if current <= 3 {
+        for p in 0..5i64 { shown.push(p) }
+        shown.push(-1)
+        shown.push(np - 1)
+    } else if current >= np - 4 {
+        shown.push(0)
+        shown.push(-1)
+        for p in np - 5..np { shown.push(p) }
+    } else {
+        shown.push(0)
+        shown.push(-1)
+        for p in current - 1..current + 2 { shown.push(p) }
+        shown.push(-1)
+        shown.push(np - 1)
+    }
+    let gaps = 0u64
+    for p in shown {
+        if p < 0 {
+            let k = id + 5 + gaps * 2
+            gaps = gaps + 1
+            o.create(k, "view")
+            o.style(k, "minWidth", "24")
+            o.style(k, "height", "32")
+            o.style(k, "justifyContent", "center")
+            o.style(k, "alignItems", "center")
+            o.add(id, k)
+            o.text(k, k + 1, "…", color, size, false)
+            continue
+        }
+        let k = id + 10 + p.to_u64() * 10
+        let on = p == current
+        o.create(k, "view")
+        o.style(k, "minWidth", "32")
+        o.style(k, "height", "32")
+        o.style(k, "paddingLeft", "6")
+        o.style(k, "paddingRight", "6")
+        o.style(k, "borderRadius", "8")
+        o.style(k, "justifyContent", "center")
+        o.style(k, "alignItems", "center")
+        o.style(k, "backgroundColor", if on { on_bg } else { bg })
+        o.prop(k, "$$press", "1")
+        o.add(id, k)
+        o.text(k, k + 1, "${p + 1}", if on { on_color } else { color }, size, on)
+    }
+    o.page_arrow(id, id + 3, id + 4, "cell:chevron-right", bg, color)
+}
+
+fn FormOps.page_arrow(mut o: FormOps, parent: u64, id: u64, icon_id: u64, icon: str, bg: str, color: str) {
+    o.create(id, "view")
+    o.style(id, "width", "32")
+    o.style(id, "height", "32")
+    o.style(id, "borderRadius", "8")
+    o.style(id, "justifyContent", "center")
+    o.style(id, "alignItems", "center")
+    o.style(id, "backgroundColor", bg)
+    o.prop(id, "$$press", "1")
+    o.add(parent, id)
+    o.icon(id, icon_id, icon, 16.0, color)
+}
+
+/// The page a press on pagination part `part` asks for (current when it is none, kept inside 0 .. pages - 1).
+pub fn page_of_part(part: u64, current: i64, pages: i64) -> i64 {
+    let want = if part == 1 { current - 1 } else if part == 3 { current + 1 } else if part >= 10 { ((part - 10) / 10).to_i64() } else { current }
+    if want < 0 { 0 } else if want >= pages { pages - 1 } else { want }
+}
+
+// ---------------------------------------------------------------------------------------------- Dates and times
+
+const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
+                           "October", "November", "December"]
+const WEEKDAYS: [str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+
+/// Days in month m (1..12) of year y.
+pub fn days_in_month(y: i64, m: i64) -> i64 {
+    if m == 2 { return if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 { 29 } else { 28 } }
+    if m == 4 || m == 6 || m == 9 || m == 11 { 30 } else { 31 }
+}
+
+/// Day of the week of y-m-d, Monday 0 .. Sunday 6 (Sakamoto's method).
+pub fn weekday(y: i64, m: i64, d: i64) -> i64 {
+    let t: [i64; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4]
+    let yy = if m < 3 { y - 1 } else { y }
+    let sun0 = (yy + yy / 4 - yy / 100 + yy / 400 + t[(m - 1).to_u64()] + d) % 7
+    (sun0 + 6) % 7
+}
+
+fn num_at(s: str, from: u64, to: u64, none: i64) -> i64 {
+    if to > s.len() { return none }
+    std.num.parse_i64(s[from..to]) ?? none
+}
+
+fn two(n: i64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
+
+/// The month a calendar shows: `month` ("YYYY-MM") when set, else the month of `value` ("YYYY-MM-DD"), else
+/// January 2026. Returns (year, month).
+pub fn shown_month(month: str, value: str) -> (i64, i64) {
+    let src = if month.len() >= 7 { month.clone() } else { value.clone() }
+    let y = num_at(src, 0, 4, 2026)
+    let m = num_at(src, 5, 7, 1)
+    (y, if m < 1 || m > 12 { 1 } else { m })
+}
+
+/// The month `delta` months from the shown one, as "YYYY-MM".
+pub fn month_step(month: str, value: str, delta: i64) -> str {
+    let (y, m) = shown_month(month, value)
+    let k = y * 12 + (m - 1) + delta
+    "${k / 12}-${two(k % 12 + 1)}"
+}
+
+/// A month calendar, Monday first. ‹ presses as id + 2, › as id + 6, day d as id + 100 + d * 4. The chosen day
+/// (`value`, "YYYY-MM-DD") is filled with the accent colour; `month` ("YYYY-MM", "" = value's) is the one shown.
+pub fn FormOps.calendar(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                        value: str, month: str, bg: str, color: str, muted: str, accent: str, on_accent: str, size: f32) {
+    let (yy, mm) = shown_month(month, value)
+    let vy = num_at(value, 0, 4, 0)
+    let vm = num_at(value, 5, 7, 0)
+    let vd = num_at(value, 8, 10, 0)
+    o.place(parent, id, "view", x, y, w, h)
+    if w < 0.0 { o.style(id, "width", "280") }
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "12")
+    o.style(id, "padding", "10")
+    o.style(id, "gap", "4")
+    // header: ‹ Month Year ›
+    o.create(id + 1, "view")
+    o.style(id + 1, "flexDirection", "row")
+    o.style(id + 1, "alignItems", "center")
+    o.style(id + 1, "height", "32")
+    o.add(id, id + 1)
+    o.page_arrow(id + 1, id + 2, id + 3, "cell:chevron-left", bg, color)
+    o.text(id + 1, id + 4, "${MONTHS[(mm - 1).to_u64()]} ${yy}", color, size, true)
+    o.style(id + 4, "flex", "1")
+    o.style(id + 4, "textAlign", "center")
+    o.page_arrow(id + 1, id + 6, id + 7, "cell:chevron-right", bg, color)
+    // weekday names
+    o.create(id + 8, "view")
+    o.style(id + 8, "flexDirection", "row")
+    o.add(id, id + 8)
+    for d in 0..7u64 {
+        o.text(id + 8, id + 20 + d * 2, WEEKDAYS[d], muted, size - 3.0, false)
+        o.style(id + 20 + d * 2, "flex", "1")
+        o.style(id + 20 + d * 2, "textAlign", "center")
+    }
+    // the weeks
+    let lead = weekday(yy, mm, 1)
+    let days = days_in_month(yy, mm)
+    let slot = 0i64
+    let wk = 0u64
+    let row = id + 40
+    for i in 0..(lead + days).to_u64() {
+        if slot % 7 == 0 {
+            row = id + 40 + wk
+            wk = wk + 1
+            o.create(row, "view")
+            o.style(row, "flexDirection", "row")
+            o.style(row, "height", "32")
+            o.add(id, row)
+        }
+        if i.to_i64() < lead {
+            o.create(id + 60 + i, "view")
+            o.style(id + 60 + i, "flex", "1")
+            o.add(row, id + 60 + i)
+        } else {
+            let d = i.to_i64() - lead + 1
+            let k = id + 100 + d.to_u64() * 4
+            let on = d == vd && mm == vm && yy == vy
+            o.create(k, "view")
+            o.style(k, "flex", "1")
+            o.style(k, "justifyContent", "center")
+            o.style(k, "alignItems", "center")
+            o.style(k, "borderRadius", "16")
+            if on { o.style(k, "backgroundColor", accent) }
+            o.prop(k, "$$press", "1")
+            o.add(row, k)
+            o.text(k, k + 1, "${d}", if on { on_accent } else { color }, size - 1.0, on)
+        }
+        slot = slot + 1
+    }
+    // the last week filled out, so its days line up under the others
+    let rest = (7 - slot % 7) % 7
+    for j in 0..rest.to_u64() {
+        o.create(id + 70 + j, "view")
+        o.style(id + 70 + j, "flex", "1")
+        o.add(row, id + 70 + j)
+    }
+}
+
+/// The date a press on calendar part `part` picks ("YYYY-MM-DD"), or "" for other parts.
+pub fn date_of_part(month: str, value: str, part: u64) -> str {
+    if part < 104 || part > 228 { return "" }
+    let (y, m) = shown_month(month, value)
+    let d = ((part - 100) / 4).to_i64()
+    "${y}-${two(m)}-${two(d)}"
+}
+
+/// A date field: the date (or the placeholder) with a calendar icon; it presses as id + 900 and opens a
+/// calendar under it (the calendar's parts as FormOps.calendar's, from id). With a designer position the open
+/// calendar floats over the form.
+pub fn FormOps.date_picker(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                           value: str, month: str, open: bool, placeholder: str,
+                           bg: str, color: str, muted: str, accent: str, on_accent: str, size: f32) {
+    let face = id + 900
+    o.place(parent, face, "view", x, y, w, h)
+    if h < 0.0 { o.style(face, "height", "36") }
+    o.style(face, "flexDirection", "row")
+    o.style(face, "alignItems", "center")
+    o.style(face, "backgroundColor", bg)
+    o.style(face, "borderRadius", "8")
+    o.style(face, "borderWidth", "1")
+    o.style(face, "borderColor", "#48484a")
+    o.style(face, "paddingLeft", "10")
+    o.style(face, "paddingRight", "10")
+    o.prop(face, "$$press", "1")
+    o.text(face, face + 1, if value == "" { placeholder } else { value }, if value == "" { muted } else { color }, size, false)
+    o.style(face + 1, "flex", "1")
+    o.icon(face, face + 3, "cell:calendar", 16.0, color)
+    if !open { return }
+    if x >= 0.0 { o.calendar(1, id, x, y + (if h > 0.0 { h } else { 36.0 }) + 4.0, 280.0, FLOW, value, month, bg, color, muted, accent, on_accent, size) }
+    else { o.calendar(parent, id, FLOW, FLOW, 280.0, FLOW, value, month, bg, color, muted, accent, on_accent, size) }
+    o.style(id, "borderWidth", "1")
+    o.style(id, "borderColor", "#48484a")
+}
+
+/// A time ("HH:MM", 24 hours) with − and + for the hour (id + 1, id + 3) and the minutes (id + 5, id + 7).
+pub fn FormOps.time_field(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                          value: str, bg: str, color: str, size: f32) {
+    let hh = if h > 0.0 { h } else { 36.0 }
+    let (hr, mi) = time_of(value)
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "flexDirection", "row")
+    o.style(id, "alignItems", "center")
+    o.style(id, "gap", "4")
+    o.step_button(id, id + 1, "−", hh, bg, color, size)
+    o.time_box(id, id + 10, two(hr), hh, bg, color, size)
+    o.step_button(id, id + 3, "+", hh, bg, color, size)
+    o.text(id, id + 20, ":", color, size + 4.0, true)
+    o.step_button(id, id + 5, "−", hh, bg, color, size)
+    o.time_box(id, id + 30, two(mi), hh, bg, color, size)
+    o.step_button(id, id + 7, "+", hh, bg, color, size)
+    // − and + a little narrower than tall: the whole field fits in about 6.5 heights
+    for b in [1u64, 3u64, 5u64, 7u64] { o.style(id + b, "width", "${hh * 0.8}") }
+}
+
+fn FormOps.time_box(mut o: FormOps, parent: u64, id: u64, text: str, h: f32, bg: str, color: str, size: f32) {
+    o.create(id, "view")
+    o.style(id, "width", "${h + 8.0}")
+    o.style(id, "height", "${h}")
+    o.style(id, "borderRadius", "8")
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "justifyContent", "center")
+    o.style(id, "alignItems", "center")
+    o.add(parent, id)
+    o.text(id, id + 1, text, color, size + 2.0, true)
+}
+
+/// (hour, minute) of "HH:MM" (0, 0 when it is not one).
+pub fn time_of(value: str) -> (i64, i64) {
+    let c = value.find(":") ?? value.len()
+    if c >= value.len() { return (0, 0) }
+    let h = std.num.parse_i64(value[0..c].trim()) ?? 0
+    let m = std.num.parse_i64(value[c + 1..value.len()].trim()) ?? 0
+    (((h % 24) + 24) % 24, ((m % 60) + 60) % 60)
+}
+
+/// The time after a press on time-field part `part` (hours step by 1, minutes by `minutes`), as "HH:MM".
+pub fn time_step(value: str, part: u64, minutes: i64) -> str {
+    let (h, m) = time_of(value)
+    let t = h * 60 + m
+    let next = if part == 1 { t - 60 } else if part == 3 { t + 60 } else if part == 5 { t - minutes } else if part == 7 { t + minutes } else { t }
+    let day = ((next % 1440) + 1440) % 1440
+    "${two(day / 60)}:${two(day % 60)}"
+}
+
+// ---------------------------------------------------------------------------------------------- Small pieces
+
+/// A round picture of someone's initials (from `name`).
+pub fn FormOps.avatar(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                      name: str, bg: str, color: str) {
+    let d = if w > 0.0 { w } else { 40.0 }
+    o.place(parent, id, "view", x, y, d, d)
+    o.style(id, "borderRadius", "${d / 2.0}")
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "justifyContent", "center")
+    o.style(id, "alignItems", "center")
+    o.text(id, id + 1, initials(name), color, d * 0.4, true)
+}
+
+/// "Ada Lovelace" -> "AL".
+pub fn initials(name: str) -> str {
+    let out = ""
+    let n = 0u64
+    for word in name.split(" ") {
+        if word.len() > 0 && n < 2 {
+            out.push(std.text.from_scalar(std.text.ascii_upper(word.byte(0)).to_u32()))
+            n = n + 1
+        }
+    }
+    out
+}
+
+/// A chip (a pill that is on or off). Presses as id.
+pub fn FormOps.chip(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                    text: str, on: bool, bg: str, on_bg: str, color: str, on_color: str, size: f32) {
+    let hh = if h > 0.0 { h } else { 30.0 }
+    o.place(parent, id, "view", x, y, w, h)
+    if h < 0.0 { o.style(id, "height", "30") }
+    o.style(id, "borderRadius", "${hh / 2.0}")
+    o.style(id, "paddingLeft", "12")
+    o.style(id, "paddingRight", "12")
+    o.style(id, "justifyContent", "center")
+    o.style(id, "alignItems", "center")
+    o.style(id, "backgroundColor", if on { on_bg } else { bg })
+    o.prop(id, "$$press", "1")
+    o.text(id, id + 1, text, if on { on_color } else { color }, size - 1.0, on)
+}
+
+/// The colour of an alert kind: "info", "success", "warning", "error".
+pub fn alert_colour(kind: str) -> str {
+    if kind == "success" { "#30d158" } else if kind == "warning" { "#ff9f0a" } else if kind == "error" { "#ff453a" } else { "#0a84ff" }
+}
+
+/// A message box in the colour of its kind ("info", "success", "warning", "error"): an icon, a title, a line.
+pub fn FormOps.alert(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                     kind: str, title: str, message: str, color: str, size: f32) {
+    let c = alert_colour(kind)
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "flexDirection", "row")
+    o.style(id, "gap", "10")
+    o.style(id, "padding", "12")
+    o.style(id, "borderRadius", "10")
+    o.style(id, "borderWidth", "1")
+    o.style(id, "borderColor", c)
+    o.style(id, "backgroundColor", "${c}26")
+    o.icon(id, id + 1, if kind == "success" { "cell:check" } else if kind == "info" { "cell:info" } else { "cell:alert" }, 18.0, c)
+    o.create(id + 2, "view")
+    o.style(id + 2, "flex", "1")
+    o.style(id + 2, "gap", "2")
+    o.add(id, id + 2)
+    o.text(id + 2, id + 3, title, color, size, true)
+    if message != "" { o.text(id + 2, id + 5, message, color, size - 1.0, false) }
+}
+
+/// Stars: `value` of `count` filled. Star i presses as id + 10 + i * 10 (the app sets value i + 1).
+pub fn FormOps.rating(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                      value: i64, count: i64, accent: str, muted: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "flexDirection", "row")
+    o.style(id, "alignItems", "center")
+    o.style(id, "gap", "2")
+    let n = if count > 20 { 20 } else { count }
+    for i in 0..n.to_u64() {
+        let k = id + 10 + i * 10
+        o.create(k, "view")
+        o.style(k, "width", "${size + 6.0}")
+        o.style(k, "height", "${size + 6.0}")
+        o.style(k, "justifyContent", "center")
+        o.style(k, "alignItems", "center")
+        o.prop(k, "$$press", "1")
+        o.add(id, k)
+        o.icon(k, k + 1, "cell:star", size, if i.to_i64() < value { accent } else { muted })
+    }
+}
+
+/// A path of places ("Home\nDocuments\nTax"): item i presses as id + 10 + i * 10; the last one is where you are.
+pub fn FormOps.breadcrumb(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                          items: str, color: str, muted: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "flexDirection", "row")
+    o.style(id, "alignItems", "center")
+    o.style(id, "gap", "6")
+    let parts = items.split("\n")
+    for i in 0..parts.len() {
+        let k = id + 10 + i * 10
+        let last = i + 1 == parts.len()
+        o.create(k, "view")
+        o.style(k, "justifyContent", "center")
+        o.prop(k, "$$press", "1")
+        o.add(id, k)
+        o.text(k, k + 1, item_text(parts[i]), if last { color } else { muted }, size, last)
+        if !last { o.icon(id, k + 5, "cell:chevron-right", 12.0, muted) }
+    }
+}
+
+/// Steps of a task (one a line), done up to `current`: numbered circles joined by lines, done ones ticked.
+/// Step i presses as id + 10 + i * 10.
+pub fn FormOps.steps(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                     items: str, current: i64, accent: str, on_accent: str, muted: str, color: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "flexDirection", "row")
+    o.style(id, "alignItems", "center")
+    o.style(id, "gap", "8")
+    let parts = items.split("\n")
+    for i in 0..parts.len() {
+        let k = id + 10 + i * 10
+        let done = i.to_i64() < current
+        let now = i.to_i64() == current
+        o.create(k, "view")
+        o.style(k, "flexDirection", "row")
+        o.style(k, "alignItems", "center")
+        o.style(k, "gap", "6")
+        o.prop(k, "$$press", "1")
+        o.add(id, k)
+        o.create(k + 1, "view")
+        o.style(k + 1, "width", "24")
+        o.style(k + 1, "height", "24")
+        o.style(k + 1, "borderRadius", "12")
+        o.style(k + 1, "justifyContent", "center")
+        o.style(k + 1, "alignItems", "center")
+        if done || now { o.style(k + 1, "backgroundColor", accent) }
+        else { o.style(k + 1, "borderWidth", "1"); o.style(k + 1, "borderColor", muted) }
+        o.add(k, k + 1)
+        if done { o.icon(k + 1, k + 2, "cell:check", 14.0, on_accent) }
+        else { o.text(k + 1, k + 2, "${i + 1}", if now { on_accent } else { muted }, size - 2.0, true) }
+        o.text(k, k + 4, item_text(parts[i]), if done || now { color } else { muted }, size - 1.0, now)
+        if i + 1 < parts.len() {
+            o.create(k + 6, "view")
+            o.style(k + 6, "flex", "1")
+            o.style(k + 6, "minWidth", "12")
+            o.style(k + 6, "height", "2")
+            o.style(k + 6, "backgroundColor", if done { accent } else { muted })
+            o.add(id, k + 6)
+        }
+    }
+}
+
+/// A turning ring that says "busy" (Android: its own progress spinner).
+pub fn FormOps.spinner(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32, color: str) {
+    o.place(parent, id, "spinner", x, y, w, h)
+    o.style(id, "tintColor", color)
+}

@@ -1,0 +1,69 @@
+namespace celltui
+
+priv fn sample() -> Form {
+    let f = Form.new("t",30,8)
+    let _ = f.add(Control { name: "lbl", kind: .Label, x: 0, y: 0, w: 10, text: "Name" })
+    let _ = f.add(Control { name: "edt", kind: .Edit, x: 6, y: 0, w: 12 })
+    let _ = f.add(Control { name: "ok", kind: .Button, x: 20, y: 0, w: 8, text: "OK", flags: F_DEFAULT })
+    let _ = f.add(Control { name: "chk", kind: .CheckBox, x: 0, y: 2, w: 14, text: "Agree" })
+    let _ = f.add(Control { name: "lst", kind: .ListBox, x: 0, y: 3, w: 14, h: 5, items: ["a","b","c"], index: 0 })
+    f
+}
+test "controls draw where the form puts them" {
+    let f = sample()
+    let s = f.snapshot(30,8)
+    assert s.starts_with("Name")
+    assert s.contains(" OK ")
+    assert s.contains("[ ] Agree")
+    assert s.contains("› a")
+}
+test "Tab moves the focus; typing edits; Enter presses the default button" {
+    let f = sample()
+    f.bound = .Some(["edt.on_change","ok.on_click"])
+    let _ = f.snapshot(30,8)
+    assert f.focused() == "edt"
+    f.feed("H,i")
+    assert f.text("edt") == "Hi"
+    assert f.fired.len() == 2 && f.fired[0].event == "on_change"
+    f.fired.clear()
+    f.feed("Enter")
+    assert f.fired.len() == 2 && f.fired[0].event == "on_enter" && f.fired[1].name == "ok"
+    f.fired.clear()
+    f.bound = .None
+    f.feed("Enter")
+    assert f.fired.len() == 1 && f.fired[0].event == "on_enter"
+    f.fired.clear()
+    f.feed("Tab,Tab,Space")
+    assert f.checked("chk")
+    f.feed("Tab,Down,Down,Down")
+    assert f.index("lst") == 2 && f.item("lst") == "c"
+}
+test "masks, numbers, dates and menus" {
+    let (s,col) = mask_text("(999) 999","12")
+    assert s == "(12_) ___" && col == 3
+    assert fmt_fixed(3.14159,2) == "3.14" && fmt_fixed(-0.5,0) == "-1" && fmt_fixed(2.0,1) == "2.0"
+    assert add_days("2026-12-31",1,0) == "2027-01-01"
+    assert days_from_ymd(1970,1,1) == 0
+    assert menu_titles("&File: &New|&Quit; &Help: &About") == ["File","Help"]
+    assert menu_items("&File: &New|-|&Quit; &Help: &About",0) == ["New","-","Quit"]
+    assert key_name("\x1b[A") == "Up" && key_name("\x01") == "Ctrl+A" && key_name("é") == "é"
+}
+test "a QR code has the size of its version" {
+    assert qr_size(qr_matrix("hi")) == 21
+    assert qr_size(qr_matrix("https://bloodcell.dev/docs/tui")) == 25
+    assert qr_matrix(batatui.repeat("x",200)).is_empty()
+    assert rs_ecc([32,91,11,120,209,114,220,77,67,64,236,17,236,17,236,17],10) == [196,35,39,119,235,215,231,226,93,23]
+}
+test "tabs show one page; collapsed sections hide their children" {
+    let f = Form.new("t",30,10)
+    let tabs = f.add(Control { name: "tabs", kind: .Tabs, w: 30, h: 8, index: 0 })
+    let p1 = f.add(Control { name: "p1", kind: .TabSheet, parent: tabs, text: "One" })
+    let p2 = f.add(Control { name: "p2", kind: .TabSheet, parent: tabs, text: "Two" })
+    let _ = f.add(Control { name: "a", kind: .Label, parent: p1, text: "first" })
+    let _ = f.add(Control { name: "b", kind: .Label, parent: p2, text: "second" })
+    let s = f.snapshot(30,10)
+    assert s.contains("first") && !s.contains("second") && s.contains("One")
+    f.set_index("tabs",1)
+    let s2 = f.snapshot(30,10)
+    assert s2.contains("second") && !s2.contains("first")
+}

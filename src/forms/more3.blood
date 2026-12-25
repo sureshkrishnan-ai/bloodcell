@@ -1,0 +1,1621 @@
+namespace cell
+
+// Wave 3 of Bloodcell's components: data (data table, tree table, list view), layout (page stack, split view,
+// card, hero), dates (date range), charts (area, scatter, pie, stacked / grouped bars, sparkline), pickers
+// (emoji), window pieces (title bar, menu bar, context menu, split button), and inputs and feedback (tri-state
+// check, busy bar, range slider, status badge, tag input). Screen operations only, like form.blood: built from
+// the core's existing elements (view, text, image, input, slider, scroll, plot); each recipe says which part
+// ids press.
+
+// ---------------------------------------------------------------------------------------------- helpers
+
+fn x3_min(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+
+/// a before b as text (bytes compared; callers lower-case first for any case).
+pub fn text_less(a: str, b: str) -> bool {
+    let n = x3_min(a.len(), b.len())
+    for i in 0..n {
+        let x = a.byte(i)
+        let y = b.byte(i)
+        if x != y { return x < y }
+    }
+    a.len() < b.len()
+}
+
+/// Whether `t` is a plain number ("-12", "3.50").
+fn is_number(t: str) -> bool {
+    let digits = 0u64
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        if b >= 48u8 && b <= 57u8 { digits = digits + 1 }
+        else if !(b == 46u8 || (b == 45u8 && i == 0)) { return false }
+    }
+    digits > 0
+}
+
+/// a cell's number ("1,284", "3.50 $$" and "12%" count), or none.
+fn cell_number(s: str) -> Option<f64> {
+    let t = s.trim().replace(",", "").replace("$$", "").replace("%", "")
+    if !is_number(t) { return .None }
+    .Some(std.num.parse_f64(t) ?? 0.0)
+}
+
+/// Cell a before cell b: by value when both are numbers, else as text in any case.
+pub fn cell_less(a: str, b: str) -> bool {
+    let na = cell_number(a)
+    let nb = cell_number(b)
+    if na is .Some(x) { if nb is .Some(y) { return x < y } }
+    text_less(a.lower(), b.lower())
+}
+
+/// `rows` (one a line, cells tab-separated) sorted by cell `col` (numbers by value), rising or (`desc`) falling.
+/// Equal cells keep their order.
+pub fn sort_rows(rows: str, col: i64, desc: bool) -> str {
+    if rows == "" || col < 0 { return rows.clone() }
+    let lines = rows.split("\n")
+    let keys = Vec.new<str>()
+    for l in lines {
+        let cells = l.split("\t")
+        keys.push(if col.to_u64() < cells.len() { cells[col.to_u64()].clone() } else { "" })
+    }
+    let order = Vec.new<u64>()
+    for i in 0..lines.len() {
+        order.push(i)
+        let j = order.len() - 1
+        while j > 0 {
+            let a = order[j]
+            let b = order[j - 1]
+            let earlier = if desc { cell_less(keys[b], keys[a]) } else { cell_less(keys[a], keys[b]) }
+            if !earlier { break }
+            order[j] = b
+            order[j - 1] = a
+            j = j - 1
+        }
+    }
+    let out = ""
+    for n in 0..order.len() {
+        if n > 0 { out.push("\n") }
+        out.push(lines[order[n]])
+    }
+    out
+}
+
+/// The list of rows 0 .. n - 1 (",0,1,2,"): every row marked.
+pub fn all_rows(n: u64) -> str {
+    let s = ","
+    for i in 0..n { s.push("${i},") }
+    if n == 0 { "" } else { s }
+}
+
+/// How many rows a list (",1,4,") marks.
+pub fn count_marked(list: str) -> u64 {
+    let n = 0u64
+    for p in list.split(",") { if p.trim() != "" { n = n + 1 } }
+    n
+}
+
+/// A column title without its weight ("Name:3" -> "Name").
+pub fn col_title(s: str) -> str {
+    let parts = s.split(":")
+    if parts.len() < 2 { return s.clone() }
+    let last = parts[parts.len() - 1].trim()
+    if is_number(last) { return s[0..s.len() - parts[parts.len() - 1].len() - 1].clone() }
+    s.clone()
+}
+
+/// A column's weight ("Name:3" -> 3; none: 1).
+pub fn col_weight(s: str) -> f32 {
+    let parts = s.split(":")
+    if parts.len() < 2 { return 1.0 }
+    let w = (std.num.parse_f64(parts[parts.len() - 1].trim()) ?? 1.0).to_f32()
+    if w > 0.0 { w } else { 1.0 }
+}
+
+fn hex_digit(n: u32) -> str { std.text.from_scalar(if n < 10u32 { 48u32 + n } else { 87u32 + n }) }
+
+fn hex_byte(n: u32) -> str { "${hex_digit(n / 16)}${hex_digit(n % 16)}" }
+
+/// Colour `c` mixed into `under` (`amount` of c, 0..1), opaque: "#rrggbb".
+pub fn mix_colour(c: str, under: str, amount: f32) -> str {
+    let a = css_colour(c) ?? Rgba { rgb: 0x0a84ffu32 }
+    let b = css_colour(under) ?? Rgba { rgb: 0 }
+    let out = "#"
+    for shift in [16u32, 8u32, 0u32] {
+        let x = ((a.rgb >> shift) & 255u32).to_f32()
+        let y = ((b.rgb >> shift) & 255u32).to_f32()
+        let m = x * amount + y * (1.0 - amount)
+        out.push(hex_byte((m + 0.5).to_u32()))
+    }
+    out
+}
+
+/// A check box drawn from views (`state` 0 off, 1 on, 2 mixed): an empty bordered box, or a filled one with ✓
+/// or −. Presses as `id` (its icon is id + 1).
+pub fn FormOps.tick_box(mut o: FormOps, parent: u64, id: u64, state: i64, accent: str, border: str) {
+    o.create(id, "view")
+    o.style(id, "width", "20")
+    o.style(id, "height", "20")
+    o.style(id, "borderRadius", "5")
+    o.style(id, "justifyContent", "center")
+    o.style(id, "alignItems", "center")
+    if state == 0 {
+        o.style(id, "borderWidth", "2")
+        o.style(id, "borderColor", border)
+    } else {
+        o.style(id, "backgroundColor", accent)
+    }
+    o.prop(id, "$$press", "1")
+    o.add(parent, id)
+    if state != 0 { o.icon(id, id + 1, if state == 1 { "cell:check" } else { "cell:minus" }, 14.0, "#ffffff") }
+}
+
+// ---------------------------------------------------------------------------------------------- data table
+
+/// A data table: `columns` tab-separated ("Name:3" gives a column weight 3), `rows` one a line (cells
+/// tab-separated), alternate rows striped, the `selected` one highlighted, a footer with the row count. Header
+/// cell c presses as id + 10 + c * 6 (sort by it: the sorted column shows a chevron, ▲ rising, ▼ falling with
+/// `desc`); row i as id + 100 + i * 20. With `checks` a check box column: row i's box presses as
+/// id + 101 + i * 20, the header's (all / none) as id + 2; `checked` lists the checked rows (",1,4,").
+/// No rows: `empty` shows. Up to 8 columns and 44 rows.
+pub fn FormOps.data_table(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                          columns: str, rows: str, sort: i64, desc: bool, selected: i64, checks: bool, checked: str,
+                          empty: str, bg: str, head_bg: str, stripe: str, sel_bg: str, accent: str, color: str,
+                          muted: str, size: f32) {
+    let heads = columns.split("\t")
+    let nc = x3_min(heads.len(), 8)
+    let lines = if rows == "" { Vec.new<str>() } else { rows.split("\n") }
+    let nr = x3_min(lines.len(), 44)
+    let marked = count_marked(checked)
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "10")
+    // header
+    o.create(id + 1, "view")
+    o.style(id + 1, "flexDirection", "row")
+    o.style(id + 1, "alignItems", "center")
+    o.style(id + 1, "height", "36")
+    o.style(id + 1, "gap", "8")
+    o.style(id + 1, "paddingLeft", "10")
+    o.style(id + 1, "paddingRight", "10")
+    o.style(id + 1, "backgroundColor", head_bg)
+    o.style(id + 1, "borderRadius", "10")
+    o.add(id, id + 1)
+    if checks {
+        let all = lines.len() > 0 && marked >= lines.len()
+        o.tick_box(id + 1, id + 2, if all { 1 } else if marked > 0 { 2 } else { 0 }, accent, muted)
+    }
+    for c in 0..nc {
+        let k = id + 10 + c * 6
+        let on = sort == c.to_i64()
+        o.create(k, "view")
+        o.style(k, "flex", "${col_weight(heads[c])}")
+        o.style(k, "flexDirection", "row")
+        o.style(k, "alignItems", "center")
+        o.style(k, "gap", "4")
+        o.style(k, "height", "36")
+        o.prop(k, "$$press", "1")
+        o.add(id + 1, k)
+        o.text(k, k + 1, col_title(heads[c]), if on { color } else { muted }, size - 1.0, true)
+        if on { o.icon(k, k + 3, if desc { "cell:chevron-down" } else { "cell:chevron-up" }, 12.0, color) }
+    }
+    // rows
+    let body = id + 60
+    o.create(body, "scroll")
+    if h >= 0.0 { o.style(body, "flex", "1") }
+    else { o.style(body, "height", "${if nr == 0 { 60.0 } else { (x3_min(nr, 8)).to_f32() * 34.0 }}") }
+    o.add(id, body)
+    if nr == 0 {
+        o.create(id + 64, "view")
+        o.style(id + 64, "height", "60")
+        o.style(id + 64, "justifyContent", "center")
+        o.style(id + 64, "alignItems", "center")
+        o.add(body, id + 64)
+        o.text(id + 64, id + 61, empty, muted, size, false)
+    }
+    for i in 0..nr {
+        let k = id + 100 + i * 20
+        o.create(k, "view")
+        o.style(k, "flexDirection", "row")
+        o.style(k, "alignItems", "center")
+        o.style(k, "height", "34")
+        o.style(k, "gap", "8")
+        o.style(k, "paddingLeft", "10")
+        o.style(k, "paddingRight", "10")
+        if i.to_i64() == selected { o.style(k, "backgroundColor", sel_bg) }
+        else if i % 2 == 1 { o.style(k, "backgroundColor", stripe) }
+        o.prop(k, "$$press", "1")
+        o.add(body, k)
+        if checks { o.tick_box(k, k + 1, if is_expanded(checked, i) { 1 } else { 0 }, accent, muted) }
+        let cells = lines[i].split("\t")
+        for c in 0..nc {
+            o.text(k, k + 4 + c * 2, if c < cells.len() { cells[c].clone() } else { "" }, color, size, false)
+            o.style(k + 4 + c * 2, "flex", "${col_weight(heads[c])}")
+        }
+    }
+    // footer: the count (and how many are checked)
+    o.create(id + 92, "view")
+    o.style(id + 92, "flexDirection", "row")
+    o.style(id + 92, "paddingLeft", "10")
+    o.style(id + 92, "paddingRight", "10")
+    o.style(id + 92, "paddingTop", "6")
+    o.style(id + 92, "paddingBottom", "8")
+    o.add(id, id + 92)
+    let count = if lines.len() > nr { "Showing ${nr} of ${lines.len()} rows" } else if lines.len() == 1 { "1 row" } else { "${lines.len()} rows" }
+    o.text(id + 92, id + 90, if checks && marked > 0 { "${count} · ${marked} selected" } else { count }, muted, size - 2.0, false)
+}
+
+/// What a data-table header press asks for: "asc" or "desc" for column `col` (a second press on the sorted
+/// column turns it round).
+pub fn sort_turn(col: i64, sort: i64, desc: bool) -> str { if col == sort && !desc { "desc" } else { "asc" } }
+
+// ---------------------------------------------------------------------------------------------- tree table
+
+/// A tree with columns: `columns` tab-separated (weights as the data table's), `items` one a line, two leading
+/// spaces per level, cells tab-separated (the first is the tree's). A row whose next line is deeper has
+/// children: its chevron (id + 103 + i * 12) opens / closes it, `expanded` lists the open rows. Row i presses
+/// as id + 100 + i * 12. Up to 4 columns and 74 lines.
+pub fn FormOps.tree_table(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                          columns: str, items: str, expanded: str, selected: i64, bg: str, head_bg: str, sel_bg: str,
+                          color: str, muted: str, size: f32) {
+    let heads = columns.split("\t")
+    let nc = x3_min(heads.len(), 4)
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "10")
+    o.create(id + 1, "view")
+    o.style(id + 1, "flexDirection", "row")
+    o.style(id + 1, "alignItems", "center")
+    o.style(id + 1, "height", "34")
+    o.style(id + 1, "paddingLeft", "10")
+    o.style(id + 1, "paddingRight", "10")
+    o.style(id + 1, "backgroundColor", head_bg)
+    o.style(id + 1, "borderRadius", "10")
+    o.add(id, id + 1)
+    for c in 0..nc {
+        o.text(id + 1, id + 10 + c * 2, col_title(heads[c]), muted, size - 1.0, true)
+        o.style(id + 10 + c * 2, "flex", "${col_weight(heads[c])}")
+    }
+    let body = id + 30
+    o.create(body, "scroll")
+    if h >= 0.0 { o.style(body, "flex", "1") } else { o.style(body, "height", "240") }
+    o.add(id, body)
+    let lines = items.split("\n")
+    let n = x3_min(lines.len(), 74)
+    let hide_below: i64 = -1
+    for i in 0..n {
+        let d = depth_of(lines[i])
+        if hide_below >= 0 && d.to_i64() > hide_below { continue }
+        hide_below = -1
+        let kids = i + 1 < n && depth_of(lines[i + 1]) > d
+        let open = kids && is_expanded(expanded, i)
+        if kids && !open { hide_below = d.to_i64() }
+        let k = id + 100 + i * 12
+        o.create(k, "view")
+        o.style(k, "flexDirection", "row")
+        o.style(k, "alignItems", "center")
+        o.style(k, "height", "32")
+        o.style(k, "paddingLeft", "10")
+        o.style(k, "paddingRight", "10")
+        if i.to_i64() == selected { o.style(k, "backgroundColor", sel_bg) }
+        o.prop(k, "$$press", "1")
+        o.add(body, k)
+        let cells = lines[i].trim().split("\t")
+        // the first cell: indent, chevron, text
+        o.create(k + 1, "view")
+        o.style(k + 1, "flex", "${if nc > 0 { col_weight(heads[0]) } else { 1.0 }}")
+        o.style(k + 1, "flexDirection", "row")
+        o.style(k + 1, "alignItems", "center")
+        o.style(k + 1, "gap", "4")
+        o.style(k + 1, "paddingLeft", "${d.to_f32() * 16.0}")
+        o.add(k, k + 1)
+        if kids {
+            o.create(k + 3, "view")
+            o.style(k + 3, "width", "22")
+            o.style(k + 3, "height", "28")
+            o.style(k + 3, "justifyContent", "center")
+            o.style(k + 3, "alignItems", "center")
+            o.prop(k + 3, "$$press", "1")
+            o.add(k + 1, k + 3)
+            o.icon(k + 3, k + 2, if open { "cell:chevron-down" } else { "cell:chevron-right" }, 14.0, muted)
+        } else {
+            o.create(k + 3, "view")
+            o.style(k + 3, "width", "22")
+            o.add(k + 1, k + 3)
+        }
+        o.text(k + 1, k + 4, if cells.len() > 0 { cells[0].clone() } else { "" }, color, size, kids)
+        for c in 1..nc {
+            let t = k + 6 + (c - 1) * 2
+            o.text(k, t, if c < cells.len() { cells[c].clone() } else { "" }, muted, size, false)
+            o.style(t, "flex", "${col_weight(heads[c])}")
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- list view
+
+/// A list of rows in the phone style: items one a line as "lead\tTitle\tSubtitle\tValue" (lead: "cell:icon" in a
+/// coloured square, "@Name" initials in a circle, a picture file, or ""); a line "#Title" is a section header.
+/// Rows end with the value and a chevron; row i (its line) presses as id + 10 + i * 14 (up to 70 lines). With
+/// h > 0 the rows scroll.
+pub fn FormOps.list_view(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                         items: str, selected: i64, bg: str, line: str, sel_bg: str, accent: str, color: str,
+                         muted: str, size: f32) {
+    o.place(parent, id, if h > 0.0 { "scroll" } else { "view" }, x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "12")
+    let lines = items.split("\n")
+    let n = x3_min(lines.len(), 70)
+    for i in 0..n {
+        let k = id + 10 + i * 14
+        let l = lines[i]
+        if l.starts_with("#") {
+            o.create(k, "view")
+            o.style(k, "paddingLeft", "16")
+            o.style(k, "paddingTop", if i == 0 { "10" } else { "18" })
+            o.style(k, "paddingBottom", "6")
+            o.add(id, k)
+            o.text(k, k + 4, l[1..l.len()].clone(), muted, size - 2.0, true)
+            continue
+        }
+        let f = l.split("\t")
+        let lead = if f.len() > 1 { f[0].clone() } else { "" }
+        let title = if f.len() > 1 { f[1].clone() } else { f[0].clone() }
+        let sub = if f.len() > 2 { f[2].clone() } else { "" }
+        let value = if f.len() > 3 { f[3].clone() } else { "" }
+        o.create(k, "view")
+        o.style(k, "flexDirection", "row")
+        o.style(k, "alignItems", "center")
+        o.style(k, "gap", "12")
+        o.style(k, "height", if sub != "" { "58" } else { "46" })
+        o.style(k, "paddingLeft", "14")
+        o.style(k, "paddingRight", "10")
+        if i.to_i64() == selected { o.style(k, "backgroundColor", sel_bg) }
+        o.prop(k, "$$press", "1")
+        o.add(id, k)
+        if lead.starts_with("cell:") {
+            o.create(k + 1, "view")
+            o.style(k + 1, "width", "30")
+            o.style(k + 1, "height", "30")
+            o.style(k + 1, "borderRadius", "8")
+            o.style(k + 1, "backgroundColor", accent)
+            o.style(k + 1, "justifyContent", "center")
+            o.style(k + 1, "alignItems", "center")
+            o.add(k, k + 1)
+            o.icon(k + 1, k + 2, lead, 18.0, "#ffffff")
+        } else if lead.starts_with("@") {
+            o.avatar(k, k + 1, FLOW, FLOW, 36.0, 36.0, lead[1..lead.len()].clone(), accent, "#ffffff")
+        } else if lead != "" {
+            o.picture(k, k + 1, FLOW, FLOW, 36.0, 36.0, lead, "cover", 18.0)
+        }
+        o.create(k + 4, "view")
+        o.style(k + 4, "flex", "1")
+        o.style(k + 4, "gap", "2")
+        o.add(k, k + 4)
+        o.text(k + 4, k + 5, title, color, size + 1.0, false)
+        if sub != "" { o.text(k + 4, k + 7, sub, muted, size - 1.0, false) }
+        if value != "" { o.text(k, k + 9, value, muted, size, false) }
+        o.icon(k, k + 11, "cell:chevron-right", 16.0, muted)
+        // the line under it (not after the last row, nor before a header)
+        if i + 1 < n && !lines[i + 1].starts_with("#") {
+            o.create(k + 12, "view")
+            o.style(k + 12, "height", "1")
+            o.style(k + 12, "marginLeft", if lead != "" { "56" } else { "14" })
+            o.style(k + 12, "backgroundColor", line)
+            o.add(id, k + 12)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- layout
+
+/// A page stack for designer forms (Delphi's TNotebook: pages without tabs): `pages` one a line, each the
+/// comma-separated block ids of the controls on it ("3000,4000\n5000"); all but page `page` are hidden.
+/// Put it after those controls. With a `border` colour it also draws a frame at its place (it takes no presses).
+pub fn FormOps.page_stack(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                          page: i64, pages: str, border: str) {
+    let ps = pages.split("\n")
+    for i in 0..ps.len() {
+        if i.to_i64() == page { continue }
+        for s in ps[i].split(",") {
+            let b = std.num.parse_u64(s.trim()) ?? 0
+            if b > 0 { o.style(b, "display", "none") }
+        }
+    }
+    if border == "" { return }
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "borderWidth", "1")
+    o.style(id, "borderColor", border)
+    o.style(id, "borderRadius", "10")
+}
+
+/// A split view for designer forms: a left pane `left_w` wide, a 1 pt divider, the right pane taking the rest.
+/// Controls are placed over it.
+pub fn FormOps.split_view(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                          left_w: f32, left_bg: str, right_bg: str, line: str) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "flexDirection", "row")
+    o.style(id, "borderRadius", "10")
+    o.create(id + 1, "view")
+    o.style(id + 1, "width", "${left_w}")
+    o.style(id + 1, "backgroundColor", left_bg)
+    o.style(id + 1, "borderRadius", "10")
+    o.add(id, id + 1)
+    o.create(id + 2, "view")
+    o.style(id + 2, "width", "1")
+    o.style(id + 2, "backgroundColor", line)
+    o.add(id, id + 2)
+    o.create(id + 3, "view")
+    o.style(id + 3, "flex", "1")
+    o.style(id + 3, "backgroundColor", right_bg)
+    o.style(id + 3, "borderRadius", "10")
+    o.add(id, id + 3)
+}
+
+/// A card: a picture on top (`media`, "" none), a title and subtitle, text, and action buttons (one a line, the
+/// last in the accent colour); action i presses as id + 10 + i * 10.
+pub fn FormOps.content_card(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                            title: str, subtitle: str, media: str, body: str, actions: str, bg: str, raised: str,
+                            color: str, muted: str, accent: str, on_accent: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "14")
+    o.style(id, "paddingBottom", "12")
+    o.style(id, "gap", "8")
+    if media != "" {
+        o.picture(id, id + 1, FLOW, FLOW, -1.0, 140.0, media, "cover", 14.0)
+    }
+    o.create(id + 2, "view")
+    o.style(id + 2, "paddingLeft", "14")
+    o.style(id + 2, "paddingRight", "14")
+    o.style(id + 2, "paddingTop", if media != "" { "4" } else { "14" })
+    o.style(id + 2, "gap", "2")
+    o.add(id, id + 2)
+    o.text(id + 2, id + 3, title, color, size + 3.0, true)
+    if subtitle != "" { o.text(id + 2, id + 5, subtitle, muted, size - 1.0, false) }
+    if body != "" {
+        o.create(id + 7, "view")
+        o.style(id + 7, "paddingLeft", "14")
+        o.style(id + 7, "paddingRight", "14")
+        o.add(id, id + 7)
+        o.text(id + 7, id + 80, body, color, size, false)
+    }
+    if actions == "" { return }
+    o.create(id + 9, "view")
+    o.style(id + 9, "flexDirection", "row")
+    o.style(id + 9, "justifyContent", "flex-end")
+    o.style(id + 9, "gap", "8")
+    o.style(id + 9, "paddingLeft", "14")
+    o.style(id + 9, "paddingRight", "14")
+    o.style(id + 9, "marginTop", "4")
+    o.add(id, id + 9)
+    let parts = actions.split("\n")
+    for i in 0..x3_min(parts.len(), 8) {
+        let k = id + 10 + i * 10
+        let main = i + 1 == parts.len()
+        o.create(k, "view")
+        o.style(k, "height", "34")
+        o.style(k, "paddingLeft", "14")
+        o.style(k, "paddingRight", "14")
+        o.style(k, "borderRadius", "8")
+        o.style(k, "justifyContent", "center")
+        o.style(k, "alignItems", "center")
+        o.style(k, "backgroundColor", if main { accent } else { raised })
+        o.prop(k, "$$press", "1")
+        o.add(id + 9, k)
+        o.text(k, k + 1, parts[i], if main { on_accent } else { color }, 14.0, main)
+    }
+}
+
+/// A hero banner: a big title and text over a colour or a picture (`picture`, "" none: `bg`), and a button
+/// (`button`, "" none) that presses as id + 7.
+pub fn FormOps.hero(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                    title: str, text: str, button: str, picture: str, bg: str, color: str, accent: str,
+                    on_accent: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    if h < 0.0 { o.style(id, "minHeight", "190") }
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "16")
+    o.style(id, "padding", "20")
+    o.style(id, "gap", "8")
+    o.style(id, "justifyContent", "flex-end")
+    if picture != "" {
+        // the picture in the flow (it sets the banner's size); the dim and the words are positioned over it
+        o.style(id, "padding", "0")
+        o.create(id + 1, "image")
+        o.prop(id + 1, "src", picture)
+        o.prop(id + 1, "resizeMode", "cover")
+        o.style(id + 1, "height", if h < 0.0 { "190" } else { "${h}" })
+        o.style(id + 1, "borderRadius", "16")
+        o.add(id, id + 1)
+        o.create(id + 2, "view")
+        for side in ["left", "top", "right", "bottom"] { o.style(id + 2, side, "0") }
+        o.style(id + 2, "position", "absolute")
+        o.style(id + 2, "borderRadius", "16")
+        o.style(id + 2, "backgroundColor", "#00000073")
+        o.add(id, id + 2)
+    }
+    // over a picture the words go in a positioned box too: positioned boxes are drawn after (over) the others,
+    // so in the flow they would sit under the picture
+    let body = if picture != "" { id + 20 } else { id }
+    if picture != "" {
+        o.create(id + 20, "view")
+        for side in ["left", "top", "right", "bottom"] { o.style(id + 20, side, "0") }
+        o.style(id + 20, "position", "absolute")
+        o.style(id + 20, "padding", "20")
+        o.style(id + 20, "gap", "8")
+        o.style(id + 20, "justifyContent", "flex-end")
+        o.add(id, id + 20)
+    }
+    o.text(body, id + 3, title, color, size + 13.0, true)
+    if text != "" { o.text(body, id + 5, text, color, size + 1.0, false) }
+    if button == "" { return }
+    o.create(id + 7, "view")
+    o.style(id + 7, "alignSelf", "flex-start")
+    o.style(id + 7, "height", "38")
+    o.style(id + 7, "paddingLeft", "18")
+    o.style(id + 7, "paddingRight", "18")
+    o.style(id + 7, "marginTop", "6")
+    o.style(id + 7, "borderRadius", "19")
+    o.style(id + 7, "justifyContent", "center")
+    o.style(id + 7, "backgroundColor", accent)
+    o.prop(id + 7, "$$press", "1")
+    o.add(body, id + 7)
+    o.text(id + 7, id + 8, button, on_accent, 14.0, true)
+}
+
+// ---------------------------------------------------------------------------------------------- date range
+
+/// The start of a range "YYYY-MM-DD..YYYY-MM-DD" ("" none).
+pub fn range_start(r: str) -> str {
+    let at = r.find("..") ?? r.len()
+    r[0..at].trim().clone()
+}
+
+/// The end of a range ("" while only its start is picked).
+pub fn range_end(r: str) -> str {
+    let at = r.find("..") ?? r.len()
+    if at + 2 > r.len() { return "" }
+    r[at + 2..r.len()].trim().clone()
+}
+
+/// The range after picking `day`: a new start when none is open (or the day is before the start), else the end.
+pub fn range_pick(r: str, day: str) -> str {
+    let a = range_start(r)
+    let b = range_end(r)
+    if a == "" || b != "" || text_less(day, a) { return "${day}.." }
+    "${a}..${day}"
+}
+
+/// A month calendar picking a range (`value` "YYYY-MM-DD..YYYY-MM-DD"): its ends filled with the accent colour,
+/// the days between shaded. ‹ presses as id + 2, › as id + 6, day d as id + 100 + d * 4 (FormOps.calendar's
+/// parts; cell.date_of_part gives the day, cell.range_pick the new range).
+pub fn FormOps.date_range(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                          value: str, month: str, bg: str, color: str, muted: str, accent: str, on_accent: str, size: f32) {
+    let a = range_start(value)
+    let b = range_end(value)
+    let (yy, mm) = shown_month(month, a)
+    o.place(parent, id, "view", x, y, w, h)
+    if w < 0.0 { o.style(id, "width", "280") }
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "12")
+    o.style(id, "padding", "10")
+    o.style(id, "gap", "4")
+    o.create(id + 1, "view")
+    o.style(id + 1, "flexDirection", "row")
+    o.style(id + 1, "alignItems", "center")
+    o.style(id + 1, "height", "32")
+    o.add(id, id + 1)
+    o.page_arrow(id + 1, id + 2, id + 3, "cell:chevron-left", bg, color)
+    o.text(id + 1, id + 4, "${MONTHS[(mm - 1).to_u64()]} ${yy}", color, size, true)
+    o.style(id + 4, "flex", "1")
+    o.style(id + 4, "textAlign", "center")
+    o.page_arrow(id + 1, id + 6, id + 7, "cell:chevron-right", bg, color)
+    o.create(id + 8, "view")
+    o.style(id + 8, "flexDirection", "row")
+    o.add(id, id + 8)
+    for d in 0..7u64 {
+        o.text(id + 8, id + 20 + d * 2, WEEKDAYS[d], muted, size - 3.0, false)
+        o.style(id + 20 + d * 2, "flex", "1")
+        o.style(id + 20 + d * 2, "textAlign", "center")
+    }
+    let lead = weekday(yy, mm, 1)
+    let days = days_in_month(yy, mm)
+    let slot = 0i64
+    let wk = 0u64
+    let row = id + 40
+    let band = mix_colour(accent, bg, 0.3)
+    for i in 0..(lead + days).to_u64() {
+        if slot % 7 == 0 {
+            row = id + 40 + wk
+            wk = wk + 1
+            o.create(row, "view")
+            o.style(row, "flexDirection", "row")
+            o.style(row, "height", "32")
+            o.add(id, row)
+        }
+        if i.to_i64() < lead {
+            o.create(id + 60 + i, "view")
+            o.style(id + 60 + i, "flex", "1")
+            o.add(row, id + 60 + i)
+        } else {
+            let d = i.to_i64() - lead + 1
+            let k = id + 100 + d.to_u64() * 4
+            let ds = "${yy}-${two(mm)}-${two(d)}"
+            let end = ds == a || ds == b
+            let inside = a != "" && b != "" && text_less(a, ds) && text_less(ds, b)
+            o.create(k, "view")
+            o.style(k, "flex", "1")
+            o.style(k, "justifyContent", "center")
+            o.style(k, "alignItems", "center")
+            if end { o.style(k, "backgroundColor", accent); o.style(k, "borderRadius", "16") }
+            else if inside { o.style(k, "backgroundColor", band) }
+            o.prop(k, "$$press", "1")
+            o.add(row, k)
+            o.text(k, k + 1, "${d}", if end { on_accent } else { color }, size - 1.0, end)
+        }
+        slot = slot + 1
+    }
+    let rest = (7 - slot % 7) % 7
+    for j in 0..rest.to_u64() {
+        o.create(id + 70 + j, "view")
+        o.style(id + 70 + j, "flex", "1")
+        o.add(row, id + 70 + j)
+    }
+    // the range in words under the days
+    o.text(id, id + 90, if a == "" { "Pick the first day" } else if b == "" { "${a} – pick the last day" } else { "${a} – ${b}" },
+           muted, size - 2.0, false)
+    o.style(id + 90, "textAlign", "center")
+}
+
+// ---------------------------------------------------------------------------------------------- charts
+
+fn chart_rows(series: str) -> Vec<Vec<f64>> {
+    let rows = Vec.new<Vec<f64>>()
+    for line in series.split("\n") { if line.trim() != "" { rows.push(numbers(line)) } }
+    rows
+}
+
+fn FormOps.chart_labels(mut o: FormOps, parent: u64, id: u64, labels: str, muted: str, size: f32) {
+    o.create(id, "view")
+    o.style(id, "flexDirection", "row")
+    o.style(id, "justifyContent", "space-between")
+    o.add(parent, id)
+    let names = labels.split("\n")
+    for i in 0..x3_min(names.len(), 60) {
+        if names[i] != "" { o.text(id, id + 1 + i * 2, names[i], muted, size - 2.0, false) }
+    }
+}
+
+/// A legend: a dot and a name for each series (names one a line), from id (up to 8: id + 1 + i * 6).
+fn FormOps.chart_legend(mut o: FormOps, parent: u64, id: u64, names: str, colors: str, color: str, size: f32) {
+    if names == "" { return }
+    o.create(id, "view")
+    o.style(id, "flexDirection", "row")
+    o.style(id, "flexWrap", "wrap")
+    o.style(id, "gap", "12")
+    o.add(parent, id)
+    let ns = names.split("\n")
+    for i in 0..x3_min(ns.len(), 8) {
+        let k = id + 1 + i * 6
+        o.create(k, "view")
+        o.style(k, "flexDirection", "row")
+        o.style(k, "alignItems", "center")
+        o.style(k, "gap", "6")
+        o.add(id, k)
+        o.create(k + 1, "view")
+        o.style(k + 1, "width", "10")
+        o.style(k + 1, "height", "10")
+        o.style(k + 1, "borderRadius", "5")
+        o.style(k + 1, "backgroundColor", chart_colour(colors, i))
+        o.add(k, k + 1)
+        o.text(k, k + 2, ns[i], color, size - 1.0, false)
+    }
+}
+
+/// An area chart: like the line chart (`series` one a line), each series' area under its line filled (dense
+/// upright strokes in a soft opaque mix of its colour into `bg`, later series over earlier ones).
+pub fn FormOps.area_chart(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                          series: str, labels: str, colors: str, bg: str, grid: str, muted: str, size: f32) {
+    let rows = chart_rows(series)
+    let lo: f64 = 0.0
+    let hi: f64 = 0.0
+    for r in rows { for v in r { if v > hi { hi = v }; if v < lo { lo = v } } }
+    if hi == lo { hi = lo + 1.0 }
+    let paint = ""
+    for g in 0..5u64 {
+        let gy = 0.04 + 0.92 * g.to_f64() / 4.0
+        if paint != "" { paint.push("|") }
+        paint.push("${grid} 1 0,${p10k(gy)} 10000,${p10k(gy)}")
+    }
+    let base = 0.04 + 0.92 * (1.0 - (0.0 - lo) / (hi - lo))
+    let cols = if w > 0.0 { (w / 2.0).to_u64() + 2 } else { 300u64 }
+    for si in 0..rows.len() {
+        let r = rows[si]
+        if r.len() < 2 { continue }
+        let fill = mix_colour(chart_colour(colors, si), bg, 0.35)
+        let n = r.len()
+        for j in 0..cols {
+            let px = j.to_f64() / (cols - 1).to_f64()
+            let pos = px * (n - 1).to_f64()
+            let i0 = pos.to_u64()
+            let i1 = if i0 + 1 < n { i0 + 1 } else { i0 }
+            let t = pos - i0.to_f64()
+            let v = r[i0] * (1.0 - t) + r[i1] * t
+            let py = 0.04 + 0.92 * (1.0 - (v - lo) / (hi - lo))
+            paint.push("|${fill} 3 ${p10k(px)},${p10k(py)} ${p10k(px)},${p10k(base)}")
+        }
+    }
+    for si in 0..rows.len() {
+        let r = rows[si]
+        if r.len() < 2 { continue }
+        paint.push("|${chart_colour(colors, si)} 2.5")
+        for i in 0..r.len() {
+            let px = i.to_f64() / (r.len() - 1).to_f64()
+            let py = 0.04 + 0.92 * (1.0 - (r[i] - lo) / (hi - lo))
+            paint.push(" ${p10k(px)},${p10k(py)}")
+        }
+    }
+    o.place(parent, id, "view", x, y, w, h)
+    if h < 0.0 { o.style(id, "height", "180") }
+    o.style(id, "gap", "4")
+    o.create(id + 1, "plot")
+    o.style(id + 1, "flex", "1")
+    o.prop(id + 1, "$$paint", paint)
+    o.add(id, id + 1)
+    o.chart_labels(id, id + 10, labels, muted, size)
+}
+
+/// A scatter chart: `series` one a line, each "x,y x,y ..." points; dots (tiny strokes) in each series' colour
+/// over a light grid, a legend from `names` (one a line).
+pub fn FormOps.scatter_chart(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                             series: str, names: str, colors: str, grid: str, color: str, size: f32) {
+    let xs = Vec.new<Vec<f64>>()
+    let ys = Vec.new<Vec<f64>>()
+    let x0: f64 = 0.0
+    let x1: f64 = 0.0
+    let y0: f64 = 0.0
+    let y1: f64 = 0.0
+    let first = true
+    for line in series.split("\n") {
+        if line.trim() == "" { continue }
+        let px = Vec.new<f64>()
+        let py = Vec.new<f64>()
+        for pt in line.trim().split(" ") {
+            let xy = pt.split(",")
+            if xy.len() != 2 { continue }
+            let a = std.num.parse_f64(xy[0].trim()) ?? 0.0
+            let b = std.num.parse_f64(xy[1].trim()) ?? 0.0
+            if first { x0 = a; x1 = a; y0 = b; y1 = b; first = false }
+            if a < x0 { x0 = a }
+            if a > x1 { x1 = a }
+            if b < y0 { y0 = b }
+            if b > y1 { y1 = b }
+            px.push(a)
+            py.push(b)
+        }
+        xs.push(px)
+        ys.push(py)
+    }
+    if x1 == x0 { x1 = x0 + 1.0 }
+    if y1 == y0 { y1 = y0 + 1.0 }
+    let paint = ""
+    for g in 0..5u64 {
+        let gy = 0.04 + 0.92 * g.to_f64() / 4.0
+        if paint != "" { paint.push("|") }
+        paint.push("${grid} 1 0,${p10k(gy)} 10000,${p10k(gy)}")
+    }
+    for si in 0..xs.len() {
+        let c = chart_colour(colors, si)
+        for i in 0..xs[si].len() {
+            let px = 0.03 + 0.94 * (xs[si][i] - x0) / (x1 - x0)
+            let py = 0.04 + 0.92 * (1.0 - (ys[si][i] - y0) / (y1 - y0))
+            paint.push("|${c} 6 ${p10k(px - 0.007)},${p10k(py)} ${p10k(px + 0.007)},${p10k(py)}")
+        }
+    }
+    o.place(parent, id, "view", x, y, w, h)
+    if h < 0.0 { o.style(id, "height", "200") }
+    o.style(id, "gap", "6")
+    o.create(id + 1, "plot")
+    o.style(id + 1, "flex", "1")
+    o.prop(id + 1, "$$paint", paint)
+    o.add(id, id + 1)
+    o.chart_legend(id, id + 10, names, colors, color, size)
+}
+
+/// A pie chart: `values` (comma-separated) as filled slices (rings side by side from the middle out), with a
+/// legend (labels one a line) beside it.
+pub fn FormOps.pie_chart(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                         values: str, labels: str, colors: str, color: str, muted: str, size: f32) {
+    let vs = numbers(values)
+    let total: f64 = 0.0
+    for v in vs { total = total + v }
+    let d = if h > 0.0 { h } else { 140.0 }
+    let radius = 0.47
+    let rings = (d.to_f64() * radius / 2.0).to_u64() + 1
+    let paint = ""
+    let at: f64 = 0.0
+    for i in 0..vs.len() {
+        if total <= 0.0 { break }
+        let share = vs[i] / total
+        for ri in 0..rings {
+            let rad = radius * (ri.to_f64() + 0.5) / rings.to_f64()
+            // a point about every 3 pt along the ring
+            let steps = (share * 6.283185307 * rad * d.to_f64() / 3.0).to_u64() + 2
+            if paint != "" { paint.push("|") }
+            paint.push("${chart_colour(colors, i)} 3")
+            for k in 0..steps + 1 {
+                let a = (at + share * k.to_f64() / steps.to_f64()) * 6.283185307
+                paint.push(" ${p10k(0.5 + rad * sin_of(a))},${p10k(0.5 - rad * cos_of(a))}")
+            }
+        }
+        at = at + share
+    }
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "flexDirection", "row")
+    o.style(id, "alignItems", "center")
+    o.style(id, "gap", "16")
+    o.create(id + 1, "plot")
+    o.style(id + 1, "width", "${d}")
+    o.style(id + 1, "height", "${d}")
+    o.prop(id + 1, "$$paint", paint)
+    o.add(id, id + 1)
+    o.create(id + 2, "view")
+    o.style(id + 2, "gap", "6")
+    o.style(id + 2, "flex", "1")
+    o.add(id, id + 2)
+    let names = labels.split("\n")
+    for i in 0..x3_min(vs.len(), 60) {
+        let k = id + 10 + i * 10
+        o.create(k, "view")
+        o.style(k, "flexDirection", "row")
+        o.style(k, "alignItems", "center")
+        o.style(k, "gap", "8")
+        o.add(id + 2, k)
+        o.create(k + 1, "view")
+        o.style(k + 1, "width", "10")
+        o.style(k + 1, "height", "10")
+        o.style(k + 1, "borderRadius", "2")
+        o.style(k + 1, "backgroundColor", chart_colour(colors, i))
+        o.add(k, k + 1)
+        o.text(k, k + 2, if i < names.len() { names[i].clone() } else { "" }, color, size - 1.0, false)
+        o.style(k + 2, "flex", "1")
+        let pct = if total > 0.0 { (vs[i] / total * 100.0 + 0.5).to_i64() } else { 0 }
+        o.text(k, k + 4, "${pct}%", muted, size - 1.0, false)
+    }
+}
+
+/// Bars for several series: `series` one a line (comma-separated, one value per group), `labels` the groups
+/// (one a line), `names` the series (a legend, one a line). `stacked`: each group one bar of the series on top
+/// of each other; else the series side by side. Up to 8 series and 70 groups.
+pub fn FormOps.multi_bar_chart(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                               series: str, labels: str, names: str, stacked: bool, colors: str, color: str,
+                               muted: str, size: f32) {
+    let rows = chart_rows(series)
+    let ns = x3_min(rows.len(), 8)
+    let groups = 0u64
+    for s in 0..ns { if rows[s].len() > groups { groups = rows[s].len() } }
+    let ng = x3_min(groups, 70)
+    let top: f64 = 0.0
+    for g in 0..ng {
+        let sum: f64 = 0.0
+        for s in 0..ns {
+            let v = if g < rows[s].len() { rows[s][g] } else { 0.0 }
+            if stacked { sum = sum + v } else if v > sum { sum = v }
+        }
+        if sum > top { top = sum }
+    }
+    let hh = if h > 0.0 { h } else { 200.0 }
+    let room = (hh - (if names != "" { 64.0 } else { 40.0 })).to_f64()
+    let names_list = labels.split("\n")
+    o.place(parent, id, "view", x, y, w, h)
+    if h < 0.0 { o.style(id, "height", "200") }
+    o.style(id, "gap", "6")
+    o.create(id + 1, "view")
+    o.style(id + 1, "flex", "1")
+    o.style(id + 1, "flexDirection", "row")
+    o.style(id + 1, "alignItems", "flex-end")
+    o.style(id + 1, "gap", "8")
+    o.add(id, id + 1)
+    for g in 0..ng {
+        let k = id + 10 + g * 12
+        o.create(k, "view")
+        o.style(k, "flex", "1")
+        o.style(k, "alignItems", "center")
+        o.style(k, "gap", "4")
+        o.add(id + 1, k)
+        o.create(k + 1, "view")
+        o.style(k + 1, "width", if stacked { "70%" } else { "100%" })
+        o.style(k + 1, "flexDirection", if stacked { "column" } else { "row" })
+        if !stacked { o.style(k + 1, "alignItems", "flex-end"); o.style(k + 1, "gap", "2") }
+        o.add(k, k + 1)
+        for j in 0..ns {
+            // stacked: the first series at the bottom, so the bar is written top down
+            let s = if stacked { ns - 1 - j } else { j }
+            let v = if g < rows[s].len() { rows[s][g] } else { 0.0 }
+            let px = if top > 0.0 { v / top * room } else { 0.0 }
+            let b = k + 2 + s
+            o.create(b, "view")
+            if !stacked { o.style(b, "flex", "1") }
+            o.style(b, "height", "${px.to_f32() + (if stacked { 0.0 } else { 1.0 })}")
+            o.style(b, "backgroundColor", chart_colour(colors, s))
+            if !stacked { o.style(b, "borderRadius", "3") }
+            o.add(k + 1, b)
+        }
+        o.text(k, k + 10, if g < names_list.len() { names_list[g].clone() } else { "" }, muted, size - 2.0, false)
+    }
+    o.chart_legend(id, id + 900, names, colors, color, size)
+}
+
+/// A sparkline: one small line (`values` comma-separated) with a dot on the last value.
+pub fn FormOps.sparkline(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                         values: str, color: str) {
+    let vs = numbers(values)
+    let lo: f64 = 0.0
+    let hi: f64 = 0.0
+    for i in 0..vs.len() {
+        if i == 0 || vs[i] < lo { lo = vs[i] }
+        if i == 0 || vs[i] > hi { hi = vs[i] }
+    }
+    if hi == lo { hi = lo + 1.0 }
+    let paint = "${color} 2"
+    let lx: f64 = 0.0
+    let ly: f64 = 0.5
+    for i in 0..vs.len() {
+        lx = if vs.len() > 1 { 0.03 + 0.94 * i.to_f64() / (vs.len() - 1).to_f64() } else { 0.5 }
+        ly = 0.12 + 0.76 * (1.0 - (vs[i] - lo) / (hi - lo))
+        paint.push(" ${p10k(lx)},${p10k(ly)}")
+    }
+    if vs.len() > 0 { paint.push("|${color} 5 ${p10k(lx - 0.02)},${p10k(ly)} ${p10k(lx + 0.01)},${p10k(ly)}") }
+    o.place(parent, id, "plot", x, y, if w > 0.0 { w } else { 100.0 }, if h > 0.0 { h } else { 28.0 })
+    o.prop(id, "$$paint", paint)
+}
+
+// ---------------------------------------------------------------------------------------------- emoji picker
+
+const EMOJI_NAMES: [str; 7] = ["Smileys", "People", "Nature", "Food", "Travel", "Objects", "Symbols"]
+const EMOJI: [str; 7] = [
+    "😀 grinning|😃 smiley|😄 smile|😁 grin|😆 laughing|😅 sweat smile|🤣 rofl|😂 joy tears|🙂 slight smile|🙃 upside down|😉 wink|😊 blush|😇 innocent halo|🥰 smiling hearts|😍 heart eyes|🤩 star struck|😘 kiss|😋 yum|😛 tongue|😜 wink tongue|🤪 zany|🤑 money mouth|🤗 hug|🤭 hand over mouth|🤫 shush|🤔 thinking|🤐 zipper mouth|😐 neutral|😑 expressionless|😶 no mouth|😏 smirk|😒 unamused|🙄 eye roll|😬 grimace|😌 relieved|😔 pensive|😴 sleeping|😷 mask|🤒 sick thermometer|🤢 nauseated|🤧 sneeze|🥵 hot|🥶 cold|🤯 mind blown|🤠 cowboy|🥳 party|😎 cool sunglasses|🤓 nerd|😕 confused|😟 worried|😮 open mouth|😳 flushed|🥺 pleading|😢 cry|😭 sob|😱 scream|😡 angry rage|😈 devil|💀 skull|💩 poo|👻 ghost|👽 alien|🤖 robot",
+    "👋 wave hello|✋ raised hand|🖖 vulcan|👌 ok hand|✌️ victory peace|🤞 crossed fingers|🤟 love you|🤘 rock on|🤙 call me|👈 point left|👉 point right|👆 point up|👇 point down|👍 thumbs up yes|👎 thumbs down no|✊ fist|👊 punch|👏 clap|🙌 raised hands|🤝 handshake|🙏 pray thanks please|💪 muscle strong|👀 eyes look|🧠 brain|👶 baby|🧒 child|👩 woman|👨 man|🧓 older person|💃 dancer|🕺 dancing man|🏃 runner|🚶 walking",
+    "🐶 dog|🐱 cat|🐭 mouse|🐹 hamster|🐰 rabbit bunny|🦊 fox|🐻 bear|🐼 panda|🐨 koala|🐯 tiger|🦁 lion|🐮 cow|🐷 pig|🐸 frog|🐵 monkey|🐔 chicken|🐧 penguin|🐦 bird|🦆 duck|🦉 owl|🐴 horse|🦄 unicorn|🐝 bee|🦋 butterfly|🐢 turtle|🐍 snake|🐙 octopus|🐬 dolphin|🐳 whale|🐘 elephant|🌸 cherry blossom flower|🌻 sunflower|🌲 tree|🌵 cactus|🍀 clover luck|🍁 maple leaf",
+    "🍎 apple|🍐 pear|🍊 orange|🍋 lemon|🍌 banana|🍉 watermelon|🍇 grapes|🍓 strawberry|🍒 cherries|🍑 peach|🥭 mango|🍍 pineapple|🥥 coconut|🥝 kiwi|🍅 tomato|🥑 avocado|🥕 carrot|🌽 corn|🌶️ hot pepper chili|🥔 potato|🍞 bread|🧀 cheese|🥚 egg|🍳 cooking|🥞 pancakes|🍔 burger|🍟 fries|🍕 pizza|🌮 taco|🍣 sushi|🍜 noodles ramen|🍛 curry rice|🍩 doughnut|🍪 cookie|🎂 birthday cake|🍫 chocolate|🍦 ice cream|☕ coffee|🍵 tea|🍺 beer",
+    "🚗 car|🚕 taxi|🚌 bus|🚑 ambulance|🚒 fire engine|🚓 police car|🚚 truck|🚲 bicycle bike|🛵 scooter|🚂 train|✈️ airplane plane|🚀 rocket|🚁 helicopter|⛵ sailboat|🚢 ship|🏠 house home|🏢 office building|🏥 hospital|🏫 school|🗽 statue of liberty|🏖️ beach|🏔️ mountain|🌋 volcano|🌍 globe earth world|🌙 moon night|☀️ sun|⭐ star|🌈 rainbow|☔ umbrella rain|⚡ lightning|❄️ snowflake|🔥 fire",
+    "⚽ soccer football|🏀 basketball|🏈 american football|⚾ baseball|🎾 tennis|🏏 cricket|🎮 video game|🎲 dice|🎯 target dart|🎸 guitar|🎹 piano|🎧 headphones|🎤 microphone|🎬 movie clapper|📷 camera|📱 phone mobile|💻 laptop|⌨️ keyboard|🖨️ printer|💡 light bulb idea|🔋 battery|📦 package box|✉️ envelope mail|📅 calendar date|📌 pin|📎 paperclip|✂️ scissors|🔒 lock|🔑 key|🔨 hammer|🔧 wrench|⚙️ gear settings|💰 money bag|💳 credit card|🎁 gift present|🎈 balloon|🎉 party popper tada",
+    "❤️ red heart love|🧡 orange heart|💛 yellow heart|💚 green heart|💙 blue heart|💜 purple heart|🖤 black heart|💔 broken heart|💯 hundred|✅ check done|❌ cross no|❓ question|❗ exclamation|⚠️ warning|🚫 prohibited|♻️ recycle|✨ sparkles|💤 zzz sleep|💬 speech bubble|🔔 bell|🎵 music note|➕ plus|➖ minus|➗ divide|🔴 red circle|🟢 green circle|🔵 blue circle|⬆️ up arrow|⬇️ down arrow|➡️ right arrow|⬅️ left arrow|🔄 repeat|🆕 new|🆗 ok|🏁 chequered flag"]
+
+/// Every built-in emoji as "emoji name", in category order (an emoji's index in it is its number).
+pub fn emoji_table() -> Vec<str> {
+    let out = Vec.new<str>()
+    for c in 0..7u64 { for e in EMOJI[c].split("|") { out.push(e.clone()) } }
+    out
+}
+
+/// The first emoji number of category `c` (0 .. 6), and of the next one.
+pub fn emoji_range(c: u64) -> (u64, u64) {
+    let from = 0u64
+    for i in 0..7u64 {
+        let n = EMOJI[i].split("|").len()
+        if i == c { return (from, from + n) }
+        from = from + n
+    }
+    (from, from)
+}
+
+/// Emoji number `g` itself ("" past the end).
+pub fn emoji_at(g: u64) -> str {
+    let t = emoji_table()
+    if g >= t.len() { return "" }
+    let e = t[g]
+    let sp = e.find(" ") ?? e.len()
+    e[0..sp].clone()
+}
+
+/// An emoji picker: category tabs (tab c presses as id + 10 + c * 4), a search field (edits: id + 51, the
+/// query), and the emoji of the chosen `category`, or those whose names contain `query` (up to 60): emoji g
+/// (its number) presses as id + 100 + g * 3.
+pub fn FormOps.emoji_picker(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                            category: i64, query: str, bg: str, field: str, accent: str, color: str, muted: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "12")
+    o.style(id, "padding", "8")
+    o.style(id, "gap", "8")
+    o.create(id + 1, "view")
+    o.style(id + 1, "flexDirection", "row")
+    o.style(id + 1, "gap", "2")
+    o.add(id, id + 1)
+    for c in 0..7u64 {
+        let k = id + 10 + c * 4
+        let on = query == "" && c.to_i64() == category
+        o.create(k, "view")
+        o.style(k, "flex", "1")
+        o.style(k, "height", "34")
+        o.style(k, "borderRadius", "8")
+        o.style(k, "justifyContent", "center")
+        o.style(k, "alignItems", "center")
+        if on { o.style(k, "backgroundColor", field) }
+        o.prop(k, "$$press", "1")
+        o.add(id + 1, k)
+        let e = EMOJI[c]
+        let sp = e.find(" ") ?? e.len()
+        o.text(k, k + 1, e[0..sp].clone(), color, 18.0, false)
+    }
+    o.search(id, id + 50, FLOW, FLOW, -1.0, 34.0, query, "Search emoji", field, color, muted, size)
+    o.text(id, id + 58, if query != "" { "Results" } else if category >= 0 && category < 7 { EMOJI_NAMES[category.to_u64()] } else { "" },
+           muted, size - 2.0, true)
+    let grid = id + 60
+    o.create(grid, "scroll")
+    if h >= 0.0 { o.style(grid, "flex", "1") } else { o.style(grid, "height", "220") }
+    o.line("y\t${grid}\tc\tflexDirection\trow")
+    o.line("y\t${grid}\tc\tflexWrap\twrap")
+    o.line("y\t${grid}\tc\tgap\t2")
+    o.add(id, grid)
+    let table = emoji_table()
+    let (from, to) = emoji_range(if category < 0 { 0 } else { category.to_u64() })
+    let ql = query.lower()
+    let q = ql.trim().clone()
+    let shown = 0u64
+    for g in 0..table.len() {
+        if q == "" && (g < from || g >= to) { continue }
+        let e = table[g]
+        let sp = e.find(" ") ?? e.len()
+        if q != "" && !e[sp..e.len()].contains(q) { continue }
+        if shown >= 60 { break }
+        shown = shown + 1
+        let k = id + 100 + g * 3
+        o.create(k, "view")
+        o.style(k, "width", "40")
+        o.style(k, "height", "40")
+        o.style(k, "borderRadius", "8")
+        o.style(k, "justifyContent", "center")
+        o.style(k, "alignItems", "center")
+        o.prop(k, "$$press", "1")
+        o.add(grid, k)
+        o.text(k, k + 1, e[0..sp].clone(), color, 24.0, false)
+    }
+    if shown == 0 { o.text(grid, id + 62, "No emoji match", muted, size, false) }
+}
+
+// ---------------------------------------------------------------------------------------------- window pieces
+
+/// A window's title bar: the app's icon ("cell:icon", "" none), the title, and − ☐ × (presses: id + 10, id + 20,
+/// id + 30).
+pub fn FormOps.title_bar(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                         icon: str, title: str, bg: str, color: str, muted: str, size: f32) {
+    let hh = if h > 0.0 { h } else { 38.0 }
+    o.place(parent, id, "view", x, y, w, h)
+    if h < 0.0 { o.style(id, "height", "38") }
+    o.style(id, "flexDirection", "row")
+    o.style(id, "alignItems", "center")
+    o.style(id, "gap", "8")
+    o.style(id, "paddingLeft", "10")
+    o.style(id, "backgroundColor", bg)
+    if icon != "" { o.icon(id, id + 1, icon, 16.0, color) }
+    o.text(id, id + 2, title, color, size, true)
+    o.style(id + 2, "flex", "1")
+    let icons = ["cell:minus", "cell:maximize", "cell:close"]
+    for i in 0..3u64 {
+        let k = id + 10 + i * 10
+        o.create(k, "view")
+        o.style(k, "width", "44")
+        o.style(k, "height", "${hh}")
+        o.style(k, "justifyContent", "center")
+        o.style(k, "alignItems", "center")
+        o.prop(k, "$$press", "1")
+        o.add(id, k)
+        o.icon(k, k + 1, icons[i], 14.0, muted)
+    }
+}
+
+/// A menu line's text: without its indent, its "~" (disabled) and its "\tshortcut".
+pub fn menu_label(line: str) -> str {
+    let t = line.trim()
+    let tab = t.find("\t") ?? t.len()
+    let s = t[0..tab].trim()
+    if s.starts_with("~") { s[1..s.len()].clone() } else { s.clone() }
+}
+
+/// A menu line's shortcut ("Save\tCtrl+S" -> "Ctrl+S").
+pub fn menu_shortcut(line: str) -> str {
+    let t = line.trim()
+    let tab = t.find("\t") ?? t.len()
+    if tab >= t.len() { "" } else { t[tab + 1..t.len()].trim().clone() }
+}
+
+fn menu_lines(menus: str) -> Vec<str> { menus.replace("\r", "").split("\n") }
+
+/// Whether menu line `i` opens a sub-menu (the next line is deeper).
+pub fn menu_has_sub(menus: str, i: u64) -> bool {
+    let ls = menu_lines(menus)
+    i + 1 < ls.len() && depth_of(ls[i + 1]) > depth_of(ls[i])
+}
+
+/// A menu line's path: its label after those of the lines it is under ("File/Recent/notes.txt").
+pub fn menu_path(menus: str, i: u64) -> str {
+    let ls = menu_lines(menus)
+    if i >= ls.len() { return "" }
+    let path = menu_label(ls[i])
+    let d = depth_of(ls[i])
+    let j = i
+    while j > 0 && d > 0 {
+        j = j - 1
+        if depth_of(ls[j]) < d {
+            d = depth_of(ls[j])
+            path = "${menu_label(ls[j])}/${path}"
+        }
+    }
+    path
+}
+
+fn menu_disabled(line: str) -> bool { line.trim().starts_with("~") }
+
+/// The menu panel of the lines under line `head` (or, with head = -1, the lines at `depth` 0 from the top):
+/// separators ("-"), disabled ("~Text"), "Text\tShortcut", sub-menus (a chevron). Line ln presses as
+/// id + 100 + ln * 8. Placed at (x, y) on the form; returns its width.
+fn FormOps.menu_panel(mut o: FormOps, id: u64, panel: u64, x: f32, y: f32, menus: str, head: i64,
+                      bg: str, line: str, color: str, muted: str, accent: str, size: f32) -> f32 {
+    let ls = menu_lines(menus)
+    let from = if head < 0 { 0u64 } else { head.to_u64() + 1 }
+    let d = if head < 0 { 0u64 } else { depth_of(ls[head.to_u64()]) + 1 }
+    let rows = Vec.new<u64>()
+    let widest: f32 = 120.0
+    let tall: f32 = 8.0
+    for i in from..x3_min(ls.len(), 110) {
+        let di = depth_of(ls[i])
+        if head >= 0 && di < d { break }
+        if di != d { continue }
+        rows.push(i)
+        let t = ls[i].trim()
+        tall = tall + if t == "-" { 9.0 } else { 32.0 }
+        let wi = (menu_label(ls[i]).len() + menu_shortcut(ls[i]).len()).to_f32() * size * 0.62 + 70.0
+        if wi > widest { widest = wi }
+    }
+    o.place(1, panel, "view", x, y, widest, tall)
+    o.style(panel, "backgroundColor", bg)
+    o.style(panel, "borderRadius", "8")
+    o.style(panel, "borderWidth", "1")
+    o.style(panel, "borderColor", line)
+    o.style(panel, "padding", "4")
+    o.style(panel, "boxShadow", "0 4px 18px rgba(0,0,0,0.35)")
+    for i in rows {
+        let k = id + 100 + i * 8
+        let t = ls[i].trim()
+        if t == "-" {
+            o.create(k, "view")
+            o.style(k, "height", "1")
+            o.style(k, "marginTop", "4")
+            o.style(k, "marginBottom", "4")
+            o.style(k, "backgroundColor", line)
+            o.add(panel, k)
+            continue
+        }
+        let off = menu_disabled(ls[i])
+        o.create(k, "view")
+        o.style(k, "height", "32")
+        o.style(k, "flexDirection", "row")
+        o.style(k, "alignItems", "center")
+        o.style(k, "gap", "10")
+        o.style(k, "paddingLeft", "10")
+        o.style(k, "paddingRight", "8")
+        o.style(k, "borderRadius", "6")
+        if !off { o.prop(k, "$$press", "1") }
+        o.add(panel, k)
+        o.text(k, k + 1, menu_label(ls[i]), if off { muted } else { color }, size, false)
+        o.style(k + 1, "flex", "1")
+        let sc = menu_shortcut(ls[i])
+        if sc != "" { o.text(k, k + 3, sc, muted, size - 1.0, false) }
+        if i + 1 < ls.len() && depth_of(ls[i + 1]) > depth_of(ls[i]) { o.icon(k, k + 5, "cell:chevron-right", 14.0, muted) }
+    }
+    widest
+}
+
+/// The row (from 0, separators count as 9 / 32 of a row) of line ln in its panel: (its top inside the panel).
+fn menu_row_top(menus: str, ln: u64) -> f32 {
+    let ls = menu_lines(menus)
+    let d = depth_of(ls[ln])
+    let top: f32 = 4.0
+    let i = ln
+    while i > 0 {
+        i = i - 1
+        let di = depth_of(ls[i])
+        if di < d { break }
+        if di == d { top = top + if ls[i].trim() == "-" { 9.0 } else { 32.0 } }
+    }
+    top
+}
+
+/// The width of a menu-bar title (its titles are as wide as this, so the menus open under them).
+pub fn menubar_item_w(title: str, size: f32) -> f32 { title.len().to_f32() * size * 0.62 + 22.0 }
+
+/// A menu bar: the top-level lines of `menus` (lines without indent) side by side; a menu's items are the lines
+/// under it, indented two spaces, sub-menu items four ("-" separator, "~Text" disabled, "Text\tCtrl+S" with
+/// its shortcut). Menu i presses as id + 10 + i * 4; the `open` one (-1 none) is lit. Its items are drawn by
+/// FormOps.menu_bar_drop (after everything else: they float over the form).
+pub fn FormOps.menu_bar(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                        menus: str, open: i64, bg: str, color: str, accent: str, size: f32) {
+    let hh = if h > 0.0 { h } else { 34.0 }
+    o.place(parent, id, "view", x, y, w, h)
+    if h < 0.0 { o.style(id, "height", "34") }
+    o.style(id, "flexDirection", "row")
+    o.style(id, "alignItems", "center")
+    o.style(id, "paddingLeft", "4")
+    o.style(id, "backgroundColor", bg)
+    let ls = menu_lines(menus)
+    let n = 0u64
+    for i in 0..x3_min(ls.len(), 110) {
+        if depth_of(ls[i]) != 0 || ls[i].trim() == "" { continue }
+        if n >= 10 { break }
+        let k = id + 10 + n * 4
+        let on = n.to_i64() == open
+        o.create(k, "view")
+        o.style(k, "width", "${menubar_item_w(menu_label(ls[i]), size)}")
+        o.style(k, "height", "${hh - 6.0}")
+        o.style(k, "borderRadius", "6")
+        o.style(k, "justifyContent", "center")
+        o.style(k, "alignItems", "center")
+        if on { o.style(k, "backgroundColor", accent) }
+        o.prop(k, "$$press", "1")
+        o.add(id, k)
+        o.text(k, k + 1, menu_label(ls[i]), color, size, false)
+        n = n + 1
+    }
+}
+
+/// The open menu of a menu bar (block `id`, its left at `bar_x` and its bottom at `bar_y` on the form): a clear
+/// layer over the whole form that presses as id + 51 (close), the menu's items (line L presses as
+/// id + 100 + L * 8) and the open sub-menu `sub` (its line, -1 none).
+pub fn FormOps.menu_bar_drop(mut o: FormOps, id: u64, bar_x: f32, bar_y: f32, menus: str, open: i64, sub: i64,
+                             bg: str, line: str, color: str, muted: str, accent: str, size: f32) {
+    if open < 0 { return }
+    let ls = menu_lines(menus)
+    let n = 0i64
+    let at_x: f32 = 4.0
+    let head: i64 = -1
+    for i in 0..x3_min(ls.len(), 110) {
+        if depth_of(ls[i]) != 0 || ls[i].trim() == "" { continue }
+        if n == open { head = i.to_i64(); break }
+        at_x = at_x + menubar_item_w(menu_label(ls[i]), size)
+        n = n + 1
+    }
+    if head < 0 { return }
+    o.create(id + 51, "view")
+    for side in ["left", "top", "right", "bottom"] { o.style(id + 51, side, "0") }
+    o.style(id + 51, "position", "absolute")
+    o.prop(id + 51, "$$press", "1")
+    o.add(1, id + 51)
+    let px = bar_x + at_x
+    let pw = o.menu_panel(id, id + 50, px, bar_y, menus, head, bg, line, color, muted, accent, size)
+    if sub >= 0 && sub.to_u64() < ls.len() {
+        let _ = o.menu_panel(id, id + 52, px + pw - 6.0, bar_y + menu_row_top(menus, sub.to_u64()) - 4.0, menus, sub,
+                             bg, line, color, muted, accent, size)
+    }
+}
+
+/// What a press on menu-bar part `part` does: (the open menu, the open sub-menu line, the line chosen); -1 for
+/// none. A sub-menu's line opens it, a disabled one does nothing.
+pub fn menubar_press(menus: str, open: i64, sub: i64, part: u64) -> (i64, i64, i64) {
+    if part >= 10 && part < 50 {
+        let i = ((part - 10) / 4).to_i64()
+        return if i == open { (-1, -1, -1) } else { (i, -1, -1) }
+    }
+    if part == 51 { return (-1, -1, -1) }
+    if part >= 100 {
+        let ln = (part - 100) / 8
+        let ls = menu_lines(menus)
+        if ln >= ls.len() || menu_disabled(ls[ln]) { return (open, sub, -1) }
+        if menu_has_sub(menus, ln) {
+            // a line of the top menu opens its sub-menu (a second press closes it)
+            return (open, if sub == ln.to_i64() { -1 } else { ln.to_i64() }, -1)
+        }
+        return (-1, -1, ln.to_i64())
+    }
+    (open, sub, -1)
+}
+
+/// A context menu at (x, y) on the form while `open`: `items` one a line (the menu bar's item syntax, sub-menus
+/// two spaces in). Line ln presses as id + 100 + ln * 8; a press outside as id + 51. `sub`: an open sub-menu's
+/// line (-1 none). It stays inside `screen_w` x `screen_h`.
+pub fn FormOps.context_menu(mut o: FormOps, id: u64, open: bool, x: f32, y: f32, items: str, sub: i64,
+                            screen_w: f32, screen_h: f32, bg: str, line: str, color: str, muted: str, accent: str, size: f32) {
+    if !open { return }
+    o.create(id + 51, "view")
+    for side in ["left", "top", "right", "bottom"] { o.style(id + 51, side, "0") }
+    o.style(id + 51, "position", "absolute")
+    o.prop(id + 51, "$$press", "1")
+    o.add(1, id + 51)
+    // measure first (a panel drawn into a scratch list), then place it where it fits
+    let scratch = FormOps {}
+    let pw = scratch.menu_panel(id, id + 50, 0.0, 0.0, items, -1, bg, line, color, muted, accent, size)
+    let ls = menu_lines(items)
+    let ph: f32 = 8.0
+    for l in ls { if depth_of(l) == 0 { ph = ph + if l.trim() == "-" { 9.0 } else { 32.0 } } }
+    let px = if x + pw > screen_w - 4.0 { if screen_w - pw - 4.0 > 0.0 { screen_w - pw - 4.0 } else { 0.0 } } else { x }
+    let py = if y + ph > screen_h - 4.0 { if y - ph > 0.0 { y - ph } else { 0.0 } } else { y }
+    let _ = o.menu_panel(id, id + 50, px, py, items, -1, bg, line, color, muted, accent, size)
+    if sub >= 0 && sub.to_u64() < ls.len() {
+        let sx = if px + pw * 2.0 - 6.0 > screen_w { px - pw + 6.0 } else { px + pw - 6.0 }
+        let _ = o.menu_panel(id, id + 52, sx, py + menu_row_top(items, sub.to_u64()) - 4.0, items, sub,
+                             bg, line, color, muted, accent, size)
+    }
+}
+
+/// What a press on context-menu part `part` does: (still open, the open sub-menu line, the line chosen: -1 none,
+/// -2 when a press outside closed it).
+pub fn context_press(items: str, sub: i64, part: u64) -> (bool, i64, i64) {
+    if part == 51 { return (false, -1, -2) }
+    if part >= 100 {
+        let ln = (part - 100) / 8
+        let ls = menu_lines(items)
+        if ln >= ls.len() || menu_disabled(ls[ln]) { return (true, sub, -1) }
+        if menu_has_sub(items, ln) { return (true, if sub == ln.to_i64() { -1 } else { ln.to_i64() }, -1) }
+        return (false, -1, ln.to_i64())
+    }
+    (true, sub, -1)
+}
+
+/// A split button: the main part (presses as id + 1) and ▾ (id + 5) that opens `items` (one a line) under it;
+/// item i presses as id + 10 + i * 10. With a designer position the list floats over the form.
+pub fn FormOps.split_button(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                            caption: str, items: str, open: bool, bg: str, line: str, color: str, size: f32) {
+    let hh = if h > 0.0 { h } else { 36.0 }
+    o.place(parent, id, "view", x, y, w, h)
+    if h < 0.0 { o.style(id, "height", "36") }
+    o.style(id, "flexDirection", "row")
+    o.style(id, "alignItems", "center")
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "8")
+    o.create(id + 1, "view")
+    o.style(id + 1, "height", "${hh}")
+    o.style(id + 1, "paddingLeft", "16")
+    o.style(id + 1, "paddingRight", "12")
+    o.style(id + 1, "justifyContent", "center")
+    o.style(id + 1, "alignItems", "center")
+    if w > 0.0 { o.style(id + 1, "flex", "1") }
+    o.prop(id + 1, "$$press", "1")
+    o.add(id, id + 1)
+    o.text(id + 1, id + 2, caption, color, size, false)
+    o.create(id + 4, "view")
+    o.style(id + 4, "width", "1")
+    o.style(id + 4, "height", "${hh * 0.6}")
+    o.style(id + 4, "backgroundColor", line)
+    o.add(id, id + 4)
+    o.create(id + 5, "view")
+    o.style(id + 5, "width", "34")
+    o.style(id + 5, "height", "${hh}")
+    o.style(id + 5, "justifyContent", "center")
+    o.style(id + 5, "alignItems", "center")
+    o.prop(id + 5, "$$press", "1")
+    o.add(id, id + 5)
+    o.icon(id + 5, id + 6, if open { "cell:chevron-up" } else { "cell:chevron-down" }, 14.0, color)
+    if !open { return }
+    let parts = items.split("\n")
+    let lw = if w > 180.0 { w } else { 180.0 }
+    let lh = 8.0 + 32.0 * parts.len().to_f32()
+    let list = id + 7
+    if x >= 0.0 { o.place(1, list, "view", x, y + hh + 4.0, lw, lh) } else { o.drop_under(id, list, hh + 4.0, lw, lh, false) }
+    o.style(list, "backgroundColor", bg)
+    o.style(list, "borderRadius", "8")
+    o.style(list, "borderWidth", "1")
+    o.style(list, "borderColor", line)
+    o.style(list, "padding", "4")
+    for i in 0..x3_min(parts.len(), 98) {
+        let k = id + 10 + i * 10
+        o.create(k, "view")
+        o.style(k, "height", "32")
+        o.style(k, "justifyContent", "center")
+        o.style(k, "paddingLeft", "10")
+        o.style(k, "borderRadius", "6")
+        o.prop(k, "$$press", "1")
+        o.add(list, k)
+        o.text(k, k + 1, item_text(parts[i]), color, size, false)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- inputs and feedback
+
+/// A check box with three states (0 off, 1 on, 2 mixed: a filled box with −), drawn from views; the row presses
+/// as id (and its box as id + 1). cell.check3_next gives the state after a press.
+pub fn FormOps.check3(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                      caption: str, state: i64, accent: str, border: str, color: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "flexDirection", "row")
+    o.style(id, "alignItems", "center")
+    o.style(id, "gap", "10")
+    o.prop(id, "$$press", "1")
+    o.tick_box(id, id + 1, state, accent, border)
+    o.text(id, id + 3, caption, color, size, false)
+}
+
+/// The state after pressing a tri-state check box: mixed and off turn on, on turns off.
+pub fn check3_next(state: i64) -> i64 { if state == 1 { 0 } else { 1 } }
+
+/// A busy bar (an indeterminate progress bar): a segment that moves along the track as `phase` grows (one
+/// step a tick: the app counts ticks from Ui.every(60) or so; 40 steps go across).
+pub fn FormOps.busy_bar(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                        phase: i64, color: str, track: str) {
+    let hh = if h > 0.0 { h } else { 6.0 }
+    o.place(parent, id, "view", x, y, w, h)
+    if h < 0.0 { o.style(id, "height", "6") }
+    o.style(id, "flexDirection", "row")
+    o.style(id, "backgroundColor", track)
+    o.style(id, "borderRadius", "${hh / 2.0}")
+    let p = ((phase % 40) + 40) % 40
+    // the segment's start runs from -0.3 to 1.0 of the track; it is 0.3 long, cut at the ends
+    let a = p.to_f32() / 39.0 * 1.3 - 0.3
+    let from = if a < 0.0 { 0.0 } else { a }
+    let to = if a + 0.3 > 1.0 { 1.0 } else { a + 0.3 }
+    let parts = [from, to - from, 1.0 - to]
+    for i in 0..3u64 {
+        o.create(id + 1 + i, "view")
+        o.style(id + 1 + i, "flex", "${parts[i] * 100.0}")
+        if i == 1 { o.style(id + 1 + i, "backgroundColor", color); o.style(id + 1 + i, "borderRadius", "${hh / 2.0}") }
+        o.add(id, id + 1 + i)
+    }
+}
+
+fn show_amount(v: f32, lo: f32, hi: f32) -> str {
+    if hi - lo >= 10.0 { "${(v + 0.5).to_i64()}" } else { show_value((v * 100.0 + 0.5).to_i64().to_f64() / 100.0) }
+}
+
+/// A range from `lo` to `hi` inside `min` .. `max`: two sliders, From and To (the core's slider element has one
+/// thumb, and two stacked sliders would fight over the touches). Moves report (id + 11, value) for From and
+/// (id + 21, value) for To.
+pub fn FormOps.range_slider(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                            lo: f32, hi: f32, min: f32, max: f32, accent: str, color: str, muted: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "gap", "2")
+    o.create(id + 1, "view")
+    o.style(id + 1, "flexDirection", "row")
+    o.add(id, id + 1)
+    o.text(id + 1, id + 2, "${show_amount(lo, min, max)} – ${show_amount(hi, min, max)}", color, size, true)
+    for i in 0..2u64 {
+        let k = id + 10 + i * 10
+        o.create(k, "view")
+        o.style(k, "flexDirection", "row")
+        o.style(k, "alignItems", "center")
+        o.style(k, "gap", "8")
+        o.style(k, "height", "32")
+        o.add(id, k)
+        o.text(k, k + 4, if i == 0 { "From" } else { "To" }, muted, size - 1.0, false)
+        o.style(k + 4, "width", "40")
+        o.create(k + 1, "slider")
+        o.style(k + 1, "flex", "1")
+        o.prop(k + 1, "value", "${if i == 0 { lo } else { hi }}")
+        o.prop(k + 1, "min", "${min}")
+        o.prop(k + 1, "max", "${max}")
+        o.prop(k + 1, "$$edit", "1")
+        o.style(k + 1, "tintColor", accent)
+        o.add(k, k + 1)
+    }
+}
+
+/// The low end of a range "lo..hi" (0 when it is not one).
+pub fn range_lo(r: str) -> f32 { (std.num.parse_f64(range_start(r)) ?? 0.0).to_f32() }
+/// The high end of a range "lo..hi".
+pub fn range_hi(r: str) -> f32 { (std.num.parse_f64(range_end(r)) ?? 0.0).to_f32() }
+
+/// The range after slider part `part` (11 From, 21 To) moved to `v`; the ends never cross.
+pub fn range_move(lo: f32, hi: f32, part: u64, v: f32) -> str {
+    if part == 11 { return "${if v > hi { hi } else { v }}..${hi}" }
+    "${lo}..${if v < lo { lo } else { v }}"
+}
+
+/// The colour of a status kind: "info", "success", "warning", "error", else grey ("neutral").
+pub fn status_colour(kind: str) -> str {
+    if kind == "info" || kind == "success" || kind == "warning" || kind == "error" { alert_colour(kind) } else { "#8e8e93" }
+}
+
+/// A status badge: `kind`'s colour ("info", "success", "warning", "error", "neutral") as `variant`: "solid"
+/// (filled), "soft" (tinted), "outline" (a ring) or "dot" (a dot before the text).
+pub fn FormOps.status_badge(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                            text: str, kind: str, variant: str, color: str) {
+    let c = status_colour(kind)
+    o.place(parent, id, "view", x, y, w, h)
+    if h < 0.0 { o.style(id, "height", "22") }
+    o.style(id, "flexDirection", "row")
+    o.style(id, "alignItems", "center")
+    o.style(id, "justifyContent", "center")
+    o.style(id, "gap", "6")
+    o.style(id, "paddingLeft", "9")
+    o.style(id, "paddingRight", "9")
+    o.style(id, "borderRadius", "11")
+    if variant == "solid" { o.style(id, "backgroundColor", c) }
+    else if variant == "outline" { o.style(id, "borderWidth", "1"); o.style(id, "borderColor", c) }
+    else if variant == "dot" { o.style(id, "borderWidth", "1"); o.style(id, "borderColor", "#48484a") }
+    else { o.style(id, "backgroundColor", "${c}33") }
+    if variant == "dot" {
+        o.create(id + 3, "view")
+        o.style(id + 3, "width", "8")
+        o.style(id + 3, "height", "8")
+        o.style(id + 3, "borderRadius", "4")
+        o.style(id + 3, "backgroundColor", c)
+        o.add(id, id + 3)
+    }
+    o.text(id, id + 1, text, if variant == "solid" { "#ffffff" } else if variant == "dot" { color } else { c }, 12.0, true)
+}
+
+/// `tags` (one a line) with `text` added (its commas and spaces at the ends dropped; nothing when it is empty or
+/// already there).
+pub fn tag_add(tags: str, text: str) -> str {
+    let tx = text.replace(",", " ")
+    let t = tx.trim().clone()
+    if t == "" { return tags.clone() }
+    for x in tags.split("\n") { if x == t { return tags.clone() } }
+    if tags == "" { t } else { "${tags}\n${t}" }
+}
+
+/// `tags` without tag i.
+pub fn tag_remove(tags: str, i: u64) -> str {
+    let out = ""
+    let parts = tags.split("\n")
+    for j in 0..parts.len() {
+        if j == i || parts[j] == "" { continue }
+        if out != "" { out.push("\n") }
+        out.push(parts[j])
+    }
+    out
+}
+
+/// A tag field: the tags (one a line) as chips with × (chip i's × presses as id + 103 + i * 6), then a field
+/// for a new one (edits: id + 3, text) and + (presses as id + 5) to add it.
+pub fn FormOps.tag_input(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                         tags: str, draft: str, placeholder: str, bg: str, chip_bg: str, color: str, muted: str,
+                         accent: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "10")
+    o.style(id, "padding", "6")
+    o.style(id, "gap", "6")
+    o.create(id + 1, "view")
+    o.style(id + 1, "flexDirection", "row")
+    o.style(id + 1, "flexWrap", "wrap")
+    o.style(id + 1, "gap", "6")
+    o.add(id, id + 1)
+    let parts = if tags == "" { Vec.new<str>() } else { tags.split("\n") }
+    for i in 0..x3_min(parts.len(), 140) {
+        let k = id + 100 + i * 6
+        o.create(k, "view")
+        o.style(k, "flexDirection", "row")
+        o.style(k, "alignItems", "center")
+        o.style(k, "height", "28")
+        o.style(k, "paddingLeft", "10")
+        o.style(k, "paddingRight", "2")
+        o.style(k, "gap", "2")
+        o.style(k, "borderRadius", "14")
+        o.style(k, "backgroundColor", chip_bg)
+        o.add(id + 1, k)
+        o.text(k, k + 1, parts[i], color, size, false)
+        o.create(k + 3, "view")
+        o.style(k + 3, "width", "24")
+        o.style(k + 3, "height", "24")
+        o.style(k + 3, "justifyContent", "center")
+        o.style(k + 3, "alignItems", "center")
+        o.prop(k + 3, "$$press", "1")
+        o.add(k, k + 3)
+        o.icon(k + 3, k + 4, "cell:close", 12.0, muted)
+    }
+    o.create(id + 2, "view")
+    o.style(id + 2, "flexDirection", "row")
+    o.style(id + 2, "alignItems", "center")
+    o.style(id + 2, "gap", "6")
+    o.add(id, id + 2)
+    o.create(id + 3, "input")
+    o.field_box(id + 3, 32.0, size)
+    o.style(id + 3, "flex", "1")
+    o.style(id + 3, "color", color)
+    o.style(id + 3, "fontSize", "${size}")
+    o.style(id + 3, "paddingLeft", "6")
+    o.prop(id + 3, "value", draft)
+    o.prop(id + 3, "placeholder", placeholder)
+    o.prop(id + 3, "$$edit", "1")
+    o.add(id + 2, id + 3)
+    o.create(id + 5, "view")
+    o.style(id + 5, "width", "32")
+    o.style(id + 5, "height", "32")
+    o.style(id + 5, "borderRadius", "8")
+    o.style(id + 5, "justifyContent", "center")
+    o.style(id + 5, "alignItems", "center")
+    o.style(id + 5, "backgroundColor", accent)
+    o.prop(id + 5, "$$press", "1")
+    o.add(id + 2, id + 5)
+    o.icon(id + 5, id + 6, "cell:plus", 16.0, "#ffffff")
+}

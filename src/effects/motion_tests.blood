@@ -1,0 +1,91 @@
+namespace cell
+
+// Tests for cell motion: springs (after smooth's motion crate's tests), easing, tracks and timelines.
+
+fn mnear(a: f32, b: f32, eps: f32) -> bool { std.f32.abs(a - b) < eps }
+
+test "a spring arrives, and overshoots as much as its damping says" {
+    let s = Spring.new(15.0, 0.7)
+    let peak = 0.0
+    for i in 0..2000 {
+        let x = s.sample(0.0, 0.0, 1.0, i.to_f32() / 1000.0).x
+        if x > peak { peak = x }
+    }
+    assert mnear(peak, 1.0 + s.overshoot(), 0.002)
+    assert mnear(s.sample(0.0, 0.0, 1.0, 3.0).x, 1.0, 0.0001)
+    assert Spring.smooth().overshoot() == 0.0
+}
+
+test "velocity is the derivative of position, for every kind of damping" {
+    for z in [0.5f32, 0.8, 1.0, 1.6] {
+        let s = Spring.new(12.0, z)
+        let h = 0.001
+        for t in [0.05f32, 0.2, 0.5] {
+            let d = (s.sample(3.0, -4.0, 8.0, t + h).x - s.sample(3.0, -4.0, 8.0, t - h).x) / (2.0 * h)
+            assert mnear(d, s.sample(3.0, -4.0, 8.0, t).v, 0.1)
+        }
+    }
+}
+
+test "physical and response springs map to omega and zeta" {
+    let p = Spring.physical(100.0, 20.0, 1.0)
+    assert mnear(p.omega, 10.0, 0.001) && mnear(p.zeta, 1.0, 0.001)
+    let r = Spring.response(0.5, 0.6)
+    assert mnear(r.omega, 2.0 * PI / 0.5, 0.01) && mnear(r.zeta, 0.6, 0.0001)
+}
+
+test "a track interrupted mid-way keeps its position and velocity" {
+    let t = Track.rest(0.0)
+    t.go(0.0, 100.0, Spring.new(15.0, 0.75))
+    let a = t.at(90.0)
+    t.go(90.0, 20.0, Spring.new(19.0, 1.0))
+    let b = t.at(90.0)
+    assert mnear(a.x, b.x, 0.01) && mnear(a.v, b.v, 0.05) && a.v > 0.0
+    assert !t.settled(100.0) && t.settled(5000.0) && t.value(5000.0) == 20.0
+    let back = Track.decode(t.encode()) ?? Track {}
+    assert mnear(back.value(150.0), t.value(150.0), 0.001)
+}
+
+test "easing curves start at 0, end at 1, and bezier matches its control points" {
+    for e in [Ease.Linear, Ease.InSine, Ease.OutSine, Ease.InOutSine, Ease.InQuad, Ease.OutQuad, Ease.InOutQuad, Ease.InCubic, Ease.OutCubic, Ease.InOutCubic, Ease.css()] {
+        assert mnear(e.at(0.0), 0.0, 0.001) && mnear(e.at(1.0), 1.0, 0.001)
+    }
+    // a linear bezier is the identity
+    assert mnear(Ease.Bezier(0.25, 0.25, 0.75, 0.75).at(0.3), 0.3, 0.001)
+    assert Ease.OutCubic.at(0.5) > 0.5 && Ease.InCubic.at(0.5) < 0.5
+    assert mnear(Ease.parse("cubic-bezier(0.2, 0, 0, 1)").at(0.5), Ease.standard().at(0.5), 0.0001)
+    assert mnear(Ease.parse("out-cubic").at(0.4), Ease.OutCubic.at(0.4), 0.0001)
+}
+
+test "a timed track ends exactly at its target" {
+    let t = Track.rest(10.0)
+    t.tween(1000.0, 20.0, 200.0, Ease.Linear)
+    assert mnear(t.value(1100.0), 15.0, 0.01) && t.value(1300.0) == 20.0 && t.settled(1200.0)
+}
+
+test "timelines run their steps in order, and reduced motion keeps only the end" {
+    let tl = Timeline.from(0.0).to(10.0, 100.0, Ease.Linear).wait(50.0).to(0.0, 100.0, Ease.Linear)
+    assert tl.duration() == 250.0
+    assert mnear(tl.at(50.0), 5.0, 0.01) && tl.at(120.0) == 10.0 && mnear(tl.at(200.0), 5.0, 0.01) && tl.at(999.0) == 0.0
+    let d = tl.delayed(100.0)
+    assert d.at(50.0) == 0.0 && mnear(d.at(150.0), 5.0, 0.01)
+    let r = tl.with_prefs(MotionPrefs { reduced: true })
+    assert r.duration() == 0.0 && r.at(0.0) == 0.0
+    let sp = Timeline.from(0.0).spring_to(1.0, Spring.smooth())
+    assert mnear(sp.at(sp.duration() + 10.0), 1.0, 0.0001)
+}
+
+test "preferences: calm never overshoots, speed scales, reduced arrives at once" {
+    let calm = MotionPrefs.parse("calm, speed=2")
+    assert calm.calm && calm.speed == 2.0 && !calm.reduced
+    assert calm.spring(Spring.bouncy()).overshoot() == 0.0 && calm.spring(Spring.bouncy()).omega == 36.0
+    assert calm.ms(300.0) == 150.0
+    let red = MotionPrefs.parse("reduced")
+    assert red.ms(300.0) == 0.0 && red.fade_ms(300.0) == 120.0
+    assert MotionPrefs.parse(red.text()).reduced
+}
+
+test "falloff and fling helpers" {
+    assert falloff(0.0, 100.0) == 1.0 && falloff(100.0, 100.0) == 0.0 && falloff(50.0, 100.0) == 0.5
+    assert fling_rest(0.0, 600.0, 6.0) == 100.0
+}

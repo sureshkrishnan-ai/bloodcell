@@ -1,0 +1,334 @@
+namespace cell
+
+// The GPU host's drawing of the effect boxes cell.Ui writes (effects/ui_effects.blood): pointer areas (their raw
+// input becomes the app's pointer events), filled dots and rounded boxes that keep their alpha, shadows,
+// gradients, clipping, cards tilted in 3D, glass panels and shader boxes. Called from draw_body (draw.blood) for
+// elements that carry one of these props; the same code runs in the web build.
+
+/// Whether element `id` is one of the effect boxes this file draws.
+pub fn is_fx(t: Tree, id: u64) -> bool {
+    let p = t.elems[id].props
+    p.contains("$$fill") || p.contains("$$ptr") || p.contains("$$glass") || p.contains("$$clip") || p.contains("$$shadow") || p.contains("$$grad") || p.contains("$$backdrop") || p.contains("$$look")
+}
+
+/// A colour as written ("#rrggbbaa" keeps its alpha: it lies over whatever is drawn under it).
+fn fx_ink(s: str) -> Option<ui.Color> {
+    match css_colour(s) { .Some(c) => .Some(ui.Color.from_rgb(c.rgb, c.a)), .None => Option<ui.Color>.None }
+}
+
+fn fx_rgba(c: Option<Rgba>) -> Option<ui.Color> {
+    match c { .Some(x) => .Some(ui.Color.from_rgb(x.rgb, x.a)), .None => Option<ui.Color>.None }
+}
+
+/// The colour `c` lightened (k > 0, towards white) or darkened (k < 0, towards black), as an opaque ui.Color.
+fn fx_shade(c: Rgba, k: f32) -> ui.Color {
+    let r = ((c.rgb >> 16) & 255u32).to_f32()
+    let g = ((c.rgb >> 8) & 255u32).to_f32()
+    let b = (c.rgb & 255u32).to_f32()
+    let to = if k > 0.0 { 255.0 } else { 0.0 }
+    let a = if k > 0.0 { k } else { -k }
+    let k2 = if a > 1.0 { 1.0 } else { a }
+    ui.Color.from_rgb((shade_ch(r, to, k2) << 16) | (shade_ch(g, to, k2) << 8) | shade_ch(b, to, k2), c.a)
+}
+
+fn shade_ch(x: f32, to: f32, k: f32) -> u32 {
+    let v = x + (to - x) * k
+    if v <= 0.0 { 0u32 } else if v >= 255.0 { 255u32 } else { (v + 0.5).to_u32() }
+}
+
+/// Draws effect box `id` (is_fx); `under` is the colour it lies on.
+pub fn draw_fx(t: Tree, lay: Frames, id: u64, l: Look, f: Frame, under: ui.Color, mut v: ui.View<GpuMsg>) {
+    let key = "e${id}"
+    let rid = t.id_of(id)
+    let props = t.elems[id].props
+    let w = fixed(f.w)
+    let h = fixed(f.h)
+    if id == t.root && is_smooth(t) { draw_smooth_root(t, lay, id, l, f, mut v); return }
+    if smooth_box(t, id, l) { draw_smooth_box(t, lay, id, l, f, under, mut v); return }
+    let fill = get(props, "$$fill")
+    if fill != "" {
+        let r = if get(props, "$$round") == "1" { (if f.w < f.h { f.w } else { f.h }) / 2.0 } else { l.radius }
+        v.rect(key, ui.Box { w, h, style: v.style(ui.Style { bg: fx_ink(fill), radius: r, overlay: l.absolute, blocks_input: false }) })
+        return
+    }
+    let sh = get(props, "$$shadow").split(" ")
+    let gr = get(props, "$$grad").split(" ")
+    let bg = fx_rgba(l.bg)
+    let grad = if gr.len() == 3 {
+        match (fx_ink(gr[0]), fx_ink(gr[1])) {
+            (.Some(a), .Some(b)) => Option<ui.Gradient>.Some(ui.Gradient { from: a, to: b, vertical: gr[2] == "1" })
+            _ => Option<ui.Gradient>.None
+        }
+    } else { Option<ui.Gradient>.None }
+    let base = ui.Style {
+        bg: if grad is .Some(gg) { .Some(gg.from) } else { bg }, gradient: grad, radius: l.radius, border_w: l.border_w
+        border: fx_rgba(l.border), opacity: l.opacity, clip_children: get(props, "$$clip") == "1"
+        shadow_blur: if sh.len() == 3 { fnum(sh[0]) } else { 0.0 }, shadow_dy: if sh.len() == 3 { fnum(sh[1]) } else { 0.0 }
+        shadow_alpha: if sh.len() == 3 { fnum(sh[2]) } else { 0.0 }
+        // a box placed over the others (Ui.at, a dot) lies in the same layer as the generic host puts such boxes
+        overlay: l.absolute, blocks_input: false
+    }
+    let inside = match l.bg { .Some(c) => if c.a > 0.99 { ui.Color.from_rgb(c.rgb, 1.0) } else { under }, .None => under }
+    let glass = get(props, "$$glass")
+    let tilt = get(props, "$$tilt")
+    let shader = get(props, "$$shader")
+    if glass != "" {
+        draw_glass(t, lay, id, glass, f, under, mut v)
+    } else if tilt != "" {
+        draw_tilt(t, lay, id, tilt, l, f, mut v)
+    } else if shader != "" {
+        draw_shader_box(t, id, l, f, mut v)
+    } else if get(props, "$$backdrop") == "1" {
+        let packed = t.images.lookup(get(props, "src")) ?? 0u64
+        v.stack(key, ui.Box { w, h, style: v.style(ui.Style { radius: l.radius, clip_children: true, bg: bg }) }) { mut v =>
+            fx_cover(mut v, "bdi", packed, f, f)
+            draw_kids(t, lay, id, f.x, f.y, inside, mut v)
+        }
+    } else {
+        v.stack(key, ui.Box { w, h, style: v.style(base) }) { mut v =>
+            if l.press { v.on_click(GpuMsg.Press(rid)) }
+            draw_kids(t, lay, id, f.x, f.y, inside, mut v)
+        }
+    }
+    let mode = get(props, "$$ptr")
+    if mode != "" {
+        let fw = f.w
+        let fh = f.h
+        v.on_input(|move e| fx_ptr_reply(rid, mode == "hover", fw, fh, move e))
+    }
+}
+
+/// The pointer's raw input over a pointer area, as the app's reports ("m x y w h t", "d ...", "u ...", "l",
+/// "z factor"). A "hover" area leaves presses to the controls inside it.
+fn fx_ptr_reply(rid: u64, hover_only: bool, w: f32, h: f32, move e: ui.InputEvent) -> ui.Reply<GpuMsg> {
+    let t = e.time_ns / 1000000u64
+    let at = "${e.x} ${e.y} ${w} ${h} ${t}"
+    match e.kind {
+        .Move => .Send(GpuMsg.Edit(rid, "m ${at}"))
+        .Down { .. } => if hover_only { .Pass } else { .Send(GpuMsg.Edit(rid, "d ${at}")) }
+        .Up { .. } => if hover_only { .Pass } else { .Send(GpuMsg.Edit(rid, "u ${at}")) }
+        .Leave => .Send(GpuMsg.Edit(rid, "l"))
+        .Cancel => .Send(GpuMsg.Edit(rid, "l"))
+        .Wheel { dx, dy, precise } => if e.mods.cmd { .Send(GpuMsg.Edit(rid, "z ${std.f32.exp(-dy / 300.0)}")) } else { .Pass }
+        _ => .Pass
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- glass
+
+fn draw_glass(t: Tree, lay: Frames, id: u64, g: str, f: Frame, under: ui.Color, mut v: ui.View<GpuMsg>) {
+    let p = g.split("\t")
+    if p.len() < 8 { return }
+    let tint = css_colour(p[0]) ?? Rgba { rgb: 0xffffffu32, a: 0.2 }
+    let blur = fnum(p[1])
+    let pill = p[5] == "1"
+    let r = if pill { f.h / 2.0 } else { fnum(p[2]) }
+    let rim = fnum(p[3])
+    let shadow = fnum(p[4])
+    let bid = std.num.parse_u64(p[6]) ?? 0
+    let packed = if p[7] != "" { t.images.lookup(blurred_src(p[7], blur)) ?? 0u64 } else { 0u64 }
+    let raw = (packed & 0xffffffffu64).to_u32()
+    let bslot = if bid > 0 { t.find(bid) } else { 0u64 }
+    let has_blur = raw != 0u32 && bslot > 0 && bslot < lay.frames.len()
+    // no blur: the tint alone, made more opaque so what is on the glass stays readable
+    let body_a = if has_blur { tint.a } else { if tint.a < 0.82 { 0.82 } else { tint.a } }
+    let tint_ink = ui.Color.from_rgb(tint.rgb, body_a)
+    let rim_ink = ui.Color.from_rgb(0xffffffu32, if rim > 1.0 { 0.9 } else { rim * 0.9 })
+    let w = fixed(f.w)
+    let h = fixed(f.h)
+    v.stack("e${id}", ui.Box { w, h }) { mut v =>
+        // the shadow, under everything (a plain box casts it)
+        if shadow > 0.0 {
+            v.rect("gs", ui.Box { w, h, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(tint.rgb, if has_blur { 0.02 } else { body_a })), radius: r
+                shadow_blur: 18.0 + 30.0 * shadow, shadow_dy: 4.0 + 12.0 * shadow, shadow_alpha: 0.12 + 0.45 * shadow }) })
+        }
+        if has_blur {
+            // the backdrop's picture covers its box, centred: the blurred copy is laid exactly over it
+            v.stack("gb", ui.Box { w, h, style: v.style(ui.Style { radius: r, clip_children: true }) }) { mut v =>
+                fx_cover(mut v, "gi", packed, lay.frames[bslot], f)
+            }
+        }
+        // the tint, with the rim's light (a lit glass surface where the host has one)
+        v.rect("gt", ui.Box { w, h, style: v.style(ui.Style { bg: .Some(tint_ink), radius: r, border_w: if rim > 0.0 { 1.0 } else { 0.0 }
+            border: .Some(rim_ink), glass: if pill { ui.Glass.Pill } else { ui.Glass.Surface } }) })
+        draw_kids(t, lay, id, f.x, f.y, ui.Color.over_srgb(under, ui.Color.from_rgb(tint.rgb, 1.0), body_a), mut v)
+    }
+}
+
+/// Picture `packed` (handle | w << 32 | h << 48) covering box `bf` (centred, cropped), drawn in a box at `f` (both in
+/// window points): the part of it that falls inside `f`.
+fn fx_cover(mut v: ui.View<GpuMsg>, key: str, packed: u64, bf: Frame, f: Frame) {
+    let raw = (packed & 0xffffffffu64).to_u32()
+    if raw == 0u32 { return }
+    let iw = ((packed >> 32) & 0xffffu64).to_f32()
+    let ih = ((packed >> 48) & 0xffffu64).to_f32()
+    let k = if iw > 0.0 && ih > 0.0 { if bf.w / iw > bf.h / ih { bf.w / iw } else { bf.h / ih } } else { 1.0 }
+    let dw = iw * k
+    let dh = ih * k
+    let left = bf.x + (bf.w - dw) / 2.0 - f.x
+    let top = bf.y + (bf.h - dh) / 2.0 - f.y
+    if left + dw <= 0.0 || top + dh <= 0.0 { return }
+    // a column as wide as the picture's right edge (its left edge may lie before the box: then it is aligned to
+    // the end and runs out to the left)
+    v.col(key, ui.Box {
+        w: fixed(left + dw), h: fixed(top + dh)
+        pad: ui.Insets { left: if left > 0.0 { left } else { 0.0 }, top: if top > 0.0 { top } else { 0.0 } }
+        justify: if top < 0.0 { ui.Justify.End } else { ui.Justify.Start }, align: if left < 0.0 { ui.Align.End } else { ui.Align.Start }
+    }) { mut v =>
+        v.image("im", ui.Size { w: dw, h: dh }, ui.ImageId { raw })
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- 3D tilt
+
+/// The outline of a w x h box with corner radius r around its centre, going round clockwise from the top right
+/// corner: points x0, y0, x1, y1, ...
+fn rounded_outline(w: f32, h: f32, r_in: f32) -> Vec<f32> {
+    let lim = if w < h { w / 2.0 } else { h / 2.0 }
+    let r = if r_in > lim { lim } else if r_in < 0.0 { 0.0 } else { r_in }
+    let out = Vec.new<f32>()
+    let cxs = [w / 2.0 - r, w / 2.0 - r, -(w / 2.0 - r), -(w / 2.0 - r)]
+    let cys = [-(h / 2.0 - r), h / 2.0 - r, h / 2.0 - r, -(h / 2.0 - r)]
+    for c in 0..4 {
+        let a0 = -PI / 2.0 + c.to_f32() * PI / 2.0
+        for s in 0..7 {
+            let a = a0 + (s.to_f32() / 6.0) * (PI / 2.0)
+            out.push(cxs[c] + r * std.f32.cos(a))
+            out.push(cys[c] + r * std.f32.sin(a))
+        }
+    }
+    out
+}
+
+/// A point (x, y, 0) of the card turned rx about X and ry about Y (radians), seen from `persp` points away.
+fn tilt_point(x: f32, y: f32, crx: f32, srx: f32, cry: f32, sry: f32, persp: f32) -> (f32, f32, f32) {
+    let x1 = x * cry
+    let z1 = -x * sry
+    let y2 = y * crx - z1 * srx
+    let z2 = y * srx + z1 * crx
+    let s = persp / (persp - z2)
+    (x1 * s, y2 * s, z2)
+}
+
+fn draw_tilt(t: Tree, lay: Frames, id: u64, tl: str, l: Look, f: Frame, mut v: ui.View<GpuMsg>) {
+    let p = tl.split(" ")
+    if p.len() < 6 { return }
+    let rx = fnum(p[0]) * PI / 180.0
+    let ry = fnum(p[1]) * PI / 180.0
+    let glare = fnum(p[2])
+    let gx = fnum(p[3])
+    let gy = fnum(p[4])
+    let face = css_colour(p[5]) ?? Rgba { rgb: 0x2c2c2eu32, a: 1.0 }
+    let w = f.w
+    let h = f.h
+    let cx = w / 2.0
+    let cy = h / 2.0
+    let crx = std.f32.cos(rx)
+    let srx = std.f32.sin(rx)
+    let cry = std.f32.cos(ry)
+    let sry = std.f32.sin(ry)
+    let persp = 900.0
+    let outline = rounded_outline(w, h, l.radius)
+    let n = outline.len() / 2
+    // the face: a fan from the centre, each point lit by how near it came (nearer is lighter)
+    let pts = Vec.new<f32>()
+    let inks = Vec.new<ui.Color>()
+    for i in 0..n {
+        let (x, y, z) = tilt_point(outline[2 * i], outline[2 * i + 1], crx, srx, cry, sry, persp)
+        pts.push(cx + x)
+        pts.push(cy + y)
+        inks.push(fx_shade(face, z / (w + h) * 1.6))
+    }
+    let (gx3, gy3, _gz) = tilt_point((gx - 0.5) * w, (gy - 0.5) * h, crx, srx, cry, sry, persp)
+    let centre = ui.Color.from_rgb(face.rgb, face.a)
+    let shade = ui.Color.from_rgb(0x000000u32, 0.22)
+    let clear = ui.Color.from_rgb(0x000000u32, 0.0)
+    let lit = ui.Color.from_rgb(0xffffffu32, 0.38 * glare)
+    let unlit = ui.Color.from_rgb(0xffffffu32, 0.0)
+    // the content moves with the face, a little (parallax)
+    let px = fnum(p[1]) * 0.7
+    let py = -fnum(p[0]) * 0.7
+    // the browser host paints triangles over text: there the face is a plain rounded box and only the light and
+    // the glare are (see-through) triangles, so what is on the card stays readable
+    let web = std.os.target() is .Wasm
+    let shades = Vec.new<ui.Color>()
+    for i in 0..n {
+        let (_x, _y, z) = tilt_point(outline[2 * i], outline[2 * i + 1], crx, srx, cry, sry, persp)
+        let a = z / (w + h) * 1.6
+        shades.push(if a > 0.0 { ui.Color.from_rgb(0xffffffu32, if a > 0.5 { 0.5 } else { a }) } else { ui.Color.from_rgb(0x000000u32, if -a > 0.5 { 0.5 } else { -a }) })
+    }
+    let clear_light = ui.Color.from_rgb(0xffffffu32, 0.0)
+    v.stack("e${id}", ui.Box { w: fixed(w), h: fixed(h) }) { mut v =>
+        if web {
+            v.rect("tb", ui.Box { w: fixed(w), h: fixed(h), style: v.style(ui.Style { bg: .Some(centre), radius: l.radius
+                shadow_blur: 18.0, shadow_dy: 8.0, shadow_alpha: 0.25 }) })
+        }
+        v.canvas("tf", ui.Size { w, h }, { (mut c: ui.canvas.Ctx, now: ui.Time) -> () =>
+            let mid = ui.canvas.Pt { x: cx, y: cy + 16.0 }
+            for i in 0..(if web { 0u64 } else { n }) {
+                let j = (i + 1) % n
+                // the shadow: the face's outline a little larger and lower, fading out
+                c.tri(mid, ui.canvas.Pt { x: cx + (pts[2 * i] - cx) * 1.06, y: cy + 16.0 + (pts[2 * i + 1] - cy) * 1.06 },
+                      ui.canvas.Pt { x: cx + (pts[2 * j] - cx) * 1.06, y: cy + 16.0 + (pts[2 * j + 1] - cy) * 1.06 }, shade, clear, clear, 0u32)
+            }
+            let o = ui.canvas.Pt { x: cx, y: cy }
+            for i in 0..n {
+                let j = (i + 1) % n
+                if web {
+                    c.tri(o, ui.canvas.Pt { x: pts[2 * i], y: pts[2 * i + 1] }, ui.canvas.Pt { x: pts[2 * j], y: pts[2 * j + 1] }, clear_light, shades[i], shades[j], 0u32)
+                } else {
+                    c.tri(o, ui.canvas.Pt { x: pts[2 * i], y: pts[2 * i + 1] }, ui.canvas.Pt { x: pts[2 * j], y: pts[2 * j + 1] }, centre, inks[i], inks[j], 0u32)
+                }
+            }
+            if glare > 0.01 {
+                let gp = ui.canvas.Pt { x: cx + gx3, y: cy + gy3 }
+                for i in 0..n {
+                    let j = (i + 1) % n
+                    c.tri(gp, ui.canvas.Pt { x: pts[2 * i], y: pts[2 * i + 1] }, ui.canvas.Pt { x: pts[2 * j], y: pts[2 * j + 1] }, lit, unlit, unlit, 0u32)
+                }
+            }
+        })
+        draw_kids(t, lay, id, f.x - px, f.y - py, centre, mut v)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- shaders
+
+fn draw_shader_box(t: Tree, id: u64, l: Look, f: Frame, mut v: ui.View<GpuMsg>) {
+    let packed = t.images.lookup("fx:${id}") ?? 0u64
+    let raw = (packed & 0xffffffffu64).to_u32()
+    let w = fixed(f.w)
+    let h = fixed(f.h)
+    let fb = fx_ink(get(t.elems[id].props, "$$fallback")) ?? ui.Color.from_rgb(0x8e8e93u32, 1.0)
+    v.stack("e${id}", ui.Box { w, h, style: v.style(ui.Style { bg: if raw == 0u32 { .Some(fb) } else { Option<ui.Color>.None }, radius: l.radius, clip_children: true, overlay: l.absolute, blocks_input: false }) }) { mut v =>
+        if raw != 0u32 { v.image("im", ui.Size { w: f.w, h: f.h }, ui.ImageId { raw }) }
+        let err = get(t.elems[id].props, "$$err")
+        if err != "" {
+            let st = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xffffffu32, 1.0)), font: ui.Font.aligned(11.0, ui.FACE_MONO, ui.TextAlign.Left), pad: ui.Insets { left: 8.0, top: 8.0, right: 8.0, bottom: 8.0 } })
+            v.text_box("err", err, w, h, st)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- transitions
+
+/// A style's "transition" as Blood ui's motion: "smooth", "snappy", "bouncy", "gentle", "none", "250ms" or
+/// "spring(0.4, 0.2)" (seconds to settle, bounce). Hover and press colours, opacity and moves then glide on the GPU
+/// with no work for the app.
+pub fn fx_transition(s: str) -> ui.Transition {
+    let n = s.trim()
+    if n == "" { return ui.Transition.Inherit }
+    if n == "none" { return ui.Transition.Snap }
+    if n == "snappy" { return ui.Transition.Curve(ui.motion.Spring { duration: 0.2, bounce: 0.0 }) }
+    if n == "bouncy" { return ui.Transition.Curve(ui.motion.Spring { duration: 0.45, bounce: 0.3 }) }
+    if n == "gentle" { return ui.Transition.Curve(ui.motion.Spring { duration: 0.6, bounce: 0.0 }) }
+    if n.ends_with("ms") {
+        let ms = fnum(n[0..n.len() - 2])
+        return ui.Transition.Curve(ui.motion.Spring { duration: if ms > 0.0 { ms / 1000.0 } else { 0.3 }, bounce: 0.0 })
+    }
+    if n.starts_with("spring(") {
+        let p = n[7..n.len()].clone().replace(")", "").split(",")
+        if p.len() == 2 { return ui.Transition.Curve(ui.motion.Spring { duration: fnum(p[0]), bounce: fnum(p[1]) }) }
+    }
+    ui.Transition.Curve(ui.motion.Spring { duration: 0.35, bounce: 0.0 })
+}

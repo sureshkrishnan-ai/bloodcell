@@ -1,0 +1,27 @@
+namespace cell
+
+// Pictures for the GPU host: the files a tree's images name, decoded by Blood's image package (png, jpeg,
+// webp, gif, bmp) and uploaded to the window once each. The tree keeps the window's handle with the size
+// (Tree.images: handle | w << 32 | h << 48; 0 when the file could not be read or decoded).
+
+/// Loads the pictures `t` asks for: file paths, or "asset:/name.png" under the app's assets folder.
+pub fn load_images(mut t: Tree, mut sh: ui.Window) needs { ui.WindowHost, std.sys.Fs } {
+    if t.wanted_images.len() == 0 { return }
+    let want = t.wanted_images.clone()
+    t.wanted_images = Vec.new<str>()
+    for src in want {
+        if t.images.contains(src) { continue }
+        let dir = if t.assets == "" { "assets" } else { t.assets.clone() }
+        let path = if src.starts_with("asset:/") { "${dir}/${src[7..src.len()]}" } else { src.clone() }
+        let packed = try {
+            let bytes = std.sys.Fs.read(path)?
+            let im = image.decode(bytes, image.Caps.default())?
+            let id = sh.upload_image(im.pixels, im.w.to_u64(), im.h.to_u64())
+            let w = if im.w > 65535u32 { 65535u64 } else { im.w.to_u64() }
+            let h = if im.h > 65535u32 { 65535u64 } else { im.h.to_u64() }
+            id.raw.to_u64() | (w << 32) | (h << 48)
+        } catch { _ => 0u64 }
+        t.images.insert(src.clone(), packed)
+        t.version = t.version + 1
+    }
+}

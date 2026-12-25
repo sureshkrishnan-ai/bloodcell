@@ -1,0 +1,162 @@
+namespace cell
+
+// The GPU host's side of the effects (Linux): before each frame it makes what the effect boxes draw as pictures:
+// blurred copies of backdrop pictures for glass panels (once each), and the pixels of shaders (when they move,
+// or their params, pointer or size changed).
+//
+// Shaders run on the GPU through cell.FxGpu (native/effects/cell_fx_wgpu.c: a small wgpu device of its own, the
+// pixels read back and uploaded to the window). Only apps started with cell.run_fx get it (their `main` provides
+// cell.FxGpu, as an app that runs programs provides std.sys.Process for cell.run_sys); elsewhere a shader box shows
+// its fallback colour. Blur needs nothing: it is done on the CPU, once per picture.
+
+/// The native shader renderer (Linux; native/effects/cell_fx_wgpu.c).
+pub shareable extern service FxGpu {
+    @target(os = "linux")
+    priv fn render_raw(src: [u8], w: u32, h: u32, u: [f32], mut out: [u8]) -> i64 = "blood_cell_fx_render";
+    @target(os = "linux")
+    priv fn error_raw(mut out: [u8]) -> i32 = "blood_cell_fx_error";
+    @target(os = "linux")
+    priv fn mark_raw() -> () = "blood_cell_fx_mark";
+}
+
+/// How shader boxes get their pixels: FxRender.Gpu (cell.run_fx) or FxRender.None (a fallback colour).
+pub service FxRender {
+    /// Renders WGSL `src` at w x h pixels with 32 uniform floats into `out` (w*h*4 RGBA); "" when it worked,
+    /// else why not.
+    fn render(src: str, w: u32, h: u32, u: [f32], mut out: Vec<u8>) -> str
+    /// A frame is being drawn (CELL_FX_FRAMES=1: a line on standard error, for measuring)
+    fn mark()
+}
+
+pub layer FxRender.None: FxRender {
+    fn render(src: str, w: u32, h: u32, u: [f32], mut out: Vec<u8>) -> str { "this host runs no shaders (use cell.run_fx)" }
+    fn mark() { () }
+}
+
+pub layer FxRender.Gpu: FxRender needs { FxGpu } {
+    fn render(src: str, w: u32, h: u32, u: [f32], mut out: Vec<u8>) -> str {
+        let r = FxGpu.render_raw(std.bytes.of_str(src), w, h, u, mut out)
+        if r == 0 { return "" }
+        let buf = Vec.new<u8>()
+        for _ in 0..2048 { buf.push(0u8) }
+        let n = FxGpu.error_raw(mut buf)
+        std.text.from_utf8(buf.slice(0, n.to_u64())) ?? "shader failed"
+    }
+    fn mark() { FxGpu.mark_raw() }
+}
+
+/// Makes what effect boxes draw this frame (blurred backdrops, shader pixels) and uploads it to the window.
+pub fn effects_prepare(mut t: Tree, lay: Frames, mut sh: ui.Window, now_ns: u64) needs { ui.WindowHost, std.sys.Fs, FxRender } {
+    FxRender.mark()
+    smooth_prepare(mut t, mut sh)
+    for slot in 1..t.elems.len() {
+        if !t.elems[slot].alive { continue }
+        let g = get(t.elems[slot].props, "$$glass")
+        if g != "" { prepare_blur(mut t, g, mut sh) }
+        if get(t.elems[slot].props, "$$shader") != "" && slot < lay.frames.len() {
+            prepare_shader(mut t, slot, lay.frames[slot], mut sh, now_ns)
+        }
+    }
+}
+
+/// A file path for `src` ("asset:/x" under the app's assets).
+fn fx_path(t: Tree, src: str) -> str {
+    let dir = if t.assets == "" { "assets" } else { t.assets.clone() }
+    if src.starts_with("asset:/") { "${dir}/${src[7..src.len()]}" } else { src.clone() }
+}
+
+fn prepare_blur(mut t: Tree, g: str, mut sh: ui.Window) needs { ui.WindowHost, std.sys.Fs } {
+    let f = g.split("\t")
+    if f.len() < 8 || f[7] == "" { return }
+    let name = blurred_src(f[7], fnum(f[1]))
+    if t.images.contains(name) { return }
+    let packed = try {
+        let bytes = std.sys.Fs.read(fx_path(t, f[7]))?
+        let im = image.decode(bytes, image.Caps.default())?
+        let b = blur_rgba(im.pixels, im.w.to_u64(), im.h.to_u64(), fnum(f[1]))
+        let id = sh.upload_image(b.px, b.w, b.h)
+        // the size of the picture it stands for: it is drawn where the sharp one is, scaled up (smoother still)
+        let w = if im.w > 65535u32 { 65535u64 } else { im.w.to_u64() }
+        let h = if im.h > 65535u32 { 65535u64 } else { im.h.to_u64() }
+        id.raw.to_u64() | (w << 32) | (h << 48)
+    } catch { _ => 0u64 }
+    t.images.insert(name, packed)
+    t.version = t.version + 1
+}
+
+fn prepare_shader(mut t: Tree, slot: u64, f: Frame, mut sh: ui.Window, now_ns: u64) needs { ui.WindowHost, std.sys.Fs, FxRender } {
+    let scale = sh.ui_scale()
+    let k = if scale > 0.5 && scale < 4.0 { scale } else { 1.0 }
+    let pw = (f.w * k + 0.5).to_u64()
+    let ph = (f.h * k + 0.5).to_u64()
+    if pw == 0 || ph == 0 || pw > 4096 || ph > 4096 { return }
+    let props = t.elems[slot].props.clone()
+    let wgsl = get(props, "$$shader")
+    // the source: a file (read once, kept with the element) or the WGSL itself
+    let src = if wgsl.starts_with("asset:/") || wgsl.ends_with(".wgsl") {
+        if get(props, "$$src_of") == wgsl { get(props, "$$src") } else {
+            let text = try { std.sys.Fs.read_text(fx_path(t, wgsl))? } catch { _ => "" }
+            t.elems[slot].props.insert("$$src_of", wgsl.clone())
+            t.elems[slot].props.insert("$$src", text.clone())
+            text
+        }
+    } else { wgsl.clone() }
+    if src == "" { return }
+    let live = get(props, "$$live") == "1"
+    let ptr = get(props, "$$pointer").split(" ")
+    let params = get(props, "$$params")
+    let sig = "${pw} ${ph} ${get(props, "$$pointer")} ${params} ${wgsl.len()} ${src.len()}"
+    if !live && get(props, "$$sig") == sig && t.images.contains("fx:${slot}") { return }
+    t.elems[slot].props.insert("$$sig", sig)
+    let u = Vec.new<f32>()
+    u.push(f.w)
+    u.push(f.h)
+    u.push(if ptr.len() > 0 { fnum(ptr[0]) } else { -1.0 })
+    u.push(if ptr.len() > 1 { fnum(ptr[1]) } else { -1.0 })
+    u.push(((now_ns % 3600000000000u64).to_f64() / 1000000000.0).to_f32())
+    u.push(if ptr.len() > 2 { fnum(ptr[2]) } else { 0.0 })
+    u.push(k)
+    u.push(0.0)
+    for p in params.split(" ") { if u.len() < 24 { u.push(fnum(p)) } }
+    while u.len() < 32 { u.push(0.0) }
+    let out = Vec.new<u8>()
+    for _ in 0..(pw * ph * 4) { out.push(0u8) }
+    let err = FxRender.render(src, pw.to_u32(), ph.to_u32(), u, mut out)
+    if err != "" {
+        // the box shows why (draw_effects), over its fallback colour
+        t.elems[slot].props.insert("$$err", err.clone())
+        t.images.insert("fx:${slot}", 0u64)
+        return
+    }
+    // two pictures taken in turn: the frame shows a new one each time (the window then draws it again)
+    let flip = get(props, "$$flip") == "1"
+    let which = if flip { "b" } else { "a" }
+    t.elems[slot].props.insert("$$flip", if flip { "0" } else { "1" })
+    let was = t.images.lookup("fx:${slot}:${which}") ?? 0u64
+    let id = sh.replace_image(ui.ImageId { raw: (was & 0xffffffffu64).to_u32() }, out, pw, ph)
+    let packed = id.raw.to_u64() | (pw << 32) | (ph << 48)
+    t.images.insert("fx:${slot}:${which}", packed)
+    t.images.insert("fx:${slot}", packed)
+    let _ = t.elems[slot].props.remove("$$err")
+}
+
+/// The palette of the picture file at `path` (png, jpeg, webp, gif, bmp); .None when it cannot be read.
+pub fn palette_of_file(path: str, dark: bool) -> Option<Palette> needs { std.sys.Fs } {
+    try {
+        let bytes = std.sys.Fs.read(path)?
+        let im = image.decode(bytes, image.Caps.default())?
+        .Some(palette_of(im.pixels, dark))
+    } catch { _ => .None }
+}
+
+/// Makes the Smooth wallpaper for the window when the app shows the look (once per light / dark).
+pub fn smooth_prepare(mut t: Tree, mut sh: ui.Window) needs { ui.WindowHost } {
+    if !is_smooth(t) { return }
+    let name = smooth_wall(t.dark)
+    if t.images.contains(name) { return }
+    let wp = smooth_wallpaper(t.dark)
+    let id = sh.upload_image(wp.px, wp.w, wp.h)
+    // drawn as if 1920 x 1200 (it covers the window); the small picture is scaled up smoothly
+    t.images.insert(name, id.raw.to_u64() | (1920u64 << 32) | (1200u64 << 48))
+    t.version = t.version + 1
+}

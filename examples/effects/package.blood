@@ -1,0 +1,12 @@
+/// Effects: six demos of Bloodcell's motion and effect building blocks (springs, shaders, glass, 3D tilt,
+/// gestures). Run one: CELL_EFFECT=1..6 (0: all, with a tab bar). Shaders need cell.run_fx (main provides cell.FxGpu).
+Package {
+    name: "effects"
+    version: "0.1.0"
+    entry: "effects.main"
+    caps: [.Fs, .Env, .Clock]
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "bloodcell", source: .Path { path: "../.." }, allow_ffi: true }
+    ]
+}

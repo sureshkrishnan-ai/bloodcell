@@ -1,0 +1,325 @@
+namespace cell
+
+// The rest of cell.Ui's components (src/forms/more.blood draws them) and what their presses mean.
+
+// ---------------------------------------------------------------------------------------------- Media and text
+
+/// A picture file (png, jpeg, webp, gif, bmp; "asset:/x.png" from the app's assets) `w` x `h`.
+/// fit: "contain" (all of it) or "cover" (fill the box).
+pub fn Ui.picture(mut u: Ui, src: str, w: f32, h: f32, fit: str) {
+    let id = u.block("", "picture")
+    u.ops.picture(u.parent, id, FLOW, FLOW, w, h, src, fit, 0.0)
+}
+
+/// A built-in icon ("cell:star", "cell:calendar", "cell:clock", "cell:user", "cell:folder", "cell:file", "cell:menu",
+/// "cell:more", "cell:info", "cell:alert", "cell:search", "cell:check", "cell:close", "cell:plus", "cell:minus",
+/// "cell:chevron-up/down/left/right") in the text colour.
+pub fn Ui.icon(mut u: Ui, src: str, size: f32) {
+    let id = u.block("", "icon")
+    u.ops.icon(u.parent, id, src, size, u.theme.fg)
+}
+
+/// Several lines of text, `height` points tall. Event: changed(key), the whole text in Event.text.
+pub fn Ui.text_area(mut u: Ui, key: str, value: str, placeholder: str, height: f32) {
+    let id = u.block(key, "text")
+    u.ops.text_area(u.parent, id, FLOW, FLOW, -1.0, height, value, placeholder, u.theme.field, u.theme.fg, 14.0)
+    u.edge(id)
+}
+
+/// A field that shows dots. Event: changed(key), the text in Event.text.
+pub fn Ui.password(mut u: Ui, key: str, value: str, placeholder: str) {
+    let id = u.block(key, "text")
+    u.ops.password(u.parent, id, FLOW, FLOW, -1.0, u.theme.control_h, value, placeholder, u.theme.field, u.theme.fg, 14.0)
+    u.edge(id)
+}
+
+/// A search field with × to clear it. Event: changed(key), the text in Event.text ("" when cleared).
+pub fn Ui.search(mut u: Ui, key: str, value: str, placeholder: str) {
+    let id = u.block(key, "search")
+    u.ops.search(u.parent, id, FLOW, FLOW, -1.0, 36.0, value, placeholder, u.theme.field, u.theme.fg, u.theme.muted, 14.0)
+    u.edge(id)
+}
+
+/// A link. Event: pressed(key).
+pub fn Ui.link(mut u: Ui, key: str, text: str) {
+    let id = u.block(key, "button")
+    u.ops.link(u.parent, id, FLOW, FLOW, -1.0, -1.0, text, u.theme.accent, 14.0)
+}
+
+// ---------------------------------------------------------------------------------------------- Overlays
+
+/// A modal dialog over the screen while `open`, with buttons (one a line, the last is the main one).
+/// Event: chosen(key), the button's index in Event.index. Write it last in your view.
+pub fn Ui.dialog(mut u: Ui, key: str, open: bool, title: str, message: str, buttons: str) {
+    let id = u.block(key, "dialog")
+    let w = if u.w - 48.0 < 340.0 { u.w - 48.0 } else { 340.0 }
+    u.ops.dialog(id, w, open, title, message, buttons, u.theme.raised, u.theme.fg, u.theme.muted, u.theme.field,
+                 u.theme.accent, u.theme.on_accent, 14.0)
+}
+
+/// A short message at the bottom of the screen while `shown`. Write it last in your view.
+pub fn Ui.toast(mut u: Ui, text: str, shown: bool) {
+    let id = u.block("", "toast")
+    u.ops.toast(id, text, shown, if u.theme.dark { "#e5e5ea" } else { "#1c1c1e" }, if u.theme.dark { "#1c1c1e" } else { "#ffffff" }, 14.0)
+}
+
+/// A menu button (caption "" shows ⋯) with items one a line. Event: chosen(key), the item's index.
+pub fn Ui.menu(mut u: Ui, key: str, caption: str, items: str) {
+    let id = u.block(key, "menu")
+    let open = has(u.open, key)
+    u.ops.menu(u.parent, id, FLOW, FLOW, -1.0, u.theme.control_h, caption, items, open, u.face(), u.theme.fg, u.theme.control_font)
+    u.edge(id)
+    if u.theme.pill { u.ops.style(id, "borderRadius", "${u.theme.control_h / 2.0}") }
+    if open { u.ops.style(id + 5, "borderColor", if u.theme.line != "" { u.theme.line.clone() } else { u.theme.field.clone() }) }
+}
+
+// ---------------------------------------------------------------------------------------------- Data
+
+/// A table: `columns` tab-separated, `rows` one a line with tab-separated cells, `height` points (rows scroll).
+/// Event: chosen(key), the row's index.
+pub fn Ui.table(mut u: Ui, key: str, columns: str, rows: str, selected: i64, height: f32) {
+    let id = u.block(key, "table")
+    u.ops.table(u.parent, id, FLOW, FLOW, -1.0, height, columns, rows, selected, u.theme.field, u.theme.raised,
+                u.theme.accent, u.theme.fg, u.theme.muted, 14.0)
+}
+
+/// A tree: items one a line, two leading spaces per level; rows with children open and close by their chevron
+/// (the Ui remembers which). Event: chosen(key), the row's line index.
+pub fn Ui.tree(mut u: Ui, key: str, items: str, selected: i64, height: f32) {
+    let id = u.block(key, "tree")
+    let expanded = u.memo.lookup("tree:${key}") ?? ""
+    u.ops.tree(u.parent, id, FLOW, FLOW, -1.0, height, items, expanded, selected, u.theme.field, u.theme.accent,
+               u.theme.fg, u.theme.muted, 14.0)
+}
+
+/// A bar chart: `values` comma-separated, `labels` one a line.
+pub fn Ui.bar_chart(mut u: Ui, values: str, labels: str, height: f32) {
+    let id = u.block("", "chart")
+    u.ops.bar_chart(u.parent, id, FLOW, FLOW, -1.0, height, values, labels, u.theme.accent, u.theme.muted, 14.0)
+}
+
+/// Page buttons for `pages` pages, `current` from 0. Event: chosen(key), the page in Event.index.
+pub fn Ui.pagination(mut u: Ui, key: str, pages: i64, current: i64) {
+    let id = u.block(key, "pages")
+    u.values.insert(id, "${current} ${pages}")
+    u.ops.pagination(u.parent, id, FLOW, FLOW, -1.0, -1.0, pages, current, u.theme.raised, u.theme.accent,
+                     u.theme.fg, u.theme.on_accent, 14.0)
+}
+
+// ---------------------------------------------------------------------------------------------- Dates and times
+
+/// A month calendar showing `value` ("YYYY-MM-DD"); ‹ › change the month shown (the Ui remembers it).
+/// Event: changed(key), the picked date in Event.text.
+pub fn Ui.calendar(mut u: Ui, key: str, value: str) {
+    let id = u.block(key, "calendar")
+    let month = u.memo.lookup("month:${key}") ?? ""
+    u.values.insert(id, value.clone())
+    u.ops.calendar(u.parent, id, FLOW, FLOW, 280.0, FLOW, value, month, u.theme.raised, u.theme.fg, u.theme.muted,
+                   u.theme.accent, u.theme.on_accent, 14.0)
+}
+
+/// A date field that opens a calendar. Event: changed(key), the picked date ("YYYY-MM-DD") in Event.text.
+pub fn Ui.date_picker(mut u: Ui, key: str, value: str, placeholder: str) {
+    let id = u.block(key, "date")
+    let month = u.memo.lookup("month:${key}") ?? ""
+    u.values.insert(id, value.clone())
+    u.ops.date_picker(u.parent, id, FLOW, FLOW, -1.0, 36.0, value, month, has(u.open, key), placeholder,
+                      u.theme.raised, u.theme.fg, u.theme.muted, u.theme.accent, u.theme.on_accent, 14.0)
+    u.ops.style(id + 900, "borderColor", u.theme.field)
+    if has(u.open, key) { u.ops.style(id, "borderColor", u.theme.field) }
+}
+
+/// A time ("HH:MM") with − and + for hours and minutes (minutes step by 5). Event: changed(key), the new time
+/// in Event.text.
+pub fn Ui.time_field(mut u: Ui, key: str, value: str) {
+    let id = u.block(key, "time")
+    u.values.insert(id, value.clone())
+    u.ops.time_field(u.parent, id, FLOW, FLOW, -1.0, 36.0, value, u.theme.field, u.theme.fg, 14.0)
+}
+
+// ---------------------------------------------------------------------------------------------- Small pieces
+
+/// Someone's initials in a circle `size` points across.
+pub fn Ui.avatar(mut u: Ui, name: str, size: f32) {
+    let id = u.block("", "avatar")
+    u.ops.avatar(u.parent, id, FLOW, FLOW, size, size, name, u.theme.accent, u.theme.on_accent)
+}
+
+/// A chip that is on or off. Event: pressed(key) (flip your bool).
+pub fn Ui.chip(mut u: Ui, key: str, text: str, on: bool) {
+    let id = u.block(key, "button")
+    u.ops.chip(u.parent, id, FLOW, FLOW, -1.0, 30.0, text, on, u.theme.raised, u.theme.accent, u.theme.fg, u.theme.on_accent, 14.0)
+}
+
+/// A message box: kind "info", "success", "warning" or "error".
+pub fn Ui.alert(mut u: Ui, kind: str, title: str, message: str) {
+    let id = u.block("", "alert")
+    u.ops.alert(u.parent, id, FLOW, FLOW, -1.0, -1.0, kind, title, message, u.theme.fg, 14.0)
+}
+
+/// `value` of `count` stars. Event: chosen(key), the stars picked (1 .. count) in Event.index.
+pub fn Ui.rating(mut u: Ui, key: str, value: i64, count: i64) {
+    let id = u.block(key, "rating")
+    u.ops.rating(u.parent, id, FLOW, FLOW, -1.0, -1.0, value, count, "#ffcc00", u.theme.muted, 20.0)
+}
+
+/// A path of places, one a line. Event: chosen(key), the place's index.
+pub fn Ui.breadcrumb(mut u: Ui, key: str, items: str) {
+    let id = u.block(key, "choice")
+    u.ops.breadcrumb(u.parent, id, FLOW, FLOW, -1.0, -1.0, items, u.theme.fg, u.theme.muted, 14.0)
+}
+
+/// Steps of a task, one a line, done up to `current`. Event: chosen(key), the step's index.
+pub fn Ui.steps(mut u: Ui, key: str, items: str, current: i64) {
+    let id = u.block(key, "choice")
+    u.ops.steps(u.parent, id, FLOW, FLOW, -1.0, -1.0, items, current, u.theme.accent, u.theme.on_accent,
+                u.theme.muted, u.theme.fg, 14.0)
+}
+
+/// A busy spinner.
+pub fn Ui.spinner(mut u: Ui) {
+    let id = u.block("", "spinner")
+    u.ops.spinner(u.parent, id, FLOW, FLOW, 24.0, 24.0, u.theme.accent)
+}
+
+// ---------------------------------------------------------------------------------------------- Containers
+
+/// A section with a title row that opens and closes it (`open`); its body shows while open.
+/// Event: pressed(key) (flip your bool).
+pub fn Ui.expander(mut u: Ui, key: str, title: str, open: bool, body: |mut Ui| -> ()) {
+    let id = u.block(key, "button")
+    let bg = u.theme.raised.clone()
+    u.ops.place(u.parent, id, "view", FLOW, FLOW, -1.0, 40.0)
+    u.ops.style(id, "flexDirection", "row")
+    u.ops.style(id, "alignItems", "center")
+    u.ops.style(id, "gap", "8")
+    u.ops.style(id, "paddingLeft", "12")
+    u.ops.style(id, "paddingRight", "12")
+    u.ops.style(id, "backgroundColor", bg)
+    u.ops.style(id, "borderRadius", "8")
+    u.ops.prop(id, "$$press", "1")
+    u.ops.icon(id, id + 3, if open { "cell:chevron-down" } else { "cell:chevron-right" }, 16.0, u.theme.muted)
+    u.ops.text(id, id + 1, title, u.theme.fg, 14.0, true)
+    if open { u.col(Layout { gap: 8.0, pad: 8.0 }, body) }
+}
+
+/// Two panes side by side: the first takes `ratio` (0..1) of the width.
+pub fn Ui.split(mut u: Ui, ratio: f32, first: |mut Ui| -> (), second: |mut Ui| -> ()) {
+    let id = u.block("", "row")
+    u.ops.place(u.parent, id, "view", FLOW, FLOW, -1.0, -1.0)
+    u.ops.style(id, "flexDirection", "row")
+    u.ops.style(id, "flexGrow", "1")
+    let saved = u.parent
+    let a = u.block("", "col")
+    u.ops.place(id, a, "view", FLOW, FLOW, -1.0, -1.0)
+    u.ops.style(a, "flex", "${ratio * 100.0}")
+    u.parent = a
+    first(mut u)
+    let line = u.block("", "divider")
+    u.ops.place(id, line, "view", FLOW, FLOW, 1.0, -1.0)
+    u.ops.style(line, "backgroundColor", u.theme.raised)
+    let b = u.block("", "col")
+    u.ops.place(id, b, "view", FLOW, FLOW, -1.0, -1.0)
+    u.ops.style(b, "flex", "${(1.0 - ratio) * 100.0}")
+    u.parent = b
+    second(mut u)
+    u.parent = saved
+}
+
+/// A keyboard shortcut: `combo` is "mod+s" (mod: Ctrl, or Cmd on a Mac), "shift+tab", "escape", "f5", a single
+/// key "a"... Event: pressed(name).
+pub fn Ui.shortcut(mut u: Ui, name: str, combo: str) { u.shortcuts.insert(combo.clone(), name.clone()) }
+
+/// A tick every `ms` milliseconds while this screen is shown (a clock, a poll, an animation step).
+/// Event: e.ticked().
+pub fn Ui.every(mut u: Ui, ms: u64) { u.tick_ms = ms }
+
+/// A column that scrolls when its children are taller than it: `l.height` points tall, or (no height) the room
+/// left in its parent.
+pub fn Ui.scroll(mut u: Ui, l: Layout, body: |mut Ui| -> ()) {
+    let id = u.block("", "scroll")
+    u.ops.place(u.parent, id, "scroll", FLOW, FLOW, l.width, l.height)
+    if l.height < 0.0 { u.ops.style(id, "flex", "1") }
+    if l.bg != "" { u.ops.style(id, "backgroundColor", l.bg) }
+    if l.radius > 0.0 { u.ops.style(id, "borderRadius", "${l.radius}") }
+    if l.gap > 0.0 { u.ops.line("y\t${id}\tc\tgap\t${l.gap}") }
+    if l.pad > 0.0 { u.ops.line("y\t${id}\tc\tpadding\t${l.pad}") }
+    if l.cls != "" { u.ops.style(id, "class", l.cls) }
+    let saved = u.parent
+    u.parent = id
+    body(mut u)
+    u.parent = saved
+    u.last = id
+}
+
+/// The screen's last operations: the keyboard shortcuts it binds.
+pub fn Ui.finish(mut u: Ui) {
+    u.flush_later()                       // open menus (ui_more3): over everything else
+    if u.shortcuts.len() == 0 { return }
+    let line = "K"
+    for k in u.shortcuts.keys_view() { line.push("\t${k}") }
+    u.ops.line(line)
+}
+
+/// Asks the host to close the window once this screen is shown.
+pub fn Ui.quit(mut u: Ui) { u.ops.quit() }
+
+/// Replaces the screen with ready-made operations (a designer form's `view()`): a form can run as a cell.App.
+pub fn Ui.screen(mut u: Ui, ops: str) { u.ops.out = ops.clone() }
+
+// ---------------------------------------------------------------------------------------------- events
+
+/// What a press on part `part` of component block `k` (kind `kind`) means (Event {} when nothing).
+fn Ui.event_of_part(mut u: Ui, k: u64, part: u64, key_in: str, kind: str) -> Event {
+    let key = key_in.clone()
+    if kind == "search" && part == 5 { return Event { kind: "change", key: key.clone(), text: "" } }
+    if kind == "dialog" && part >= 10 { return Event { kind: "choose", key: key.clone(), index: ((part - 10) / 10).to_i64() } }
+    if kind == "menu" {
+        let was_open = has(u.open, key)
+        u.open = without(u.open, key)
+        if part >= 10 { return Event { kind: "choose", key: key.clone(), index: ((part - 10) / 10).to_i64() } }
+        if !was_open { u.open.push(key.clone()) }
+        return Event {}
+    }
+    if kind == "table" && part >= 20 { return Event { kind: "choose", key: key.clone(), index: ((part - 20) / 20).to_i64() } }
+    if kind == "tree" && part >= 10 {
+        let i = (part - 10) / 4
+        if (part - 10) % 4 == 3 {
+            let mk = "tree:${key}"
+            let now = u.memo.lookup(mk) ?? ""
+            u.memo.insert(mk, tree_toggle(now, i))
+            return Event {}
+        }
+        return Event { kind: "choose", key: key.clone(), index: i.to_i64() }
+    }
+    if kind == "rating" && part >= 10 { return Event { kind: "choose", key: key.clone(), index: ((part - 10) / 10).to_i64() + 1 } }
+    if kind == "pages" {
+        let v = (u.values.lookup(k) ?? "0 1").split(" ")
+        let cur = std.num.parse_i64(v[0]) ?? 0
+        let pages = if v.len() > 1 { std.num.parse_i64(v[1]) ?? 1 } else { 1 }
+        return Event { kind: "choose", key: key.clone(), index: page_of_part(part, cur, pages) }
+    }
+    if kind == "time" {
+        let v = u.values.lookup(k) ?? "00:00"
+        return Event { kind: "change", key: key.clone(), text: time_step(v, part, 5) }
+    }
+    if kind == "calendar" || kind == "date" {
+        let mk = "month:${key}"
+        let value = u.values.lookup(k) ?? ""
+        let month = u.memo.lookup(mk) ?? ""
+        if kind == "date" && part == 900 {
+            if has(u.open, key) { u.open = without(u.open, key) } else { u.open.push(key.clone()) }
+            return Event {}
+        }
+        if part == 2 || part == 6 {
+            u.memo.insert(mk, month_step(month, value, if part == 2 { -1 } else { 1 }))
+            return Event {}
+        }
+        let day = date_of_part(month, value, part)
+        if day != "" {
+            u.open = without(u.open, key)
+            return Event { kind: "change", key: key.clone(), text: day }
+        }
+    }
+    u.event_of_part2(k, part, key, kind)
+}

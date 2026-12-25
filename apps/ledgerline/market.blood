@@ -1,0 +1,448 @@
+namespace ledgerline
+
+// Ledgerline's market and account: simulated prices (a random walk per symbol, made-up companies), headlines,
+// orders and positions. Pure functions: the tests below and every host run the same code.
+
+/// Today's points per symbol (one a tick, a second apart): the 1D chart.
+const DAY_POINTS: u64 = 240
+
+/// Made-up companies: symbol, name, sector, yesterday's close, how much it moves.
+const SYMS: [str; 12] = ["AURA", "BOLT", "CRUX", "DUNE", "EMBR", "FERN", "GLOW", "HALO", "IRIS", "JADE", "KITE", "MOSS"]
+const NAMES: [str; 12] = ["Aura Robotics", "Bolt Energy", "Crux Labs", "Dune Freight", "Ember Foods", "Fern Health",
+                          "Glow Media", "Halo Air", "Iris Semiconductor", "Jade Bank", "Kite Cloud", "Moss Materials"]
+const SECTORS: [str; 12] = ["Technology", "Energy", "Healthcare", "Industrials", "Consumer", "Healthcare",
+                            "Communication", "Industrials", "Technology", "Financials", "Technology", "Materials"]
+const BASES: [f64; 12] = [182.40, 38.62, 9.84, 77.15, 23.40, 61.08, 4.51, 118.70, 412.30, 54.25, 96.80, 31.12]
+const SIGMAS: [f64; 12] = [0.0011, 0.0009, 0.0018, 0.0006, 0.0007, 0.0008, 0.0021, 0.0010, 0.0013, 0.0005, 0.0012, 0.0008]
+
+@derive(std.Json)
+pub struct Quote {
+    sym: str = ""
+    name: str = ""
+    sector: str = ""
+    prev: f64 = 0.0
+    open: f64 = 0.0
+    last: f64 = 0.0
+    high: f64 = 0.0
+    low: f64 = 0.0
+    volume: f64 = 0.0
+    sigma: f64 = 0.001
+    day: Vec<f64> = Vec.new<f64>()
+}
+
+@derive(std.Json)
+pub struct Headline {
+    /// seconds into the session it came at (Market.ticks)
+    at: i64 = 0
+    sym: str = ""
+    text: str = ""
+    up: bool = true
+}
+
+@derive(std.Json)
+pub struct Market {
+    quotes: Vec<Quote> = Vec.new<Quote>()
+    news: Vec<Headline> = Vec.new<Headline>()
+    seed: u64 = 20261224
+    ticks: i64 = 0
+}
+
+@derive(std.Json)
+pub struct Position {
+    sym: str = ""
+    qty: f64 = 0.0
+    /// the average price paid
+    cost: f64 = 0.0
+}
+
+@derive(std.Json)
+pub struct Order {
+    id: i64 = 0
+    sym: str = ""
+    buy: bool = true
+    qty: f64 = 0.0
+    limit: bool = false
+    /// the limit price (limit orders)
+    at: f64 = 0.0
+    /// "Open", "Filled", "Cancelled" or "Rejected"
+    status: str = "Open"
+    /// the price it filled at
+    price: f64 = 0.0
+    /// "HH:MM:SS" it was placed
+    time: str = ""
+    note: str = ""
+}
+
+@derive(std.Json)
+pub struct Account {
+    cash: f64 = 100000.0
+    realized: f64 = 0.0
+    positions: Vec<Position> = Vec.new<Position>()
+    orders: Vec<Order> = Vec.new<Order>()
+    next_id: i64 = 1
+    /// the watchlist: ",SYM,SYM,"
+    starred: str = ",AURA,IRIS,KITE,BOLT,JADE,HALO,"
+}
+
+// ---------------------------------------------------------------------------------------------- the market
+
+fn sym_hash(s: str) -> u64 {
+    let h = 1469598103934665603u64
+    for i in 0..s.len() { h = std.u64.wrapping_mul(h ^ s.byte(i).to_u64(), 1099511628211u64) }
+    h
+}
+
+/// A step of the walk: a number in about −1..1, bell-shaped (the mean of three uniform draws, scaled).
+fn wiggle(seed: u64) -> f64 {
+    let s1 = rnd_next(seed)
+    let s2 = rnd_next(s1)
+    (rnd_unit(seed) + rnd_unit(s1) + rnd_unit(s2) - 1.5) / 1.5 * 1.7
+}
+
+/// The session at its start: every symbol opened near yesterday's close and has traded for a while.
+pub fn new_market(seed: u64) -> Market {
+    let m = Market { seed }
+    for i in 0..12u64 {
+        let q = Quote { sym: SYMS[i].clone(), name: NAMES[i].clone(), sector: SECTORS[i].clone(), prev: BASES[i], sigma: SIGMAS[i] }
+        m.seed = rnd_next(m.seed ^ sym_hash(q.sym))
+        q.open = BASES[i] * (1.0 + (rnd_unit(m.seed) - 0.5) * 0.01)
+        q.last = q.open
+        q.high = q.open
+        q.low = q.open
+        m.quotes.push(q)
+    }
+    for _ in 0..120 { m.step_prices() }
+    m.ticks = 0
+    m.news = first_news()
+    m
+}
+
+/// Every price moves one step (a tick).
+pub fn Market.step_prices(mut m: Market) {
+    for i in 0..m.quotes.len() {
+        m.seed = rnd_next(m.seed)
+        let w = wiggle(m.seed)
+        m.seed = rnd_next(rnd_next(rnd_next(m.seed)))
+        let q = m.quotes[i].clone()
+        // a little pull back towards the open, so a day does not run away
+        let pull = (q.open - q.last) / q.open * 0.002
+        let next = q.last * (1.0 + w * q.sigma + pull)
+        let p = if next < 0.01 { 0.01 } else { next }
+        m.quotes[i].last = p
+        if p > q.high { m.quotes[i].high = p }
+        if p < q.low { m.quotes[i].low = p }
+        m.quotes[i].volume = q.volume + (rnd_unit(m.seed) * 2400.0 + 100.0).to_i64().to_f64()
+        m.quotes[i].day.push(p)
+        if m.quotes[i].day.len() > DAY_POINTS { m.quotes[i].day.drop_front(1) }
+    }
+}
+
+/// A second of the session: prices move, now and then a headline comes (and moves its stock).
+pub fn Market.tick(mut m: Market) {
+    m.ticks = m.ticks + 1
+    m.step_prices()
+    if m.ticks % 17 == 0 {
+        m.seed = rnd_next(m.seed)
+        let i = (rnd_unit(m.seed) * m.quotes.len().to_f64()).to_u64() % m.quotes.len()
+        m.seed = rnd_next(m.seed)
+        let up = rnd_unit(m.seed) > 0.45
+        m.seed = rnd_next(m.seed)
+        let t = (rnd_unit(m.seed) * 8.0).to_u64() % 8
+        let h = Headline { at: m.ticks, sym: m.quotes[i].sym.clone(), up, text: headline(m.quotes[i].name, up, t) }
+        let jump = 1.0 + (if up { 1.0 } else { -1.0 }) * (0.004 + rnd_unit(rnd_next(m.seed)) * 0.008)
+        m.quotes[i].last = m.quotes[i].last * jump
+        let news = Vec.new<Headline>()
+        news.push(h)
+        for k in 0..m.news.len() { if k < 39 { news.push(m.news[k].clone()) } }
+        m.news = news
+    }
+}
+
+const GOOD_NEWS: [str; 8] = ["NAME beats estimates and raises its full-year outlook", "NAME wins a multi-year supply contract",
+    "Analysts upgrade NAME to Buy", "NAME announces a share buyback", "NAME's new product line sells out in its first week",
+    "NAME expands into three new markets", "NAME reports record quarterly orders", "Regulators clear NAME's merger"]
+const BAD_NEWS: [str; 8] = ["NAME cuts guidance on softer demand", "NAME shares slip after a supplier warning",
+    "Analysts downgrade NAME to Hold", "NAME delays its product launch", "NAME faces a recall of one model",
+    "NAME's chief financial officer steps down", "NAME misses revenue estimates", "A short seller targets NAME"]
+
+pub fn headline(name: str, up: bool, t: u64) -> str {
+    (if up { GOOD_NEWS[t % 8] } else { BAD_NEWS[t % 8] }).replace("NAME", name)
+}
+
+fn first_news() -> Vec<Headline> {
+    let v = Vec.new<Headline>()
+    v.push(Headline { at: -300, sym: "IRIS", up: true, text: headline("Iris Semiconductor", true, 6) })
+    v.push(Headline { at: -900, sym: "GLOW", up: false, text: headline("Glow Media", false, 6) })
+    v.push(Headline { at: -1800, sym: "KITE", up: true, text: headline("Kite Cloud", true, 2) })
+    v.push(Headline { at: -2700, sym: "BOLT", up: false, text: headline("Bolt Energy", false, 0) })
+    v.push(Headline { at: -3600, sym: "AURA", up: true, text: headline("Aura Robotics", true, 1) })
+    v.push(Headline { at: -5400, sym: "JADE", up: true, text: headline("Jade Bank", true, 3) })
+    v
+}
+
+pub fn Market.index_of(m: Market, sym: str) -> i64 {
+    for i in 0..m.quotes.len() { if m.quotes[i].sym == sym { return i.to_i64() } }
+    -1
+}
+
+pub fn Market.price_of(m: Market, sym: str) -> f64 {
+    let i = m.index_of(sym)
+    if i < 0 { 0.0 } else { m.quotes[i.to_u64()].last }
+}
+
+pub fn change_of(q: Quote) -> f64 { if q.prev == 0.0 { 0.0 } else { (q.last - q.prev) / q.prev * 100.0 } }
+
+/// The points of a range: 0 today (live), 1 a week, 2 a month, 3 six months, 4 a year. Past days are a walk back
+/// from yesterday's close, the same every time for a symbol; the last point is the price now.
+pub fn history(q: Quote, range: i64) -> Vec<f64> {
+    if range <= 0 { return q.day.clone() }
+    let n = if range == 1 { 70u64 } else if range == 2 { 66u64 } else if range == 3 { 126u64 } else { 252u64 }
+    let step = if range == 1 { q.sigma * 6.0 } else { q.sigma * 14.0 }
+    let back = Vec.new<f64>()
+    let p = q.prev
+    let seed = sym_hash(q.sym) ^ std.u64.wrapping_mul(range.to_u64(), 7919u64)
+    back.push(p)
+    for _ in 1..n {
+        seed = rnd_next(seed)
+        let w = wiggle(seed)
+        seed = rnd_next(rnd_next(rnd_next(seed)))
+        // a slow trend per symbol, so a year has a shape
+        let trend = ((sym_hash(q.sym) % 7).to_f64() - 3.0) * step * 0.08
+        p = p / (1.0 + w * step + trend)
+        back.push(p)
+    }
+    let out = Vec.new<f64>()
+    let k = back.len()
+    for i in 0..k { out.push(back[k - 1 - i]) }
+    out.push(q.last)
+    out
+}
+
+/// Every `n`th point of `v` and its last (a sparkline needs few).
+pub fn thin(v: Vec<f64>, want: u64) -> Vec<f64> {
+    if v.len() <= want || want < 2 { return v.clone() }
+    let out = Vec.new<f64>()
+    for i in 0..want { out.push(v[i * (v.len() - 1) / (want - 1)]) }
+    out
+}
+
+// ---------------------------------------------------------------------------------------------- the account
+
+pub fn Account.held(a: Account, sym: str) -> f64 {
+    for p in a.positions { if p.sym == sym { return p.qty } }
+    0.0
+}
+
+pub fn Account.cost_of(a: Account, sym: str) -> f64 {
+    for p in a.positions { if p.sym == sym { return p.cost } }
+    0.0
+}
+
+pub fn Account.is_starred(a: Account, sym: str) -> bool { a.starred.contains(",${sym},") }
+
+pub fn Account.toggle_star(mut a: Account, sym: str) {
+    if a.is_starred(sym) { a.starred = a.starred.replace(",${sym},", ",") } else { a.starred.push("${sym},") }
+    if !a.starred.starts_with(",") { a.starred = ",${a.starred}" }
+}
+
+/// Why an order cannot go in ("" when it can): a buy needs the cash, a sell the shares.
+pub fn Account.check(a: Account, sym: str, buy: bool, qty: f64, price: f64) -> str {
+    if qty < 1.0 { return "Enter how many shares" }
+    if qty != qty.to_i64().to_f64() { return "Shares are whole numbers" }
+    if price <= 0.0 { return "Enter a price" }
+    if buy && qty * price > a.cash + 0.005 { return "Not enough cash: this needs $$${fixed(qty * price, 2)}, you have $$${fixed(a.cash, 2)}" }
+    if !buy && qty > a.held(sym) { return "You hold ${fixed(a.held(sym), 0)} ${sym}" }
+    ""
+}
+
+/// A fill: the position grows (its average price follows) or shrinks (the gain is realised), and the cash moves.
+pub fn Account.fill(mut a: Account, sym: str, buy: bool, qty: f64, price: f64) {
+    let kept = Vec.new<Position>()
+    let found = false
+    for p in a.positions {
+        if p.sym != sym { kept.push(p.clone()); continue }
+        found = true
+        if buy {
+            let q = p.qty + qty
+            kept.push(Position { sym: sym.clone(), qty: q, cost: (p.qty * p.cost + qty * price) / q })
+        } else {
+            a.realized = a.realized + (price - p.cost) * qty
+            let q = p.qty - qty
+            if q > 0.0 { kept.push(Position { sym: sym.clone(), qty: q, cost: p.cost }) }
+        }
+    }
+    if !found && buy { kept.push(Position { sym: sym.clone(), qty, cost: price }) }
+    a.positions = kept
+    a.cash = if buy { a.cash - qty * price } else { a.cash + qty * price }
+}
+
+/// The price a market order gets: a cent or so worse than the last trade (the spread).
+pub fn market_price(last: f64, buy: bool) -> f64 {
+    let spread = if last * 0.0004 < 0.01 { 0.01 } else { last * 0.0004 }
+    if buy { last + spread } else { last - spread }
+}
+
+/// Places an order: a market order (or a limit the market already meets) fills now, a limit waits. Returns what
+/// to tell the user.
+pub fn Account.place(mut a: Account, m: Market, sym: str, buy: bool, qty: f64, limit: bool, at: f64, time: str) -> str {
+    let last = m.price_of(sym)
+    let price = if limit { at } else { market_price(last, buy) }
+    let why = a.check(sym, buy, qty, price)
+    let o = Order { id: a.next_id, sym: sym.clone(), buy, qty, limit, at, time: time.clone() }
+    a.next_id = a.next_id + 1
+    if why != "" { return why }
+    let now = !limit || (buy && last <= at) || (!buy && last >= at)
+    if now {
+        let fp = if limit { last } else { price }
+        a.fill(sym, buy, qty, fp)
+        o.status = "Filled"
+        o.price = fp
+    }
+    a.orders = prepend(a.orders, o)
+    if now { "${if buy { "Bought" } else { "Sold" }} ${fixed(qty, 0)} ${sym} at $$${fixed(a.orders[0].price, 2)}" }
+    else { "Limit order to ${if buy { "buy" } else { "sell" }} ${fixed(qty, 0)} ${sym} at $$${fixed(at, 2)} is working" }
+}
+
+fn prepend(v: Vec<Order>, o: Order) -> Vec<Order> {
+    let out = Vec.new<Order>()
+    out.push(o.clone())
+    for x in v { if out.len() < 200 { out.push(x.clone()) } }
+    out
+}
+
+/// Open limit orders the market reached fill (or are rejected when the cash or shares are gone); what to tell.
+pub fn Account.match_orders(mut a: Account, m: Market) -> str {
+    let said = ""
+    for i in 0..a.orders.len() {
+        let o = a.orders[i].clone()
+        if o.status != "Open" { continue }
+        let last = m.price_of(o.sym)
+        if !((o.buy && last <= o.at) || (!o.buy && last >= o.at)) { continue }
+        let why = a.check(o.sym, o.buy, o.qty, last)
+        if why != "" { a.orders[i].status = "Rejected"; a.orders[i].note = why.clone(); said = "Order rejected: ${why}"; continue }
+        a.fill(o.sym, o.buy, o.qty, last)
+        a.orders[i].status = "Filled"
+        a.orders[i].price = last
+        said = "Limit filled: ${if o.buy { "bought" } else { "sold" }} ${fixed(o.qty, 0)} ${o.sym} at $$${fixed(last, 2)}"
+    }
+    said
+}
+
+pub fn Account.cancel(mut a: Account, id: i64) -> bool {
+    for i in 0..a.orders.len() {
+        if a.orders[i].id == id && a.orders[i].status == "Open" { a.orders[i].status = "Cancelled"; return true }
+    }
+    false
+}
+
+pub fn Account.open_orders(a: Account) -> Vec<Order> {
+    let out = Vec.new<Order>()
+    for o in a.orders { if o.status == "Open" { out.push(o.clone()) } }
+    out
+}
+
+/// What the shares are worth now.
+pub fn Account.invested(a: Account, m: Market) -> f64 {
+    let t = 0.0
+    for p in a.positions { t = t + p.qty * m.price_of(p.sym) }
+    t
+}
+
+/// Gain on the shares held since they were bought (not yet realised).
+pub fn Account.unrealized(a: Account, m: Market) -> f64 {
+    let t = 0.0
+    for p in a.positions { t = t + p.qty * (m.price_of(p.sym) - p.cost) }
+    t
+}
+
+/// Today's change in what the shares are worth (against yesterday's closes).
+pub fn Account.day_change(a: Account, m: Market) -> f64 {
+    let t = 0.0
+    for p in a.positions {
+        let i = m.index_of(p.sym)
+        if i >= 0 { let q = m.quotes[i.to_u64()].clone(); t = t + p.qty * (q.last - q.prev) }
+    }
+    t
+}
+
+// ---------------------------------------------------------------------------------------------- tests
+
+test "the market is the same for the same seed and moves on each tick" {
+    let a = new_market(7)
+    let b = new_market(7)
+    assert a.quotes.len() == 12 && a.quotes[0].last == b.quotes[0].last
+    assert a.quotes[0].day.len() == 120
+    let before = a.quotes[3].last
+    a.tick()
+    assert a.quotes[3].last != before && a.ticks == 1 && a.quotes[3].day.len() == 121
+    for q in a.quotes { assert q.low <= q.last && q.last <= q.high && q.last > 0.0 }
+}
+
+test "a headline comes every 17 seconds" {
+    let m = new_market(3)
+    let n = m.news.len()
+    for _ in 0..17 { m.tick() }
+    assert m.news.len() == n + 1 && m.news[0].at == 17 && m.news[0].text != ""
+}
+
+test "history ends at the price now and has the range's length" {
+    let m = new_market(9)
+    let q = m.quotes[1].clone()
+    let w = history(q, 1)
+    assert w.len() == 71 && w[w.len() - 1] == q.last && w[w.len() - 2] == q.prev
+    assert history(q, 4).len() == 253
+    assert history(q, 0).len() == q.day.len()
+    assert thin(history(q, 4), 30).len() == 30
+}
+
+test "buying and selling move cash, shares and the average price" {
+    let a = Account {}
+    a.fill("AURA", true, 10.0, 100.0)
+    a.fill("AURA", true, 10.0, 120.0)
+    assert a.held("AURA") == 20.0 && a.cost_of("AURA") == 110.0 && a.cash == 100000.0 - 2200.0
+    a.fill("AURA", false, 5.0, 130.0)
+    assert a.held("AURA") == 15.0 && a.cost_of("AURA") == 110.0 && a.realized == 100.0
+    a.fill("AURA", false, 15.0, 100.0)
+    assert a.positions.len() == 0 && a.realized == 100.0 - 150.0
+}
+
+test "orders are checked: cash, shares, whole numbers" {
+    let a = Account { cash: 1000.0 }
+    assert a.check("BOLT", true, 10.0, 50.0) == ""
+    assert a.check("BOLT", true, 30.0, 50.0).starts_with("Not enough cash")
+    assert a.check("BOLT", false, 1.0, 50.0) == "You hold 0 BOLT"
+    assert a.check("BOLT", true, 0.0, 50.0) == "Enter how many shares"
+    assert a.check("BOLT", true, 1.5, 50.0) == "Shares are whole numbers"
+}
+
+test "a market order fills now, a limit waits until the price reaches it" {
+    let m = new_market(11)
+    let a = Account {}
+    let last = m.price_of("JADE")
+    let said = a.place(m, "JADE", true, 10.0, false, 0.0, "10:00:00")
+    assert said.starts_with("Bought 10 JADE") && a.held("JADE") == 10.0 && a.orders[0].status == "Filled"
+    let _ = a.place(m, "JADE", true, 5.0, true, last * 0.5, "10:00:01")
+    assert a.orders[0].status == "Open" && a.open_orders().len() == 1
+    assert a.match_orders(m) == ""
+    // the price falls to the limit
+    let i = m.index_of("JADE").to_u64()
+    m.quotes[i].last = last * 0.49
+    assert a.match_orders(m).starts_with("Limit filled") && a.held("JADE") == 15.0
+    let _ = a.place(m, "JADE", false, 5.0, true, last * 3.0, "10:00:02")
+    assert a.cancel(a.orders[0].id) && a.orders[0].status == "Cancelled" && !a.cancel(a.orders[0].id)
+}
+
+test "the watchlist stars and unstars" {
+    let a = Account { starred: ",AURA," }
+    a.toggle_star("BOLT")
+    assert a.is_starred("BOLT") && a.is_starred("AURA")
+    a.toggle_star("AURA")
+    assert !a.is_starred("AURA") && a.starred == ",BOLT,"
+}
+
+test "numbers read well" {
+    assert fixed(1234.5, 2) == "1,234.50" && fixed(-3.14159, 2) == "−3.14" && fixed(0.004, 2) == "0.00"
+    assert pct(1.84) == "+1.8%" && pct(-0.75) == "−0.8%"
+    assert iso(days_from_civil(2026, 12, 24)) == "2026-12-24" && weekday(days_from_civil(2026, 12, 24)) == 3
+    assert days_from_civil(2026, 12, 24) == FALLBACK_DAY
+}

@@ -1,0 +1,45 @@
+namespace celltui
+
+/// Written when a form starts: hide the cursor, alternate screen, mouse (button + drag) and bracketed paste.
+pub const ENTER: str = "\x1b[?25l\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h"
+/// Written when it ends (also after a failure): everything back as it was.
+pub const LEAVE: str = "\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[0m\x1b[?25h\x1b[?1049l"
+
+/// Waits up to `wait` ms for input and decodes it (an empty list when the time ran out). Ctrl+D / a closed
+/// input reads as the key "\x04".
+pub fn read_events(wait: i32) -> Vec<batatui.Event> needs { std.sys.Stdio, std.os.Libc } fails { std.sys.IoError } {
+    let status = std.os.term_poll(0,std.os.POLLIN,wait)
+    if status == 0 || status == -std.os.EINTR { return [] }
+    if status < 0 { return [.Key("\x04")] }
+    let bytes = std.bytes.Bytes.new()
+    loop {
+        if std.sys.Stdio.read_in(mut bytes)? == 0 { return [.Key("\x04")] }
+        let input = bytes.to_str() ?? ""
+        let incomplete = input.is_empty() || input.ends_with("\x1b") || input.ends_with("\x1b[") ||
+            input.ends_with("\x1bO") || (input.contains("\x1b[200~") && !input.contains("\x1b[201~"))
+        if !incomplete || bytes.len() > 1048576 || std.os.term_poll(0,std.os.POLLIN,25) <= 0 {
+            return batatui.decode_events(input)
+        }
+    }
+}
+
+/// The screen of a form at a size, as plain text (tests and `--dump`).
+pub fn Form.snapshot(mut f: Form, w: u64, h: u64) -> str {
+    let b = batatui.Buffer.new(batatui.rect(0,0,w,h))
+    f.render(mut b)
+    b.plain()
+}
+/// Feeds keys by name (tests and `--keys`), comma separated: "Tab,Down,Enter,a,b".
+pub fn Form.feed(mut f: Form, keys: str) {
+    for k in keys.split(",") {
+        let name = k.trim()
+        if name.is_empty() { continue }
+        f.key(if name == "Comma" { "," } else { name.clone() })
+    }
+}
+/// Local wall-clock time in nanoseconds since 1970 (UTC when the time zone cannot be read).
+pub fn local_now() -> u64 needs { std.sys.Clock } {
+    let t = std.sys.Clock.wall()
+    let off = try { std.sys.Clock.zone_offset(t)? } catch { std.sys.IoError { .. } => 0 }
+    (t.ns+off*1000000000).to_u64()
+}

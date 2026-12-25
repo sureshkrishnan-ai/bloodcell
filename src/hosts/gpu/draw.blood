@@ -1,0 +1,803 @@
+namespace cell
+
+// GPU host: draws the core's element tree with Blood's `ui` package every frame.
+// The core lays the tree out (src/core/flex.blood); this host only places each element at its frame (a layer in
+// its parent's box) and draws it: boxes, text, fields, icons (hosts/gpu/icons.blood), plots, scroll views.
+
+pub enum GpuMsg {
+    Tick
+    Press(u64)
+    Edit(u64, str)
+    Key(str)
+    /// a text area's new text, and the line field to move the keyboard to (Enter, Backspace on an empty line)
+    EditFocus(u64, str, ui.Id)
+    /// move the keyboard to a text area's other line (Up, Down)
+    Focus(ui.Id)
+    /// time to look at scroll offsets ($scroll): the desktop loop reports the ones that moved (a scroll moves
+    /// without asking the app to draw again, so the loop polls while such a scroll is on the screen)
+    Poll
+}
+
+/// The ui.Id the GPU host gives element `slot`'s own node (what draw_node / draw_body key it as): the run loop
+/// reads a scroll's offset with it (Scene.scroll_of).
+pub fn node_id(t: Tree, lay: Frames, slot: u64, vp_w: f32, vp_h: f32) -> ui.Id {
+    let chain = Vec.new<u64>()
+    let a = slot
+    while a != 0 { chain.push(a); if a == t.root { break }; a = t.elems[a].parent }
+    let base = ui.Id.root().child("app")
+    if t.root < lay.frames.len() {
+        let rf = lay.frames[t.root]
+        if rf.h > vp_h + 1.0 || rf.w > vp_w + 1.0 { base = base.child("appc") }
+    }
+    let i = chain.len()
+    while i > 0 {
+        i = i - 1
+        let e = chain[i]
+        base = base.child("p${e}").child("e${e}")
+        if i > 0 && t.elems[e].tag == "scroll" { base = base.child("c${e}") }
+    }
+    base
+}
+
+/// The text a `text` element shows: its text nodes and nested texts', in order.
+fn text_in(t: Tree, id: u64) -> str {
+    if t.elems[id].tag == "#text" { return t.elems[id].text.clone() }
+    let out = ""
+    for k in t.elems[id].kids { out.push(text_in(t, k)) }
+    out
+}
+
+fn key_in(k: str) -> Option<ui.KeyIn> {
+    let parts = k.split("+")
+    let last = parts[parts.len() - 1].clone()
+    if last == "escape" { return .Some(.Escape) }
+    if last == "enter" || last == "return" { return .Some(.Enter) }
+    if last == "backspace" { return .Some(.Backspace) }
+    if last == "delete" { return .Some(.Delete) }
+    if last == "tab" { return .Some(.Tab) }
+    if last == "space" { return .Some(.Space) }
+    if last == "up" { return .Some(.Up) }
+    if last == "down" { return .Some(.Down) }
+    if last == "left" { return .Some(.Left) }
+    if last == "right" { return .Some(.Right) }
+    if last == "home" { return .Some(.Home) }
+    if last == "end" { return .Some(.End) }
+    if last == "pageup" { return .Some(.PageUp) }
+    if last == "pagedown" { return .Some(.PageDown) }
+    if last == "plus" { return .Some(.Char { ch: 43u32 }) }
+    if last.len() >= 2 && last.byte(0) == 102u8 {
+        let n = std.num.parse_u64(last[1..last.len()]) ?? 0
+        if n >= 1 && n <= 24 { return .Some(.F { n: n.to_u8() }) }
+    }
+    if last.len() == 1 { return .Some(.Char { ch: last.byte(0).to_u32() }) }
+    .None
+}
+
+pub fn draw_tree(t: Tree, mut v: ui.View<GpuMsg>) {
+    if t.root == 0 || t.root >= t.elems.len() { return }
+    let vp = v.vp()
+    draw_with(t, t.layout(vp.w, vp.h, t.metrics), mut v)
+}
+
+/// draw_tree with a layout the host already has (it lays out again only when the tree or the window changed).
+pub fn draw_with(t: Tree, lay: Frames, mut v: ui.View<GpuMsg>) {
+    // the screen's keyboard shortcuts ("mod+s", "escape", ...): window keys
+    for k in t.keys {
+        if key_in(k) is .Some(kin) {
+            v.key(kin, ui.Mods { cmd: k.contains("mod+"), shift: k.contains("shift+"), opt: k.contains("alt+") }, GpuMsg.Key(k.clone()))
+        }
+    }
+    if t.root == 0 || t.root >= t.elems.len() || lay.frames.len() < t.elems.len() { return }
+    let window = ui.Color.from_rgb(if t.dark { 0x303236u32 } else { 0xdcdfe3u32 }, 1.0)
+    let bg = v.style(ui.Style { bg: .Some(window) })
+    // a form taller or wider than the window (a designer form of 460 x 1540): the window scrolls it
+    let rf = lay.frames[t.root]
+    let vp = v.vp()
+    if rf.h > vp.h + 1.0 || rf.w > vp.w + 1.0 {
+        v.scroll("app", ui.Box { w: .Fill, h: .Fill, style: bg }) { mut v =>
+            v.stack("appc", ui.Box { w: fixed(rf.w), h: fixed(rf.h) }) { mut v =>
+                draw_node(t, lay, t.root, 0.0, 0.0, window, mut v)
+            }
+        }
+        return
+    }
+    v.stack("app", ui.Box { w: .Fill, h: .Fill, style: bg }) { mut v =>
+        draw_node(t, lay, t.root, 0.0, 0.0, window, mut v)
+    }
+}
+
+/// A field's padding: its own left / right, and one line centred in its frame (Blood's field draws text at the top).
+fn field_pad(l: Look, f: Frame) -> ui.Insets {
+    let v = (f.h - l.font * 1.55) / 2.0
+    let vp = if v > 0.0 { v } else { 0.0 }
+    ui.Insets { left: l.pad.left, right: l.pad.right, top: vp, bottom: vp }
+}
+
+fn fixed(n: f32) -> ui.Sizing { .Fixed { pt: if n > 0.0 { n } else { 0.0 } } }
+
+/// Whether a text element holds other text elements (runs with their own style).
+fn has_spans(t: Tree, id: u64) -> bool {
+    for k in t.elems[id].kids { if t.elems[k].alive && t.elems[k].tag == "text" { return true } }
+    false
+}
+
+/// Element `id` at its frame, inside a parent whose box starts at (ox, oy).
+fn draw_node(t: Tree, lay: Frames, id: u64, ox: f32, oy: f32, under: ui.Color, mut v: ui.View<GpuMsg>) {
+    let tag = t.elems[id].tag.clone()
+    if !t.elems[id].alive || tag == "#text" || tag == "#slot" { return }
+    let l = t.elems[id].look
+    if l.hidden { return }
+    let f = lay.frames[id]
+    let dx = if f.x > ox { f.x - ox } else { 0.0 }
+    let dy = if f.y > oy { f.y - oy } else { 0.0 }
+    v.col("p${id}", ui.Box { pad: ui.Insets { left: dx, top: dy } }) { mut v =>
+        draw_body(t, lay, id, tag, l, f, under, mut v)
+    }
+}
+
+fn see_through(c: Option<Rgba>) -> Option<ui.Color> {
+    match c { .Some(x) => .Some(ui.Color.from_rgb(x.rgb, x.a)), .None => Option<ui.Color>.None }
+}
+
+fn draw_body(t: Tree, lay: Frames, id: u64, tag: str, l: Look, f: Frame, under: ui.Color, mut v: ui.View<GpuMsg>) {
+    let key = "e${id}"
+    let rid = t.id_of(id)      // events carry the app's id (id here is the tree's slot)
+    let leaf = tag == "text" || tag == "input"
+    let empty_field = tag == "input" && get(t.elems[id].props, "value") == ""
+    // a see-through fill on a positioned box (a dialog's dim, a sheet's backdrop) keeps its alpha: it lies over
+    // the screen, not over one colour, so mixing it with `under` would paint the screen out
+    let see = l.absolute && (match l.bg { .Some(x) => x.a < 0.999, .None => false })
+    let bg = if see { see_through(l.bg) } else { ink_of(l.bg, under) }
+    let inside = if see { under } else { bg ?? under }
+    let st = v.style(ui.Style {
+        bg, hover_bg: ink_of(l.hover_bg, under), pressed_bg: ink_of(l.active_bg, under), radius: l.radius, border_w: l.border_w
+        border: ink_of(l.border, inside), opacity: l.opacity, color: ink_of(l.color, inside)
+        // padding only matters where the element draws its own content (text, fields); children have frames
+        pad: if tag == "input" { field_pad(l, f) } else if leaf { insets(l.pad) } else { ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 } }
+        shadow_blur: l.shadow, shadow_dy: if l.shadow > 0.0 { 1.0 } else { 0.0 }, shadow_alpha: if l.shadow > 0.0 { 0.25 } else { 0.0 }
+        font: ui.Font.aligned(l.font, face_ui(l.face), if empty_field { ui.TextAlign.Left } else { text_align_ui(l.text_align) })
+        text_align: .Some(if empty_field { ui.TextAlign.Left } else { text_align_ui(l.text_align) })
+        overlay: l.absolute, blocks_input: false
+        // style "transition" (a form's property: "smooth", "snappy", "bouncy", "300ms"): hover, press and moves glide
+        animate: get(t.elems[id].style, "transition") != "", transition: fx_transition(get(t.elems[id].style, "transition"))
+    })
+    let w = fixed(f.w)
+    let h = fixed(f.h)
+    // effect boxes (effects/draw_effects.blood): pointer areas, tilt, glass, shaders, dots
+    if tag == "view" && (is_fx(t, id) || smooth_box(t, id, l)) { draw_fx(t, lay, id, l, f, under, mut v); return }
+    if tag == "text" {
+        if has_spans(t, id) {
+            // nested texts with their own style ("0.62 <small>mi</small>"): a row of runs, bottoms lined up
+            let jl = if l.text_align is .Right { ui.Justify.End } else if l.text_align is .Center { ui.Justify.Center } else { ui.Justify.Start }
+            v.row(key, ui.Box { w, h, align: ui.Align.End, justify: jl, gap: 0.0 }) { mut v =>
+                for k in t.elems[id].kids {
+                    if t.elems[k].tag == "#text" { v.text_box("e${k}", t.elems[k].text, .Hug, .Hug, st) }
+                    else if t.elems[k].alive { v.text_box("e${k}", t.text_of(k), .Hug, .Hug, run_style(t, k, inside, mut v)) }
+                }
+            }
+        } else {
+            v.text_box(key, t.text_of(id), w, h, st)
+        }
+        if l.press { v.on_click(GpuMsg.Press(rid)) }
+        return
+    }
+    if tag == "input" && get(t.elems[id].props, "$$keys") == "1" {
+        draw_keys(t, id, l, f, inside, mut v)
+        return
+    }
+    if tag == "input" {
+        let value = get(t.elems[id].props, "value")
+        if get(t.elems[id].props, "secure") == "true" {
+            // a password: the field shows dots; what is typed after them is added to the real text
+            v.field(key, get(t.elems[id].props, "placeholder"), dots(value),
+                ui.FieldSpec { w, h, style: st }, |move text| GpuMsg.Edit(rid, unmask(value, text)))
+            return
+        }
+        let submit = if get(t.elems[id].props, "$$submit") == "1" { "${value}\n" } else { "" }
+        // a field whose own text is invisible (the OTP boxes draw the digits): the name U+200C tells a host that
+        // shows fields with its own widgets (the web page's inputs) to hide their text and caret too
+        let hidden = match l.color { .Some(c) => c.a <= 0.001, .None => false }
+        let ph = get(t.elems[id].props, "placeholder")
+        v.field(key, if hidden && ph == "" { "\u{200c}" } else { ph }, value,
+            ui.FieldSpec { w, h, style: st }, |move text| GpuMsg.Edit(rid, move text))
+        // a terminal's input line: Enter sends the text with "\n" after it
+        if submit != "" { v.on_key(.Enter, ui.Mods {}, GpuMsg.Edit(rid, submit)) }
+        return
+    }
+    if tag == "code" {
+        draw_code(t, id, l, f, inside, mut v)
+        return
+    }
+    if tag == "textarea" {
+        draw_text_area(t, id, l, f, inside, mut v)
+        return
+    }
+    if tag == "image" && is_picture(get(t.elems[id].props, "src")) {
+        draw_picture(t, id, f, mut v)
+        return
+    }
+    if tag == "spinner" {
+        let ink2 = ink_of(l.tint, under) ?? ui.Color.from_rgb(0x0a84ffu32, 1.0)
+        let sw = f.w
+        let sh2 = f.h
+        v.canvas(key, ui.Size { w: sw, h: sh2 }, { (mut c: ui.canvas.Ctx, now: ui.Time) -> () => draw_spinner(mut c, sw, sh2, ink2, now.ns) })
+        return
+    }
+    if tag == "image" {
+        let src = get(t.elems[id].props, "src")
+        if t.icons.lookup(src) is .Some(icon) {
+            let tint = ink_of(l.tint, inside) ?? (ink_of(l.color, inside) ?? ui.Color.from_rgb(if t.dark { 0xd0d3d8u32 } else { 0x4b5563u32 }, 1.0))
+            let iw = f.w
+            let ih = f.h
+            v.canvas(key, ui.Size { w: iw, h: ih }, { (mut c: ui.canvas.Ctx, now: ui.Time) -> () => draw_icon(mut c, icon, iw, ih, tint) })
+        } else {
+            v.rect(key, ui.Box { w, h, style: st })
+        }
+        return
+    }
+    if tag == "plot" {
+        let size = ui.Size { w: f.w, h: f.h }
+        v.stack(key, ui.Box { w, h, style: st }) { mut v =>
+            // filled shapes first (triangle fans, 120 to a canvas), then the strokes, then the texts
+            let nf = t.elems[id].fills.len()
+            for fi in 0..nf {
+                let pts = t.elems[id].fills[fi].pts.clone()
+                let fink = ink(t.elems[id].fills[fi].colour, inside)
+                let tris = if pts.len() >= 6 { pts.len() / 2 - 2 } else { 0u64 }
+                let chunks = (tris + 119) / 120
+                for c in 0..chunks {
+                    let from = c * 120
+                    let to = if from + 120 < tris { from + 120 } else { tris }
+                    v.canvas("${key}f${fi}c${c}", size, { (mut cx: ui.canvas.Ctx, now: ui.Time) -> () =>
+                        let a = ui.canvas.Pt { x: pts[0] * size.w, y: pts[1] * size.h }
+                        for q in from..to {
+                            let b = ui.canvas.Pt { x: pts[2 * q + 2] * size.w, y: pts[2 * q + 3] * size.h }
+                            let c2 = ui.canvas.Pt { x: pts[2 * q + 4] * size.w, y: pts[2 * q + 5] * size.h }
+                            cx.tri_solid(a, b, c2, fink, 0u32)
+                        }
+                    })
+                }
+            }
+            let n = t.elems[id].segs.len()
+            let chunks = (n + 249) / 250
+            for c in 0..chunks {
+                let from = c * 250
+                let to = if from + 250 < n { from + 250 } else { n }
+                v.canvas("${key}c${c}", size, { (mut cx: ui.canvas.Ctx, now: ui.Time) -> () =>
+                    for i in from..to {
+                        let sg = t.elems[id].segs[i]
+                        let st2 = ui.canvas.StrokeStyle { width: sg.width, ink: ink(sg.colour, inside) }
+                        cx.line(ui.canvas.Pt { x: sg.x1 * size.w, y: sg.y1 * size.h }, ui.canvas.Pt { x: sg.x2 * size.w, y: sg.y2 * size.h }, st2)
+                    }
+                })
+            }
+            for li in 0..t.elems[id].labels.len() {
+                let lb = t.elems[id].labels[li].clone()
+                let lst = v.style(ui.Style { color: .Some(ink(lb.colour, inside)), font: ui.Font.aligned(lb.size, ui.FACE_REGULAR, ui.TextAlign.Left) })
+                v.col("${key}t${li}", ui.Box { pad: ui.Insets { left: lb.x * size.w, top: lb.y * size.h } }) { mut v =>
+                    v.text_box("tx", lb.text, .Hug, .Hug, lst)
+                }
+            }
+        }
+        // a canvas that reports where it was pressed
+        if get(t.elems[id].props, "$$tap") == "1" { v.on_input(|move e| tap_reply(rid, move e)) }
+        return
+    }
+    if is_widget(tag) {
+        draw_widget(t, id, tag, l, f, inside, mut v)
+        return
+    }
+    if tag == "scroll" && get(t.elems[id].props, "$$scroll") == "1" && get(t.elems[id].props, "$$off") != "" {
+        draw_vlist(t, lay, id, f, inside, st, mut v)
+        return
+    }
+    if tag == "scroll" {
+        let c = lay.content[id]
+        v.scroll(key, ui.Box { w, h, style: st }) { mut v =>
+            v.stack("c${id}", ui.Box { w: fixed(c.w), h: fixed(c.h) }) { mut v =>
+                draw_kids(t, lay, id, c.x, c.y, inside, mut v)
+            }
+        }
+        return
+    }
+    let hover = get(t.elems[id].props, "$$hover") == "1"
+    let drag = get(t.elems[id].props, "$$drag")
+    // a drag reports the pointer in the box of the element's N-th ancestor ($drag "N"; see forms/more4.blood)
+    let anc = ancestor(t, id, std.num.parse_u64(drag) ?? 1)
+    let af = if anc < lay.frames.len() { lay.frames[anc] } else { f.clone() }
+    let offx = f.x - af.x
+    let offy = f.y - af.y
+    let aw = af.w
+    let ah = af.h
+    v.stack(key, ui.Box { w, h, style: st }) { mut v =>
+        if drag != "" {
+            v.on_drag { ev =>
+                let ph = if ev.kind is .Start { "s" } else if ev.kind is .Move { "m" } else if ev.kind is .End { "e" } else { "c" }
+                .Some(GpuMsg.Edit(rid, "${ph} ${ev.x - ev.rect.x + offx} ${ev.y - ev.rect.y + offy} ${ev.dx} ${ev.dy} ${aw} ${ah}"))
+            }
+        }
+        if l.press { v.on_click(GpuMsg.Press(rid)) }
+        // hover ($hover): the box is a control (hover is tracked for controls), and reading whether the pointer is
+        // within it makes the screen draw again when that changes; the desktop loop then tells the app (run.blood)
+        else if hover { v.on_click(GpuMsg.Poll) }
+        draw_kids(t, lay, id, f.x, f.y, inside, mut v)
+    }
+    if hover {
+        let _ = v.hover_within(v.scope_id().child(key))
+        // the pointer coming in and going out, as edits (hosts whose loop does not watch hover: the web)
+        let was = get(t.elems[id].props, "hovered") == "1"
+        v.on_input(|move e| hover_reply(rid, was, move e))
+    }
+}
+
+fn hover_reply(rid: u64, was: bool, move e: ui.InputEvent) -> ui.Reply<GpuMsg> {
+    if (e.kind is .Move) && !was { return .Send(GpuMsg.Edit(rid, "1 ${e.rect.x} ${e.rect.y} ${e.rect.w} ${e.rect.h}")) }
+    if (e.kind is .Leave) && was { return .Send(GpuMsg.Edit(rid, "0")) }
+    .Pass
+}
+
+/// Element `id`'s `level`-th ancestor (itself at 0; the root when there are fewer).
+fn ancestor(t: Tree, id: u64, level: u64) -> u64 {
+    let a = id
+    for _ in 0..level {
+        let p = t.elems[a].parent
+        if p == 0 { break }
+        a = p
+    }
+    a
+}
+
+/// A canvas press: an edit "X Y" in the canvas's points.
+/// A virtual list (a scroll whose app makes only the rows on the screen, see Ui.virtual_list): this host has no
+/// scroll offsets to report, so the list scrolls itself. It shows the rows from its offset ($$off) down, as many
+/// as fit, and turns the wheel into a new offset (a whole number of rows) sent as the scroll's edit.
+fn draw_vlist(t: Tree, lay: Frames, id: u64, f: Frame, inside: ui.Color, st: ui.StyleId, mut v: ui.View<GpuMsg>) {
+    let rid = t.id_of(id)
+    let off = (std.num.parse_f64(get(t.elems[id].props, "$$off")) ?? 0.0).to_f32()
+    let c = lay.content[id]
+    let row_h = vlist_row_h(t, lay, id)
+    let max = if c.h > f.h { c.h - f.h } else { 0.0 }
+    v.stack("e${id}", ui.Box { w: fixed(f.w), h: fixed(f.h), style: st }) { mut v =>
+        for k0 in t.elems[id].kids {
+            if !t.elems[k0].alive { continue }
+            let first = true
+            for k in t.elems[k0].kids {
+                if !t.elems[k].alive { continue }
+                if first { first = false; continue }          // the spacer for the rows above
+                let fk = lay.frames[k]
+                let rel = fk.y - c.y
+                if rel + 0.5 < off || rel - off + fk.h > f.h + 0.5 { continue }
+                draw_node(t, lay, k, f.x, c.y + off, inside, mut v)
+            }
+        }
+    }
+    v.on_input(|move e| vlist_wheel(rid, off, row_h, max, move e))
+}
+
+fn vlist_row_h(t: Tree, lay: Frames, id: u64) -> f32 {
+    for k0 in t.elems[id].kids {
+        let n = 0u64
+        for k in t.elems[k0].kids {
+            if n == 1 && lay.frames[k].h > 1.0 { return lay.frames[k].h }
+            n = n + 1
+        }
+    }
+    36.0
+}
+
+fn vlist_wheel(rid: u64, off: f32, row_h: f32, max: f32, move e: ui.InputEvent) -> ui.Reply<GpuMsg> {
+    match e.kind {
+        .Wheel { dx, dy, precise } => {
+            let rows = (dy / row_h).to_i64().to_f32()
+            let step = if rows == 0.0 { if dy > 0.0 { 1.0 } else if dy < 0.0 { -1.0 } else { 0.0 } } else { rows }
+            let top = (max / row_h).to_i64().to_f32() * row_h
+            let next0 = off + step * row_h
+            let next = if next0 < 0.0 { 0.0 } else if next0 > top { top } else { next0 }
+            let _ = dx
+            let _ = precise
+            .Send(GpuMsg.Edit(rid, "${next}"))
+        }
+        _ => .Pass
+    }
+}
+
+fn tap_reply(rid: u64, move e: ui.InputEvent) -> ui.Reply<GpuMsg> {
+    if e.kind is .Down { .. } { return .Send(GpuMsg.Edit(rid, "${e.x} ${e.y}")) }
+    .Pass
+}
+
+/// A key's name as Ui.shortcut writes it ("" for a modifier alone or a key it has no name for).
+fn key_name(k: ui.KeyIn) -> str {
+    match k {
+        .Tab => "tab", .Enter => "enter", .Escape => "escape", .Backspace => "backspace", .Space => "space"
+        .Delete => "delete", .Home => "home", .End => "end", .PageUp => "pageup", .PageDown => "pagedown"
+        .Left => "left", .Right => "right", .Up => "up", .Down => "down"
+        .F { n } => "f${n}"
+        .Char { ch } => {
+            let c = if ch >= 65u32 && ch <= 90u32 { ch + 32u32 } else { ch }
+            if c == 43u32 { "plus" } else if c >= 32u32 && c < 127u32 { std.text.from_scalar(c) } else { "" }
+        }
+        _ => ""
+    }
+}
+
+/// The shortcut field: while it has the keyboard, each key with its modifiers is an edit ("mod+shift+k";
+/// Backspace alone clears it: ""), and "@focus" / "@blur" when it gains or loses the keyboard.
+fn keys_reply(rid: u64, move e: ui.InputEvent) -> ui.Reply<GpuMsg> {
+    if e.kind is .Down { .. } { return .Take }
+    if e.kind is .Focus { return .Send(GpuMsg.Edit(rid, "@focus")) }
+    if e.kind is .Blur { return .Send(GpuMsg.Edit(rid, "@blur")) }
+    if e.kind is .Key { key, .. } {
+        let name = key_name(key)
+        if name == "" { return .Take }
+        let m = e.mods
+        let plain = !m.cmd && !m.ctrl && !m.opt && !m.shift
+        if plain && name == "tab" { return .Pass }
+        if plain && name == "backspace" { return .Send(GpuMsg.Edit(rid, "")) }
+        let combo = ""
+        if m.cmd { combo.push("mod+") }
+        if m.ctrl { combo.push("ctrl+") }
+        if m.opt { combo.push("alt+") }
+        if m.shift { combo.push("shift+") }
+        combo.push(name)
+        return .Send(GpuMsg.Edit(rid, combo))
+    }
+    if e.kind is .Text { .. } { return .Take }
+    .Pass
+}
+
+/// A shortcut field ($keys): its combination (or the placeholder) in a box that takes the keyboard when pressed.
+fn draw_keys(t: Tree, id: u64, l: Look, f: Frame, under: ui.Color, mut v: ui.View<GpuMsg>) {
+    let rid = t.id_of(id)
+    let value = get(t.elems[id].props, "value")
+    let shown = if value == "" { get(t.elems[id].props, "placeholder") } else { value }
+    let tst = v.style(ui.Style { color: ink_of(l.color, under), font: ui.Font.aligned(l.font, face_ui(l.face), ui.TextAlign.Left) })
+    v.col("e${id}", ui.Box { w: fixed(f.w), h: fixed(f.h), justify: ui.Justify.Center, pad: ui.Insets { left: l.pad.left, right: l.pad.right } }) { mut v =>
+        v.text_box("k", shown, .Fill, .Hug, tst)
+    }
+    v.on_input(|move e| keys_reply(rid, move e))
+}
+
+/// The byte where character `n` of `s` starts (s.len() past its end).
+fn char_at(s: str, n: u64) -> u64 {
+    let seen = 0u64
+    for i in 0..s.len() {
+        if (s.byte(i) & 192u8) != 128u8 {
+            if seen == n { return i }
+            seen = seen + 1
+        }
+    }
+    s.len()
+}
+
+/// A code editor ($code): line numbers in a gutter, and each line an editable field whose own text is clear,
+/// over the line drawn in runs of its token colours ("spans": per line "start,length,colour;...", in characters).
+/// Enter, Backspace on an empty line, Up and Down work as in a text area. The area scrolls.
+fn draw_code(t: Tree, id: u64, l: Look, f: Frame, under: ui.Color, mut v: ui.View<GpuMsg>) {
+    let rid = t.id_of(id)
+    let value = get(t.elems[id].props, "value")
+    let spans = get(t.elems[id].props, "spans").split("\n")
+    let gutter = get(t.elems[id].props, "gutter") == "1"
+    let lines = value.split("\n")
+    let line_h = l.font * 1.5
+    let fg = ink_of(l.color, under) ?? ui.Color.from_rgb(0xf2f2f2u32, 1.0)
+    let muted = ink_of(l.tint, under) ?? ui.Color.from_rgb(0x7f8c98u32, 1.0)
+    let font = ui.Font.aligned(l.font, ui.FACE_MONO, ui.TextAlign.Left)
+    let clear = ui.Color.from_rgb(0u32, 0.0)
+    let field_st = v.style(ui.Style { bg: .Some(clear), color: .Some(clear), caret_ink: .Some(fg), font,
+        pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 } })
+    let num_st = v.style(ui.Style { color: .Some(muted), font: ui.Font.aligned(l.font, ui.FACE_MONO, ui.TextAlign.Right),
+        text_align: .Some(ui.TextAlign.Right) })
+    let digits = "${lines.len() + 1}".len().to_f32()
+    let gw = if gutter { digits * 0.62 * l.font + 12.0 } else { 0.0 }
+    let none = ui.Mods {}
+    v.scroll("e${id}", ui.Box { w: fixed(f.w), h: fixed(f.h) }) { mut v =>
+        v.col("b", ui.Box { w: .Fill, pad: insets(l.pad) }) { mut v =>
+            let scope = v.scope_id()
+            for n in 0..lines.len() + 1 {
+                let text = if n < lines.len() { lines[n].clone() } else { "" }
+                let sp = if n < spans.len() { spans[n].clone() } else { "" }
+                v.row("r${n}", ui.Box { w: .Fill, h: .Fixed(line_h), gap: 10.0 }) { mut v =>
+                    if gutter { v.text_box("g", if n < lines.len() { "${n + 1}" } else { "" }, .Fixed(gw), .Fixed(line_h), num_st) }
+                    v.stack("s${n}", ui.Box { w: .Fill, h: .Fixed(line_h) }) { mut v =>
+                        // the line in colour: plain runs between the coloured tokens
+                        let at = 0u64            // characters drawn so far
+                        let j = 0u64
+                        let tokens = if sp == "" { Vec.new<str>() } else { sp.split(";") }
+                        let count = text.char_count()
+                        let ti = 0u64
+                        while at < count {
+                            let tk = if ti < tokens.len() { tokens[ti].split(",") } else { Vec.new<str>() }
+                            let ts = if tk.len() == 3 { std.num.parse_u64(tk[0]) ?? count } else { count }
+                            let tl = if tk.len() == 3 { std.num.parse_u64(tk[1]) ?? 0 } else { 0u64 }
+                            let (from, to, colour) = if ts > at { (at, ts, fg) } else {
+                                ti = ti + 1
+                                (ts, ts + tl, (if tk.len() == 3 { ink_of(css_colour(tk[2]), under) } else { Option<ui.Color>.None }) ?? fg)
+                            }
+                            let stop = if to > count { count } else { to }
+                            if stop > from {
+                                let b0 = char_at(text, from)
+                                let b1 = char_at(text, stop)
+                                let x = v.measure_text(text[0..b0], font)
+                                let rst = v.style(ui.Style { color: .Some(colour), font })
+                                v.col("u${j}", ui.Box { pad: ui.Insets { left: x } }) { mut v =>
+                                    v.text_box("x", text[b0..b1], .Hug, .Fixed(line_h), rst)
+                                }
+                                j = j + 1
+                            }
+                            at = if stop > at { stop } else { at + 1 }
+                        }
+                        // U+200B: the web page's input shows the caret only (the coloured runs above are the text)
+                        v.field("l", "\u{200b}", text, ui.FieldSpec { w: .Fill, h: .Fixed(line_h), style: field_st },
+                                |move typed| GpuMsg.Edit(rid, set_line(value, n, typed)))
+                        v.on_key(.Enter, none, GpuMsg.EditFocus(rid, insert_line(value, n), scope.child("r${n + 1}").child("s${n + 1}").child("l")))
+                        if n > 0 {
+                            v.on_key(.Up, none, GpuMsg.Focus(scope.child("r${n - 1}").child("s${n - 1}").child("l")))
+                            if n < lines.len() && lines[n] == "" { v.on_key(.Backspace, none, GpuMsg.EditFocus(rid, remove_line(value, n), scope.child("r${n - 1}").child("s${n - 1}").child("l"))) }
+                            if n == lines.len() { v.on_key(.Backspace, none, GpuMsg.Focus(scope.child("r${n - 1}").child("s${n - 1}").child("l"))) }
+                        }
+                        if n < lines.len() { v.on_key(.Down, none, GpuMsg.Focus(scope.child("r${n + 1}").child("s${n + 1}").child("l"))) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Children in flow first, then the absolutely placed ones (drawn over them, as CSS paints positioned boxes last).
+fn draw_kids(t: Tree, lay: Frames, id: u64, ox: f32, oy: f32, under: ui.Color, mut v: ui.View<GpuMsg>) {
+    for k in t.elems[id].kids { if t.elems[k].alive && !t.elems[k].look.absolute { draw_node(t, lay, k, ox, oy, under, mut v) } }
+    for k in t.elems[id].kids { if t.elems[k].alive && t.elems[k].look.absolute { draw_node(t, lay, k, ox, oy, under, mut v) } }
+}
+
+/// A nested text run's own colour, size and weight.
+fn run_style(t: Tree, k: u64, under: ui.Color, mut v: ui.View<GpuMsg>) -> ui.StyleId {
+    let l = t.elems[k].look
+    v.style(ui.Style { color: ink_of(l.color, under), font: ui.Font.aligned(l.font, face_ui(l.face), text_align_ui(l.text_align)) })
+}
+
+fn prop_num(t: Tree, id: u64, name: str, none: f32) -> f32 {
+    let v = get(t.elems[id].props, name)
+    if v == "" { none } else { (std.num.parse_f64(v) ?? none.to_f64()).to_f32() }
+}
+
+fn on_prop(t: Tree, id: u64) -> bool { let c = get(t.elems[id].props, "checked"); c == "true" || c == "1" }
+
+/// A check box, switch, slider or progress bar at its frame. Colours: tintColor (on / filled), backgroundColor
+/// (track), color (knob / tick); Bloodcell's defaults otherwise. Presses report the id (the app flips `checked`);
+/// a slider reports its new value as an edit ("0.42").
+fn draw_widget(t: Tree, id: u64, tag: str, l: Look, f: Frame, under: ui.Color, mut v: ui.View<GpuMsg>) {
+    let key = "e${id}"
+    let rid = t.id_of(id)
+    let accent = ink_of(l.tint, under) ?? ui.Color.from_rgb(0x0a84ffu32, 1.0)
+    let track = ink_of(l.bg, under) ?? ui.Color.from_rgb(if t.dark { 0x48484au32 } else { 0xd1d1d6u32 }, 1.0)
+    let knob = ink_of(l.color, under) ?? ui.Color.from_rgb(0xffffffu32, 1.0)
+    let off = get(t.elems[id].props, "disabled") == "true"
+    let fade: f32 = if off { 0.45 } else { 1.0 }
+    if tag == "checkbox" {
+        let on = on_prop(t, id)
+        let box_st = v.style(ui.Style { bg: if on { .Some(accent) } else { .None }, radius: 5.0, border_w: if on { 0.0 } else { 2.0 },
+            border: .Some(ui.Color.from_rgb(0x8e8e93u32, 1.0)), opacity: fade })
+        let tick_st = v.style(ui.Style { color: .Some(knob), font: ui.Font.aligned(f.h * 0.7, ui.FACE_SEMIBOLD, .Center),
+            text_align: .Some(ui.TextAlign.Center) })
+        v.stack(key, ui.Box { w: fixed(f.w), h: fixed(f.h), style: box_st, justify: ui.Justify.Center, align: ui.Align.Center }) { mut v =>
+            if !off { v.on_click(GpuMsg.Press(rid)) }
+            if on { v.text_box("tk${id}", "✓", fixed(f.w), .Hug, tick_st) }
+        }
+        v.describe_switch(on)
+        return
+    }
+    if tag == "radio" {
+        // a ring; when chosen, an accent ring with a dot in it
+        let on = on_prop(t, id)
+        let ring = v.style(ui.Style { radius: f.w / 2.0, border_w: 2.0, opacity: fade,
+            border: .Some(if on { accent } else { ui.Color.from_rgb(0x8e8e93u32, 1.0) }) })
+        let d = f.w * 0.5
+        let dot = v.style(ui.Style { bg: .Some(accent), radius: d / 2.0 })
+        v.stack(key, ui.Box { w: fixed(f.w), h: fixed(f.h), style: ring }) { mut v =>
+            if !off { v.on_click(GpuMsg.Press(rid)) }
+            if on {
+                v.col("rd${id}", ui.Box { pad: ui.Insets { left: (f.w - d) / 2.0, top: (f.h - d) / 2.0 } }) { mut v =>
+                    v.rect("rdd${id}", ui.Box { w: fixed(d), h: fixed(d), style: dot })
+                }
+            }
+        }
+        v.describe_switch(on)
+        return
+    }
+    if tag == "switch" {
+        let on = on_prop(t, id)
+        let d = f.h - 4.0
+        let track_st = v.style(ui.Style { bg: .Some(if on { accent } else { track }), radius: f.h / 2.0, opacity: fade })
+        let knob_st = v.style(ui.Style { bg: .Some(knob), radius: d / 2.0 })
+        v.stack(key, ui.Box { w: fixed(f.w), h: fixed(f.h), style: track_st }) { mut v =>
+            if !off { v.on_click(GpuMsg.Press(rid)) }
+            v.col("k${id}", ui.Box { pad: ui.Insets { left: if on { f.w - d - 2.0 } else { 2.0 }, top: 2.0 } }) { mut v =>
+                v.rect("kn${id}", ui.Box { w: fixed(d), h: fixed(d), style: knob_st })
+            }
+        }
+        v.describe_switch(on)
+        return
+    }
+    let lo = prop_num(t, id, "min", 0.0)
+    let hi = prop_num(t, id, "max", 1.0)
+    let val = prop_num(t, id, "value", lo)
+    let share = if hi > lo { (val - lo) / (hi - lo) } else { 0.0 }
+    let r = if share < 0.0 { 0.0 } else if share > 1.0 { 1.0 } else { share }
+    if tag == "progress" {
+        let track_st = v.style(ui.Style { bg: .Some(track), radius: f.h / 2.0, opacity: fade })
+        let fill_st = v.style(ui.Style { bg: .Some(accent), radius: f.h / 2.0 })
+        v.stack(key, ui.Box { w: fixed(f.w), h: fixed(f.h), style: track_st }) { mut v =>
+            v.rect("pf${id}", ui.Box { w: fixed(f.w * r), h: fixed(f.h), style: fill_st })
+        }
+        return
+    }
+    // slider: a 4 pt track, filled to the thumb; drag (or a tap) anywhere on it sets the value
+    let th = if f.h < 20.0 { f.h } else { 20.0 }
+    let x = (f.w - th) * r
+    let track_st = v.style(ui.Style { bg: .Some(track), radius: 2.0 })
+    let fill_st = v.style(ui.Style { bg: .Some(accent), radius: 2.0 })
+    let thumb_st = v.style(ui.Style { bg: .Some(knob), radius: th / 2.0, shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.35 })
+    v.stack(key, ui.Box { w: fixed(f.w), h: fixed(f.h), style: v.style(ui.Style { opacity: fade }) }) { mut v =>
+        // first: the drag belongs to the whole slider (on_drag marks the element declared last)
+        if !off {
+            v.on_drag { ev =>
+                let room = ev.rect.w - th
+                let at = if room > 0.0 { (ev.x - ev.rect.x - th / 2.0) / room } else { 0.0 }
+                let c = if at < 0.0 { 0.0 } else if at > 1.0 { 1.0 } else { at }
+                .Some(GpuMsg.Edit(rid, "${lo + c * (hi - lo)}"))
+            }
+        }
+        v.col("st${id}", ui.Box { pad: ui.Insets { left: th / 2.0, top: (f.h - 4.0) / 2.0 } }) { mut v =>
+            v.rect("tr${id}", ui.Box { w: fixed(f.w - th), h: fixed(4.0), style: track_st })
+        }
+        v.col("sf${id}", ui.Box { pad: ui.Insets { left: th / 2.0, top: (f.h - 4.0) / 2.0 } }) { mut v =>
+            v.rect("fi${id}", ui.Box { w: fixed(x), h: fixed(4.0), style: fill_st })
+        }
+        v.col("sk${id}", ui.Box { pad: ui.Insets { left: x, top: (f.h - th) / 2.0 } }) { mut v =>
+            v.rect("th${id}", ui.Box { w: fixed(th), h: fixed(th), style: thumb_st })
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- text areas, passwords
+
+/// A text area: one field a line (Blood's fields are one line each). Enter starts a new line under the caret's
+/// line, Backspace on an empty line joins it to the one above, Up and Down move between lines.
+fn draw_text_area(t: Tree, id: u64, l: Look, f: Frame, under: ui.Color, mut v: ui.View<GpuMsg>) {
+    let rid = t.id_of(id)
+    let value = get(t.elems[id].props, "value")
+    let placeholder = get(t.elems[id].props, "placeholder")
+    let lines = value.split("\n")
+    let line_h = l.font * 1.6
+    // the lines take the area's own fill (a field draws its own dark box otherwise)
+    let line_st = v.style(ui.Style { bg: .Some(under), color: ink_of(l.color, under), font: ui.Font.aligned(l.font, face_ui(l.face), ui.TextAlign.Left),
+        pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 } })
+    let none = ui.Mods {}
+    v.col("e${id}", ui.Box { w: fixed(f.w), h: fixed(f.h), pad: insets(l.pad) }) { mut v =>
+        let scope = v.scope_id()
+        // one spare empty line under the text: Enter on the last line moves the keyboard to a field that is
+        // already on the screen (typing into it adds the line)
+        for n in 0..lines.len() + 1 {
+            let lk = "l${n}"
+            v.field(lk, if n == 0 && value == "" { placeholder.clone() } else { "" }, if n < lines.len() { lines[n].clone() } else { "" },
+                ui.FieldSpec { w: .Fill, h: .Fixed(line_h), style: line_st }, |move text| GpuMsg.Edit(rid, set_line(value, n, text)))
+            v.on_key(.Enter, none, GpuMsg.EditFocus(rid, insert_line(value, n), scope.child("l${n + 1}")))
+            if n > 0 {
+                v.on_key(.Up, none, GpuMsg.Focus(scope.child("l${n - 1}")))
+                if n < lines.len() && lines[n] == "" { v.on_key(.Backspace, none, GpuMsg.EditFocus(rid, remove_line(value, n), scope.child("l${n - 1}"))) }
+                if n == lines.len() { v.on_key(.Backspace, none, GpuMsg.Focus(scope.child("l${n - 1}"))) }
+            }
+            if n < lines.len() { v.on_key(.Down, none, GpuMsg.Focus(scope.child("l${n + 1}"))) }
+        }
+    }
+}
+
+fn set_line(value: str, n: u64, text: str) -> str {
+    let lines = value.split("\n")
+    if n >= lines.len() { return "${value}\n${text}" }      // the spare line: a new last line
+    let out = ""
+    for i in 0..lines.len() {
+        if i > 0 { out.push("\n") }
+        out.push(if i == n { text.clone() } else { lines[i].clone() })
+    }
+    out
+}
+
+fn insert_line(value: str, n: u64) -> str {
+    let lines = value.split("\n")
+    let out = ""
+    for i in 0..lines.len() {
+        if i > 0 { out.push("\n") }
+        out.push(lines[i])
+        if i == n { out.push("\n") }
+    }
+    out
+}
+
+fn remove_line(value: str, n: u64) -> str {
+    let lines = value.split("\n")
+    let out = ""
+    let first = true
+    for i in 0..lines.len() {
+        if i == n { continue }
+        if !first { out.push("\n") }
+        out.push(lines[i])
+        first = false
+    }
+    out
+}
+
+fn dots(value: str) -> str {
+    let out = ""
+    for _ in 0..value.char_count() { out.push("•") }
+    out
+}
+
+/// The real text after an edit of the dots: kept dots keep their characters, anything else is new.
+fn unmask(real: str, shown: str) -> str {
+    let kept = 0u64
+    let at = 0u64
+    while at + 3 <= shown.len() && shown[at..at + 3] == "•" { kept = kept + 1; at = at + 3 }
+    let out = ""
+    let i = 0u64
+    for ch in real.chars() {
+        if i >= kept { break }
+        out.push(std.text.from_scalar(ch))
+        i = i + 1
+    }
+    out.push(shown[at..shown.len()])
+    out
+}
+
+// ---------------------------------------------------------------------------------------------- pictures, spinner
+
+/// A picture the host has uploaded (Tree.images: handle | w << 32 | h << 48), fitted to the frame.
+fn draw_picture(t: Tree, id: u64, f: Frame, mut v: ui.View<GpuMsg>) {
+    let src = get(t.elems[id].props, "src")
+    let packed = t.images.lookup(src) ?? 0
+    let raw = (packed & 0xffffffffu64).to_u32()
+    if raw == 0u32 { v.rect("e${id}", ui.Box { w: fixed(f.w), h: fixed(f.h) }); return }
+    let iw = ((packed >> 32) & 0xffffu64).to_f32()
+    let ih = ((packed >> 48) & 0xffffu64).to_f32()
+    let fit = get(t.elems[id].props, "resizeMode")
+    let r = t.elems[id].look.radius
+    if (fit == "cover" || fit == "") && iw > 0.0 && ih > 0.0 {
+        // fill the box, keep the shape: the picture scaled to cover, centred, the box clips the rest
+        let k = if f.w / iw > f.h / ih { f.w / iw } else { f.h / ih }
+        let dw = iw * k
+        let dh = ih * k
+        let clip = v.style(ui.Style { radius: r, clip_children: true })
+        // centred in the box (it overflows both sides equally), the box clips it
+        v.stack("e${id}", ui.Box { w: fixed(f.w), h: fixed(f.h), style: clip, justify: ui.Justify.Center, align: ui.Align.Center }) { mut v =>
+            v.image("im${id}", ui.Size { w: dw, h: dh }, ui.ImageId { raw })
+        }
+        return
+    }
+    if fit == "contain" && iw > 0.0 && ih > 0.0 {
+        let k = if f.w / iw < f.h / ih { f.w / iw } else { f.h / ih }
+        let dw = iw * k
+        let dh = ih * k
+        v.col("e${id}", ui.Box { w: fixed(f.w), h: fixed(f.h), pad: ui.Insets { left: (f.w - dw) / 2.0, top: (f.h - dh) / 2.0 } }) { mut v =>
+            v.image("im${id}", ui.Size { w: dw, h: dh }, ui.ImageId { raw })
+        }
+        return
+    }
+    v.image("e${id}", ui.Size { w: f.w, h: f.h }, ui.ImageId { raw })
+}
+
+const SPOKE_X: [f32; 12] = [0.0, 0.5, 0.866, 1.0, 0.866, 0.5, 0.0, -0.5, -0.866, -1.0, -0.866, -0.5]
+const SPOKE_Y: [f32; 12] = [-1.0, -0.866, -0.5, 0.0, 0.5, 0.866, 1.0, 0.866, 0.5, 0.0, -0.5, -0.866]
+
+/// Twelve spokes, the bright one going round once a second.
+fn draw_spinner(mut c: ui.canvas.Ctx, w: f32, h: f32, ink: ui.Color, now_ns: u64) {
+    let r = (if w < h { w } else { h }) / 2.0
+    let head = (now_ns / 83333333u64) % 12
+    for i in 0..12u64 {
+        let age = (head + 12 - i) % 12
+        let a = 1.0 - age.to_f32() / 12.0
+        let st = ui.canvas.StrokeStyle { width: r * 0.18, ink: ink.with_alpha(0.15 + 0.85 * a) }
+        c.line(ui.canvas.Pt { x: w / 2.0 + SPOKE_X[i] * r * 0.45, y: h / 2.0 + SPOKE_Y[i] * r * 0.45 },
+               ui.canvas.Pt { x: w / 2.0 + SPOKE_X[i] * r * 0.9, y: h / 2.0 + SPOKE_Y[i] * r * 0.9 }, st)
+    }
+}

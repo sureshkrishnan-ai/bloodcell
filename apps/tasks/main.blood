@@ -1,0 +1,353 @@
+namespace tasks
+
+// Tasks: lists, due days, priorities, drag to reorder, and a Today view. A sidebar of views and lists; the tasks of
+// the chosen one with a quick-add line; the selected task's details beside them (on a phone: pages).
+
+pub struct Tasks {
+    st: Store = first_store()
+    today: i64 = FALLBACK_DAY
+    /// the view (0 Today, 1 Upcoming, 2 All, 3 Completed, 4.. lists)
+    v: i64 = 0
+    /// the selected task's id (-1 none)
+    sel: i64 = -1
+    add: str = ""
+    q: str = ""
+    /// the list rows can be dragged into a new order
+    arrange: bool = false
+    /// phone: 0 the views, 1 a view's tasks, 2 a task
+    depth: i64 = 0
+    new_list: bool = false
+    list_name: str = ""
+    toast: str = ""
+    toast_age: i64 = 0
+    dir: str = ""
+    gen: i64 = 0
+}
+
+const VIEW_ICONS: [str; 4] = ["cell:star", "cell:calendar", "cell:list", "cell:check"]
+
+pub fn first_store() -> Store { sample_store(FALLBACK_DAY) }
+
+impl cell.App for Tasks {
+    fn view(s: Self, mut ui: cell.Ui) {
+        let lk = apply_look(mut ui)
+        ui.every(60000)
+        ui.shortcut("addnow", "enter")
+        ui.shortcut("up", "alt+up")
+        ui.shortcut("down", "alt+down")
+        ui.shortcut("toggle", "mod+enter")
+        ui.shortcut("v0", "mod+1")
+        ui.shortcut("v1", "mod+2")
+        ui.shortcut("v2", "mod+3")
+        ui.shortcut("v3", "mod+4")
+        ui.shortcut("del", "mod+backspace")
+        ui.shortcut("escape", "escape")
+        if s.dir != "" { ui.save("${s.dir}/tasks.json", std.json.encode(s.st)) }
+        let bg = ui.theme.bg.clone()
+        let w = ui.w
+        ui.col(cell.Layout { grow: true, bg }) { mut ui =>
+            if w >= 760.0 {
+                ui.row(cell.Layout { grow: true }) { mut ui =>
+                    ui.col(cell.Layout { width: 240.0, bg: lk.side.clone(), pad: 12.0, gap: 4.0 }) { mut ui => sidebar(s, mut ui) }
+                    ui.col(cell.Layout { grow: true }) { mut ui => tasks_pane(s, mut ui, false) }
+                    if s.sel >= 0 && w >= 1000.0 {
+                        ui.col(cell.Layout { width: 340.0, bg: lk.side.clone() }) { mut ui => detail(s, mut ui) }
+                    }
+                }
+            } else if s.depth == 0 {
+                ui.col(cell.Layout { grow: true, pad: 12.0, gap: 4.0 }) { mut ui => sidebar(s, mut ui) }
+            } else if s.depth == 1 || s.sel < 0 {
+                ui.nav_stack("nav", "Lists\n${view_name(s.st, s.v)}", 1)
+                tasks_pane(s, mut ui, true)
+            } else {
+                ui.nav_stack("nav", "Lists\n${view_name(s.st, s.v)}\nTask", 2)
+                detail(s, mut ui)
+            }
+        }
+        if s.new_list { ui.dialog("nl", true, "New list", "Name: ${if s.list_name == "" { "…" } else { s.list_name }}", "Cancel\nCreate") }
+        if s.toast != "" { ui.toast(s.toast, true) }
+    }
+
+    fn on(mut s: Self, e: cell.Event) { on_event(mut s, e) }
+}
+
+fn sidebar(s: Tasks, mut ui: cell.Ui) {
+    let lk = look_of(ui.theme.dark)
+    ui.row(cell.Layout { gap: 8.0, align: "center", pad: 4.0 }) { mut ui =>
+        ui.icon("cell:checkbox", 22.0)
+        ui.style("color", lk.accent.clone())
+        ui.label("Tasks")
+        ui.class("font-bold text-lg")
+        ui.spacer()
+        ui.caption(short_date(s.today))
+    }
+    for v in 0i64..4 { view_row(s, mut ui, v, VIEW_ICONS[v.to_u64()]) }
+    section(mut ui, "Lists")
+    for k in 0..s.st.lists.len() { view_row(s, mut ui, 4 + k.to_i64(), "cell:list") }
+    ui.button("newlist", "+ New list")
+}
+
+fn view_row(s: Tasks, mut ui: cell.Ui, v: i64, icon: str) {
+    let lk = look_of(ui.theme.dark)
+    let n = if v == 3 { shown(s.st, 3, s.today).len().to_i64() } else { count(s.st, v, s.today) }
+    ui.tap_row("v${v}", cell.Layout { gap: 10.0, align: "center", pad: 9.0, radius: 8.0, bg: if s.v == v { lk.sel.clone() } else { "" }, cls: "hover:bg-[${lk.hover}]" }) { mut ui =>
+        ui.icon(icon, 18.0)
+        if v == 0 { ui.style("color", lk.accent.clone()) }
+        ui.label(view_name(s.st, v))
+        ui.spacer()
+        if n > 0 { ui.caption("${n}") }
+    }
+}
+
+fn tasks_pane(s: Tasks, mut ui: cell.Ui, phone: bool) {
+    let rows = shown(s.st, s.v, s.today)
+    let open = count(s.st, s.v, s.today)
+    ui.col(cell.Layout { gap: 10.0, pad: if phone { 12.0 } else { 20.0 } }) { mut ui =>
+        ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+            if !phone { ui.title(view_name(s.st, s.v)) }
+            ui.caption(if s.v == 0 { long_date(s.today) } else if s.v == 3 { "${rows.len()} done" } else { "${open} open" })
+            ui.spacer()
+            if s.v >= 4 || s.v == 2 { ui.toggle("arrange", "Arrange", s.arrange) }
+        }
+        if s.v != 3 {
+            ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+                ui.col(cell.Layout { grow: true }) { mut ui => ui.text_box("add", s.add, "Add a task: “Call the bank tomorrow !high #Work”") }
+                ui.primary("addbtn", "Add")
+            }
+        }
+    }
+    fresh_ids(mut ui, (s.gen % 2) * 2000)
+    if rows.len() == 0 {
+        ui.col(cell.Layout { grow: true, justify: "center" }) { mut ui =>
+            if s.v == 0 { ui.empty_state("", "cell:sparkle", "All clear for today", "Nothing due today. Add a task above, or look at what is coming up.", "") }
+            else if s.v == 3 { ui.empty_state("", "cell:check", "Nothing done yet", "Tasks you tick off show here.", "") }
+            else { ui.empty_state("", "cell:list", "No tasks here", "Type one above and press Enter.", "") }
+        }
+        return
+    }
+    if s.arrange && (s.v >= 4 || s.v == 2) {
+        let items = ""
+        for i in rows {
+            if items != "" { items.push("\n") }
+            items.push(s.st.tasks[i].title)
+        }
+        ui.col(cell.Layout { pad: 16.0, gap: 8.0 }) { mut ui =>
+            ui.caption("Drag the tasks into order, or onto Done. Alt ↑ / Alt ↓ move the selected task.")
+            ui.drag_list("drag", items, "Drop here when it is done")
+        }
+        return
+    }
+    ui.scroll(cell.Layout { gap: 2.0, pad: if phone { 8.0 } else { 14.0 } }) { mut ui =>
+        let last_due: i64 = -99
+        let done_head = false
+        for i in rows {
+            let t = s.st.tasks[i].clone()
+            if s.v == 1 && t.due != last_due { section(mut ui, "${due_text(t.due, s.today)} · ${short_date(t.due)}"); last_due = t.due }
+            if t.done && !done_head && s.v != 3 { section(mut ui, "Done today"); done_head = true }
+            task_row(s, mut ui, t)
+        }
+    }
+}
+
+fn task_row(s: Tasks, mut ui: cell.Ui, t: Task) {
+    let lk = look_of(ui.theme.dark)
+    let on = t.id == s.sel
+    ui.tap_row("t${t.id}", cell.Layout { gap: 10.0, align: "center", pad: 8.0, radius: 8.0, bg: if on { lk.sel.clone() } else { "" }, cls: "hover:bg-[${lk.hover}]" }) { mut ui =>
+        ui.check("d${t.id}", "", t.done)
+        ui.col(cell.Layout { gap: 2.0, grow: true }) { mut ui =>
+            ui.label(t.title)
+            if t.done { ui.style("color", lk.muted.clone()) }
+            let bits = ""
+            if t.notes != "" { bits.push("Notes") }
+            if s.v < 4 { if bits != "" { bits.push(" · ") }; bits.push(t.list) }
+            if bits != "" { ui.caption(bits) }
+        }
+        if t.prio > 0 { ui.status_badge(prio_name(t.prio), if t.prio == 3 { "error" } else if t.prio == 2 { "warning" } else { "info" }, "soft") }
+        if t.due >= 0 && !t.done {
+            ui.status_badge(due_text(t.due, s.today), if t.due < s.today { "error" } else if t.due == s.today { "info" } else { "neutral" }, "outline")
+        }
+    }
+}
+
+fn detail(s: Tasks, mut ui: cell.Ui) {
+    let i = s.st.find(s.sel)
+    if i < 0 { return }
+    let t = s.st.tasks[i.to_u64()].clone()
+    let lists = ""
+    let li: i64 = 0
+    for k in 0..s.st.lists.len() {
+        if k > 0 { lists.push("\n") }
+        lists.push(s.st.lists[k])
+        if s.st.lists[k] == t.list { li = k.to_i64() }
+    }
+    fresh_ids(mut ui, 6000 + (s.gen % 2) * 1000)
+    ui.scroll(cell.Layout { gap: 12.0, pad: 16.0 }) { mut ui =>
+        ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+            ui.check("dd", if t.done { "Done" } else { "Mark done" }, t.done)
+            ui.spacer()
+            ui.button("close", "Close")
+        }
+        ui.text_box("title", t.title, "Title")
+        ui.text_area("notes", t.notes, "Notes", 110.0)
+        section(mut ui, "Due")
+        ui.row(cell.Layout { gap: 6.0, cls: "flex-wrap" }) { mut ui =>
+            ui.chip("due_today", "Today", t.due == s.today)
+            ui.chip("due_tomorrow", "Tomorrow", t.due == s.today + 1)
+            ui.chip("due_week", "Next week", t.due == s.today + 7)
+            ui.chip("due_none", "No date", t.due < 0)
+        }
+        ui.date_picker("due", if t.due >= 0 { iso(t.due) } else { "" }, "Pick a day")
+        section(mut ui, "Priority")
+        ui.segmented("prio", "None\nLow\nMedium\nHigh", t.prio)
+        section(mut ui, "List")
+        ui.select("list", lists, li)
+        ui.divider()
+        ui.button("del", "Delete task")
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- events
+
+fn say(mut s: Tasks, text: str) { s.toast = text.clone(); s.toast_age = 0 }
+
+fn add_now(mut s: Tasks) {
+    if s.add.trim() == "" { return }
+    let list = if s.v >= 4 { view_name(s.st, s.v) } else { "Personal" }
+    let t = quick(s.add, s.today, list)
+    if t.title == "" { return }
+    // a task added in Today is due today unless it says otherwise
+    if s.v == 0 && t.due < 0 { t.due = s.today }
+    t.list = list_named(s.st, t.list)
+    let _ = s.st.add(t)
+    say(mut s, "Added “${t.title}”${if t.due >= 0 { " · ${due_text(t.due, s.today)}" } else { "" }}")
+    s.add = ""
+    s.gen = s.gen + 1
+}
+
+fn on_event(mut s: Tasks, e: cell.Event) {
+    if e.clock() { s.today = day_of_secs(int(e.text, s.today * 86400)); return }
+    if e.ticked() {
+        if e.text != "" { s.today = day_of_secs(int(e.text, s.today * 86400)) }
+        if s.toast != "" { s.toast = "" }
+        return
+    }
+    if s.toast != "" { s.toast_age = s.toast_age + 1; if s.toast_age > 4 { s.toast = "" } }
+    let nviews = 4 + s.st.lists.len().to_i64()
+    for v in 0..nviews {
+        if e.pressed("v${v}") { s.v = v; s.depth = 1; s.arrange = false; s.gen = s.gen + 1 }
+    }
+    if e.chosen("nav") { s.depth = e.index; if e.index < 2 { s.sel = -1 }; s.gen = s.gen + 1 }
+    if e.changed("add") { s.add = e.text.clone() }
+    if e.pressed("addbtn") || e.pressed("addnow") { add_now(mut s) }
+    if e.pressed("arrange") { s.arrange = !s.arrange; s.gen = s.gen + 1 }
+    let rows = shown(s.st, s.v, s.today)
+    for i in rows {
+        let id = s.st.tasks[i].id
+        if e.pressed("t${id}") { s.sel = id; s.depth = 2; s.gen = s.gen + 1 }
+        if e.pressed("d${id}") {
+            let now = !s.st.tasks[i].done
+            s.st.set_done(id, now, s.today)
+            if now { say(mut s, "Done: “${s.st.tasks[i].title}”") }
+        }
+    }
+    if e.dropped("drag") && e.index >= 0 && e.index.to_u64() < rows.len() {
+        if e.text == "target" {
+            let id = s.st.tasks[rows[e.index.to_u64()]].id
+            s.st.set_done(id, true, s.today)
+            say(mut s, "Done: “${s.st.tasks[rows[e.index.to_u64()]].title}”")
+        } else {
+            s.st.reorder(rows, e.index.to_u64(), int(e.text, 0).to_u64())
+        }
+    }
+    if e.chosen("drag") && e.index >= 0 && e.index.to_u64() < rows.len() { s.sel = s.st.tasks[rows[e.index.to_u64()]].id }
+    if e.pressed("up") || e.pressed("down") {
+        let at: i64 = -1
+        for k in 0..rows.len() { if s.st.tasks[rows[k]].id == s.sel { at = k.to_i64() } }
+        if at >= 0 {
+            let to = if e.pressed("up") { at - 1 } else { at + 2 }
+            if to >= 0 && to <= rows.len().to_i64() { s.st.reorder(rows, at.to_u64(), to.to_u64()) }
+        }
+    }
+    for k in 0i64..4 { if e.pressed("v${k}") { s.v = k } }
+    if e.pressed("newlist") { s.new_list = true; s.list_name = "" }
+    if e.chosen("nl") {
+        s.new_list = false
+        let name = s.list_name.trim()
+        if e.index == 1 && name != "" && !has_list(s.st, name) { s.st.lists.push(name.clone()); s.v = 3 + s.st.lists.len().to_i64(); s.gen = s.gen + 1 }
+    }
+    if e.pressed("escape") { s.new_list = false; s.sel = -1; s.arrange = false }
+    // the selected task
+    let i = s.st.find(s.sel)
+    if i < 0 { return }
+    let k = i.to_u64()
+    if e.pressed("close") { s.sel = -1; s.depth = 1; s.gen = s.gen + 1 }
+    if e.pressed("dd") || e.pressed("toggle") { s.st.set_done(s.sel, !s.st.tasks[k].done, s.today) }
+    if e.changed("title") { s.st.tasks[k].title = e.text.clone() }
+    if e.changed("notes") { s.st.tasks[k].notes = e.text.clone() }
+    if e.pressed("due_today") { s.st.tasks[k].due = s.today }
+    if e.pressed("due_tomorrow") { s.st.tasks[k].due = s.today + 1 }
+    if e.pressed("due_week") { s.st.tasks[k].due = s.today + 7 }
+    if e.pressed("due_none") { s.st.tasks[k].due = -1 }
+    if e.changed("due") { s.st.tasks[k].due = parse_iso(e.text, s.st.tasks[k].due) }
+    if e.chosen("prio") { s.st.tasks[k].prio = e.index }
+    if e.chosen("list") && e.index >= 0 && e.index.to_u64() < s.st.lists.len() { s.st.tasks[k].list = s.st.lists[e.index.to_u64()].clone() }
+    if e.pressed("del") {
+        let title = s.st.tasks[k].title.clone()
+        s.st.remove(s.sel)
+        s.sel = -1
+        s.depth = 1
+        s.gen = s.gen + 1
+        say(mut s, "Deleted “${title}”")
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- the desktop app
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+    provide { std.sys.SystemFs } {
+        provide { ui.WindowHost } {
+            let t = std.sys.Clock.wall()
+            let now = t.ns / 1000000000 + (try { std.sys.Clock.zone_offset(t)? } catch { _ => 0 })
+            let base = try { std.os.env("BLOODCELL_DATA")? } catch { _ => "" }
+            let home = try { std.os.env("HOME")? } catch { _ => "/tmp" }
+            let xdg = try { std.os.env("XDG_DATA_HOME")? } catch { _ => "${home}/.local/share" }
+            let dir = if base != "" { "${base}/tasks" } else { "${xdg}/bloodcell/tasks" }
+            let s = Tasks { dir: dir.clone() }
+            let text = try { std.sys.Fs.read_text("${dir}/tasks.json")? } catch { _ => "" }
+            if text != "" { s.st = std.json.decode<Store>(text) ?? s.st }
+            // BLOODCELL_SIZE=WxH opens the window at another size (a phone-width check: 400x820)
+            let size = (try { std.os.env("BLOODCELL_SIZE")? } catch { _ => "" }).split("x")
+            let ww = if size.len() == 2 { (std.num.parse_f64(size[0]) ?? 1160.0).to_f32() } else { 1160.0 }
+            let wh = if size.len() == 2 { (std.num.parse_f64(size[1]) ?? 740.0).to_f32() } else { 740.0 }
+            cell.run_at("Tasks", ww, wh, cell.Theme.system(), s, now)
+        }
+    }
+    }
+}
+
+test "the add line makes a task in the view's list; Today's are due today" {
+    let s = Tasks {}
+    on_event(mut s, cell.Event { kind: "change", key: "add", text: "Buy stamps" })
+    on_event(mut s, cell.Event { kind: "press", key: "addnow" })
+    let i = s.st.tasks.len() - 1
+    assert s.st.tasks[i].title == "Buy stamps" && s.st.tasks[i].due == s.today && s.add == ""
+    s.v = 6
+    on_event(mut s, cell.Event { kind: "change", key: "add", text: "Lemons !" })
+    on_event(mut s, cell.Event { kind: "press", key: "addbtn" })
+    let j = s.st.tasks.len() - 1
+    assert s.st.tasks[j].list == "Groceries" && s.st.tasks[j].due == -1 && s.st.tasks[j].prio == 1
+}
+
+test "ticking a task and moving it with the keys" {
+    let s = Tasks {}
+    s.v = 6
+    let rows = shown(s.st, 6, s.today)
+    let id = s.st.tasks[rows[0]].id
+    s.sel = id
+    on_event(mut s, cell.Event { kind: "press", key: "down" })
+    let r2 = shown(s.st, 6, s.today)
+    assert s.st.tasks[r2[1]].id == id
+    on_event(mut s, cell.Event { kind: "press", key: "d${id}" })
+    assert s.st.tasks[s.st.find(id).to_u64()].done
+}

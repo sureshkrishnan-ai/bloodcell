@@ -1,0 +1,31 @@
+namespace cell
+
+// The GPU host's side of styles: core colours (Rgba, with alpha) mixed over what is under them, and the core's
+// layout / text types as Blood ui's.
+
+fn ink(c: Rgba, under: ui.Color) -> ui.Color {
+    if c.a >= 0.999 { return ui.Color.from_rgb(c.rgb, 1.0) }
+    if c.a <= 0.001 { return ui.Color.from_rgb(c.rgb, 0.0) }
+    ui.Color.over_srgb(under, ui.Color.from_rgb(c.rgb, 1.0), c.a)
+}
+
+fn ink_of(c: Option<Rgba>, under: ui.Color) -> Option<ui.Color> {
+    if c is .Some(x) { .Some(ink(x, under)) } else { .None }
+}
+
+
+
+fn insets(e: Edges) -> ui.Insets { ui.Insets { left: e.left, top: e.top, right: e.right, bottom: e.bottom } }
+
+fn text_align_ui(a: TextAlign) -> ui.TextAlign {
+    match a { .Center => ui.TextAlign.Center, .Right => ui.TextAlign.Right, _ => ui.TextAlign.Left }
+}
+
+fn face_ui(f: u8) -> u8 {
+    if f == FACE_MONO { ui.FACE_MONO } else if f == FACE_BOLD { ui.FACE_BOLD } else if f == FACE_SEMIBOLD { ui.FACE_SEMIBOLD } else if f == FACE_MEDIUM { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
+}
+
+fn justify_ui(j: Justify) -> ui.Justify {
+    match j { .Center => ui.Justify.Center, .End => ui.Justify.End, .SpaceBetween => ui.Justify.SpaceBetween,
+              .SpaceAround => ui.Justify.SpaceAround, .SpaceEvenly => ui.Justify.SpaceEvenly, _ => ui.Justify.Start }
+}

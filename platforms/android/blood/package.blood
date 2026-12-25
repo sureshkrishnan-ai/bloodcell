@@ -1,0 +1,11 @@
+/// Bloodcell on Android, first proof: a Blood app built as libcell.so for an NSH-style Java mounter
+/// (real Android views). Java calls `step` with the app's state + what the user did; Blood answers with the new
+/// state + the screen as operations (see bridge.blood). No C of ours: JNI through Blood's own `jni` package.
+Package {
+    name: "cell_android"
+    version: "0.1.0"
+    src: "."
+    ffi: Ffi {
+        symbols: ["Java_dev_bloodcell_Native_step", "@indirect"]   // @indirect: jni.blood's JNIEnv vtable calls
+    }
+}

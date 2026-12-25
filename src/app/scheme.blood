@@ -1,0 +1,57 @@
+namespace cell
+
+// Light or dark as the system asks. Desktop apps call Theme.system() in `main` and pass it to cell.run_at; their
+// view reads ui.theme.dark. The web and Android hosts set ui.theme from the page's or the phone's setting.
+
+/// Light or dark from the desktop's setting: CELL_SCHEME ("light" or "dark") first, then the desktop portal's
+/// org.freedesktop.appearance color-scheme (GNOME, KDE and others: 1 asks for dark, 2 for light), then GNOME's
+/// org.gnome.desktop.interface color-scheme. Light when nothing tells.
+pub fn system_dark() -> bool needs { std.sys.Process, std.sys.Env } {
+    let forced = std.os.env("CELL_SCHEME") ?? ""
+    if forced == "dark" { return true }
+    if forced == "light" { return false }
+    let portal = scheme_of_portal(run_quiet("busctl --user --timeout=1 call org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal.Settings ReadOne ss org.freedesktop.appearance color-scheme"))
+    if portal == 1 { return true }
+    if portal == 2 { return false }
+    run_quiet("gsettings get org.gnome.desktop.interface color-scheme").contains("dark")
+}
+
+/// The light or dark theme as the system asks (system_dark).
+/// CELL_LOOK=smooth picks the Smooth look (effects/smooth.blood) for any app that starts from it.
+pub fn Theme.system() -> Theme needs { std.sys.Process, std.sys.Env } {
+    let t = if system_dark() { Theme.dark() } else { Theme.light() }
+    t.look = std.os.env("CELL_LOOK") ?? ""
+    t
+}
+
+/// The portal's answer ("v u 1" from busctl): 0 no preference (or no answer), 1 dark, 2 light.
+pub fn scheme_of_portal(out: str) -> i64 {
+    let t = out.trim()
+    if t.ends_with(" 1") { return 1 }
+    if t.ends_with(" 2") { return 2 }
+    0
+}
+
+/// A program's standard output ("" when it cannot run or fails), at most 2 s; `line` is the program and its
+/// arguments split by spaces (no shell).
+fn run_quiet(line: str) -> str needs { std.sys.Process } {
+    let args = line.split(" ")
+    let cmd = std.sys.command(args[0])
+    for k in 1..args.len() { std.sys.arg(mut cmd, args[k]) }
+    cmd.stdout = std.sys.Stream.Capture
+    cmd.stderr = std.sys.Stream.Capture
+    std.sys.timeout(mut cmd, 2000000000u64)
+    try {
+        let out = std.sys.Process.run_status(cmd)?
+        if out.timed_out { "" } else { out.stdout.clone() }
+    } catch {
+        std.sys.IoError { .. } => ""
+    }
+}
+
+test "the portal's answer" {
+    assert scheme_of_portal("v u 1\n") == 1
+    assert scheme_of_portal("v u 2") == 2
+    assert scheme_of_portal("v u 0") == 0
+    assert scheme_of_portal("") == 0
+}

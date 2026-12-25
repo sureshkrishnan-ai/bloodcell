@@ -1,0 +1,335 @@
+namespace docshots
+
+// One component at a time, centred on a plain background, for the documentation's pictures.
+// The bar at the top (‹ n/N name ›) steps through the pages; each page is the component's doc page name.
+
+const PAGES: str = "c-label\nc-button\nc-link\nc-toggle\nc-chip\nc-badge\nc-divider\nc-avatar\nc-icon\nc-picture\nc-text-box\nc-text-area\nc-password\nc-search\nc-number\nc-check\nc-switch\nc-radio\nc-slider\nc-segmented\nc-select\nc-rating\nc-calendar\nc-date-picker\nc-time-field\nc-list\nc-tabs\nc-table\nc-tree\nc-bar-chart\nc-pagination\nc-breadcrumb\nc-menu\nc-progress\nc-spinner\nc-alert\nc-steps\nc-toast\nc-tooltip\nc-dialog\nc-col-row\nc-card\nc-spacer\nc-expander\nc-split\nc-panel\nc-scroll\nc-line-chart\nc-donut-chart\nc-stat\nc-timeline\nc-markdown\nc-diff-view\nc-nav-bar\nc-toolbar\nc-accordion\nc-toggle-group\nc-combobox\nc-color-picker\nc-otp\nc-popover\nc-sheet\nc-command-palette\nc-empty-state\nc-skeleton\nc-kbd\nc-avatar-group\nc-carousel\nc-web-view\nc-video"
+
+const NOTES: str = "# Release notes\nNow with **charts** and sheets.\n- Line charts\n- Donut charts\n> Written in Blood.\n1. Build\n2. Run"
+
+pub struct Docshots {
+    page: i64 = 0
+    overlay: bool = false
+    on1: bool = true
+    on2: bool = false
+    choice: i64 = 1
+    text: str = ""
+    slide: i64 = 0
+    open: i64 = 0
+}
+
+fn names() -> Vec<str> { PAGES.split("\n") }
+
+fn overlay_page(name: str) -> bool { name == "c-dialog" || name == "c-sheet" || name == "c-command-palette" }
+
+impl cell.App for Docshots {
+    fn view(s: Self, mut ui: cell.Ui) {
+        let all = names()
+        let name = all[s.page.to_u64()].clone()
+        ui.row(cell.Layout { gap: 8.0, pad: 6.0, align: "center", justify: "between" }) { mut ui =>
+            ui.button("prev", "‹")
+            ui.caption("${s.page + 1}/${all.len()}  ${name}")
+            ui.button("next", "›")
+        }
+        ui.col(cell.Layout { gap: 12.0, pad: 28.0, grow: true, justify: "center" }) { mut ui => shot(s, mut ui, name) }
+        if name == "c-toast" { ui.toast("Copied to clipboard", true) }
+        if name == "c-dialog" { ui.dialog("over", s.overlay, "Delete file?", "This cannot be undone.", "Cancel\nDelete") }
+        if name == "c-sheet" { ui.sheet("over", s.overlay, "Share", "Send this order to a friend.", "Cancel\nShare") }
+        if name == "c-command-palette" { ui.command_palette("over", s.overlay, "", "New file\nOpen file\nSave\nSettings\nQuit") }
+    }
+
+    fn on(mut s: Self, e: cell.Event) {
+        let n = names().len().to_i64()
+        if e.pressed("next") { s.page = (s.page + 1) % n; s.overlay = overlay_page(names()[s.page.to_u64()]) }
+        if e.pressed("prev") { s.page = (s.page + n - 1) % n; s.overlay = overlay_page(names()[s.page.to_u64()]) }
+        if e.key == "over" { s.overlay = false }
+        if e.key == "show" { s.overlay = true }
+        if e.key == "a" && e.kind == "press" { s.on1 = !s.on1 }
+        if e.key == "b" && e.kind == "press" { s.on2 = !s.on2 }
+        if e.chosen("c") { s.choice = e.index }
+        if e.changed("t") { s.text = e.text.clone() }
+        if e.chosen("slides") { s.slide = e.index }
+        if e.chosen("acc") { s.open = if s.open == e.index { -1 } else { e.index } }
+    }
+}
+
+fn centre(mut ui: cell.Ui, body: |mut cell.Ui| -> ()) {
+    ui.row(cell.Layout { gap: 8.0, align: "center", justify: "center" }, body)
+}
+
+fn shot(s: Docshots, mut ui: cell.Ui, name: str) {
+    if name == "c-label" {
+        ui.title("3")
+        ui.label("Items in your basket")
+        ui.caption("Prices include tax")
+    } else if name == "c-button" {
+        centre(mut ui) { mut ui =>
+            ui.button("cancel", "Cancel")
+            ui.primary("save", "Save")
+        }
+    } else if name == "c-link" {
+        centre(mut ui) { mut ui =>
+            ui.caption("Not sure what to pick?")
+            ui.link("help", "Learn more")
+        }
+    } else if name == "c-toggle" {
+        centre(mut ui) { mut ui =>
+            ui.toggle("a", "Pinned", s.on1)
+            ui.toggle("b", "Muted", s.on2)
+        }
+    } else if name == "c-chip" {
+        centre(mut ui) { mut ui =>
+            ui.chip("a", "Vegan", s.on1)
+            ui.chip("b", "Spicy", s.on2)
+            ui.chip("x", "New", false)
+        }
+    } else if name == "c-badge" {
+        centre(mut ui) { mut ui =>
+            ui.label("Inbox")
+            ui.badge("12")
+        }
+    } else if name == "c-divider" {
+        ui.title("Settings")
+        ui.divider()
+        ui.switch("a", "Wi-Fi", s.on1)
+    } else if name == "c-avatar" {
+        centre(mut ui) { mut ui =>
+            ui.avatar("Ada Lovelace", 40.0)
+            ui.avatar("Grace Hopper", 56.0)
+            ui.avatar("Alan Turing", 32.0)
+        }
+    } else if name == "c-icon" {
+        centre(mut ui) { mut ui =>
+            ui.icon("cell:star", 16.0)
+            ui.label("Favourites")
+        }
+        centre(mut ui) { mut ui =>
+            ui.icon("cell:folder", 24.0)
+            ui.icon("cell:file", 24.0)
+            ui.icon("cell:search", 24.0)
+            ui.icon("cell:plus", 24.0)
+            ui.icon("cell:more", 24.0)
+        }
+    } else if name == "c-picture" {
+        centre(mut ui) { mut ui =>
+            ui.picture("asset:/picture.png", 160.0, 120.0, "cover")
+            ui.picture("asset:/night.png", 160.0, 120.0, "cover")
+        }
+    } else if name == "c-text-box" {
+        ui.text_box("t", "Ada Lovelace", "Your name")
+        ui.text_box("t2", "", "Email address")
+    } else if name == "c-text-area" {
+        ui.text_area("t", "Leave the parcel at the back door.\nRing twice.", "Write a note", 120.0)
+    } else if name == "c-password" {
+        ui.password("t", "hunter22", "Password")
+    } else if name == "c-search" {
+        ui.search("t", "", "Search")
+    } else if name == "c-number" {
+        ui.number("qty", 3.0, 1.0)
+    } else if name == "c-check" {
+        ui.check("a", "Sound", s.on1)
+        ui.check("b", "Vibrate", s.on2)
+    } else if name == "c-switch" {
+        ui.switch("a", "Wi-Fi", s.on1)
+        ui.switch("b", "Bluetooth", s.on2)
+    } else if name == "c-radio" {
+        ui.radio("r0", "Small", s.choice == 0)
+        ui.radio("r1", "Medium", s.choice == 1)
+        ui.radio("r2", "Large", s.choice == 2)
+    } else if name == "c-slider" {
+        ui.caption("Volume")
+        ui.slider("vol", 0.6, 0.0, 1.0)
+    } else if name == "c-segmented" {
+        ui.segmented("c", "Day\nWeek\nMonth", s.choice)
+    } else if name == "c-select" {
+        ui.select("c", "Apple\nBanana\nCherry", s.choice)
+    } else if name == "c-rating" {
+        centre(mut ui) { mut ui => ui.rating("stars", 4, 5) }
+    } else if name == "c-calendar" {
+        centre(mut ui) { mut ui => ui.calendar("day", "2026-12-24") }
+    } else if name == "c-date-picker" {
+        ui.date_picker("when", "2026-12-24", "Pick a date")
+    } else if name == "c-time-field" {
+        ui.time_field("at", "09:30")
+    } else if name == "c-list" {
+        ui.list("c", "Apple\nBanana\nCherry\nDate", s.choice, 160.0)
+    } else if name == "c-tabs" {
+        ui.tabs("c", "General\nAdvanced", 0)
+        ui.switch("a", "Start at login", s.on1)
+        ui.switch("b", "Check for updates", s.on2)
+    } else if name == "c-table" {
+        ui.table("c", "Item\tQty\tPrice", "Apples\t3\t1.20\nBread\t1\t2.50\nMilk\t2\t1.10\nCoffee\t1\t6.90", s.choice, 180.0)
+    } else if name == "c-tree" {
+        ui.tree("files", "Documents\n  Tax\n  Letters\nPictures\n  Holidays\nMusic", 1, 200.0)
+    } else if name == "c-bar-chart" {
+        ui.bar_chart("12,19,7,15,22", "Mon\nTue\nWed\nThu\nFri", 160.0)
+    } else if name == "c-pagination" {
+        ui.pagination("page", 5, 1)
+    } else if name == "c-breadcrumb" {
+        ui.breadcrumb("path", "Home\nDocuments\nTax")
+    } else if name == "c-menu" {
+        centre(mut ui) { mut ui =>
+            ui.menu("actions", "Actions", "Copy\nRename\nDelete")
+            ui.menu("more", "", "Settings\nAbout")
+        }
+    } else if name == "c-progress" {
+        ui.caption("Uploading 3 of 5")
+        ui.progress(0.6)
+    } else if name == "c-spinner" {
+        centre(mut ui) { mut ui =>
+            ui.spinner()
+            ui.caption("Loading orders…")
+        }
+    } else if name == "c-alert" {
+        ui.alert("success", "Saved", "Your order is on its way.")
+        ui.alert("info", "Update ready", "Restart to finish.")
+        ui.alert("warning", "Low stock", "Only 2 left.")
+        ui.alert("error", "No network", "")
+    } else if name == "c-steps" {
+        ui.steps("order", "Cart\nAddress\nPay", 1)
+    } else if name == "c-toast" {
+        centre(mut ui) { mut ui => ui.button("copy", "Copy") }
+    } else if name == "c-tooltip" {
+        centre(mut ui) { mut ui =>
+            let k = ui.next * 1000
+            ui.next = ui.next + 1
+            ui.ops.tooltip(ui.parent, k, -1.0, -1.0, 140.0, 26.0, "Saved 2 min ago", true, "#3a3a3c", "#ffffff")
+        }
+    } else if name == "c-dialog" {
+        centre(mut ui) { mut ui => ui.button("show", "Delete file") }
+    } else if name == "c-col-row" {
+        ui.col(cell.Layout { gap: 12.0, pad: 24.0, bg: "#1c1c1e", radius: 12.0 }) { mut ui =>
+            ui.title("Order")
+            ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+                ui.label("Total")
+                ui.spacer()
+                ui.label("€ 12.40")
+            }
+        }
+    } else if name == "c-card" {
+        ui.card { mut ui =>
+            ui.title("Coffee")
+            ui.caption("Arabica, medium roast")
+            ui.primary("buy", "Buy")
+        }
+    } else if name == "c-spacer" {
+        ui.row(cell.Layout { align: "center" }) { mut ui =>
+            ui.button("back", "Back")
+            ui.spacer()
+            ui.primary("go", "Next")
+        }
+    } else if name == "c-expander" {
+        ui.expander("more", "More options", true) { mut ui =>
+            ui.switch("a", "Beta features", s.on1)
+            ui.switch("b", "Keep logs", s.on2)
+        }
+        ui.expander("less", "Advanced", false) { mut ui => ui.label("") }
+    } else if name == "c-split" {
+        ui.col(cell.Layout { height: 220.0 }) { mut ui =>
+            ui.split(0.4, { mut ui =>
+                ui.list("c", "Inbox\nSent\nDrafts\nArchive", 0, 220.0)
+            }, { mut ui =>
+                ui.col(cell.Layout { gap: 6.0, pad: 12.0 }) { mut ui =>
+                    ui.title("Inbox")
+                    ui.label("12 messages")
+                    ui.caption("3 unread")
+                }
+            })
+        }
+    } else if name == "c-panel" {
+        centre(mut ui) { mut ui =>
+            let k = ui.next * 1000
+            ui.next = ui.next + 1
+            ui.ops.panel(ui.parent, k, -1.0, -1.0, 240.0, 110.0, "#1c1c1e", 10.0, "#3a3a3c", false)
+            ui.ops.style(k, "padding", "14")
+            ui.ops.style(k, "gap", "6")
+            ui.ops.label(k, k + 10, -1.0, -1.0, -1.0, -1.0, "Delivery", "#f2f2f2", 16.0, true, "left")
+            ui.ops.label(k, k + 20, -1.0, -1.0, -1.0, -1.0, "Tuesday, 9:00 to 12:00", "#a2a2a2", 13.0, false, "left")
+        }
+    } else if name == "c-scroll" {
+        ui.col(cell.Layout { height: 300.0, bg: "#111112", radius: 10.0 }) { mut ui =>
+            ui.nav_bar("nav", "Settings", "", "")
+            ui.scroll(cell.Layout { gap: 12.0, pad: 16.0 }) { mut ui =>
+                ui.label("Account")
+                ui.label("Notifications")
+                ui.label("Privacy")
+                ui.label("Display")
+                ui.label("Sound")
+                ui.label("Storage")
+                ui.label("Battery")
+                ui.label("About")
+                ui.label("Help")
+                ui.label("Legal")
+            }
+        }
+    } else if name == "c-line-chart" {
+        ui.line_chart("12,19,7,15,22\n8,11,14,9,16", "Mon\nTue\nWed\nThu\nFri", 160.0)
+    } else if name == "c-donut-chart" {
+        ui.donut_chart("45,25,20,10", "Food\nRent\nTravel\nOther", 120.0)
+    } else if name == "c-stat" {
+        ui.row(cell.Layout { gap: 10.0 }) { mut ui =>
+            ui.stat("Orders", "1,284", "+12%")
+            ui.stat("Returns", "37", "−3%")
+        }
+    } else if name == "c-timeline" {
+        ui.timeline("09:00\tPlaced\n10:30\tPacked\n13:15\tOut for delivery")
+    } else if name == "c-markdown" {
+        ui.markdown(NOTES, -1.0)
+    } else if name == "c-diff-view" {
+        ui.diff_view("let a = 1\nlet b = 2\nprint(a)", "let a = 1\nlet b = 3\nprint(a + b)", -1.0)
+    } else if name == "c-nav-bar" {
+        ui.nav_bar("nav", "Orders", "Back", "cell:search\ncell:more")
+    } else if name == "c-toolbar" {
+        ui.toolbar("tools", "cell:plus:New\ncell:folder\ncell:file\n|\ncell:search:Find")
+    } else if name == "c-accordion" {
+        ui.accordion("acc", "Shipping\tTwo to four days.\nReturns\tWithin 30 days.\nPayment\tCard or cash.", s.open)
+    } else if name == "c-toggle-group" {
+        ui.toggle_group("style", "Bold\nItalic\nUnderline", ",0,2,")
+    } else if name == "c-combobox" {
+        ui.combobox("fruit", "Ap", "Apple\nApricot\nBanana\nCherry", "Fruit")
+    } else if name == "c-color-picker" {
+        ui.color_picker("colour", "#0a84ff")
+    } else if name == "c-otp" {
+        centre(mut ui) { mut ui => ui.otp("code", "482", 6) }
+    } else if name == "c-popover" {
+        centre(mut ui) { mut ui => ui.popover("tip", true, "Tip", "Press Ctrl+K for the command palette.", 280.0) }
+    } else if name == "c-sheet" {
+        centre(mut ui) { mut ui => ui.button("show", "Share") }
+    } else if name == "c-command-palette" {
+        centre(mut ui) { mut ui => ui.button("show", "Commands") }
+    } else if name == "c-empty-state" {
+        ui.empty_state("add", "cell:folder", "No files yet", "Files you add show here.", "Add a file")
+    } else if name == "c-skeleton" {
+        ui.skeleton(3)
+    } else if name == "c-kbd" {
+        centre(mut ui) { mut ui =>
+            ui.caption("Press")
+            ui.kbd("Ctrl")
+            ui.kbd("K")
+            ui.caption("to search")
+        }
+    } else if name == "c-avatar-group" {
+        centre(mut ui) { mut ui => ui.avatar_group("Ada Lovelace\nAlan Turing\nGrace Hopper\nMargaret Hamilton", 3, 34.0) }
+    } else if name == "c-carousel" {
+        ui.carousel("slides", "asset:/picture.png\nasset:/night.png", s.slide, 200.0)
+    } else if name == "c-web-view" {
+        ui.web_view("https://example.com", 300.0)
+    } else if name == "c-video" {
+        ui.video("asset:/clip.mp4", 200.0)
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+    provide { std.sys.SystemFs } {
+        provide { ui.WindowHost } {
+            // CELL_DOCSHOT=<page name> starts on that page (tools/site/shots-components.sh takes one picture per page)
+            let want = try { std.os.env("CELL_DOCSHOT")? } catch { _ => "" }
+            let all = names()
+            let page = 0i64
+            for i in 0i64..all.len().to_i64() { if all[i.to_u64()] == want { page = i } }
+            cell.run("Docshots", 420.0, 820.0, Docshots { page, overlay: overlay_page(all[page.to_u64()]) })
+        }
+    }
+    }
+}

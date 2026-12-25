@@ -1,0 +1,498 @@
+namespace cell
+
+// Bloodcell components for designer forms, as screen operations: the same format runtime/core.js queues for
+// TSX apps (c create, a append, t text, p prop, y style, R root, M scheme), so the same hosts show both:
+// Linux draws them on the GPU (hosts/gpu), Android makes real Android views (platforms/android Mounter).
+// Pure Blood, no host services: a Blood app's form code calls these to describe its screen.
+//
+// Ids: the form is 1; control k owns the block k*1000 .. k*1000+999 (its parts: k*1000+1, +2, ...;
+// list items from +10). A press on a part comes back as that part's id.
+
+pub struct FormOps { out: str = "" }
+
+fn op_esc(s: str) -> str { s.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n") }
+
+pub fn FormOps.line(mut o: FormOps, s: str) { o.out.push(s); o.out.push("\n") }
+pub fn FormOps.create(mut o: FormOps, id: u64, tag: str) { o.line("c\t${id}\t${tag}") }
+pub fn FormOps.add(mut o: FormOps, parent: u64, id: u64) { o.line("a\t${parent}\t${id}\t0") }
+pub fn FormOps.style(mut o: FormOps, id: u64, key: str, value: str) { o.line("y\t${id}\ts\t${key}\t${op_esc(value)}") }
+pub fn FormOps.prop(mut o: FormOps, id: u64, name: str, value: str) { o.line("p\t${id}\t${name}\t${op_esc(value)}") }
+pub fn FormOps.ops(o: FormOps) -> str { o.out.clone() }
+/// The app asks to close (Linux: the host quits; Android: the Mounter finishes the activity). Hosts that apply
+/// operations to a Tree ignore it.
+pub fn FormOps.quit(mut o: FormOps) { o.line("Q\t0") }
+
+/// A text element holding `text` (one #text child at id + 1).
+pub fn FormOps.text(mut o: FormOps, parent: u64, id: u64, text: str, color: str, size: f32, bold: bool) {
+    o.create(id, "text")
+    o.style(id, "color", color)
+    o.style(id, "fontSize", "${size}")
+    if bold { o.style(id, "fontWeight", "600") }
+    o.create(id + 1, "#text")
+    o.line("t\t${id + 1}\t${op_esc(text)}")
+    o.add(id, id + 1)
+    o.add(parent, id)
+}
+
+/// FLOW as x: the element goes in its parent's row or column (layout code: cell.Ui) instead of at a designer
+/// position; a width or height below 0 then means "its natural size".
+pub const FLOW: f32 = -1.0
+
+/// A box at the designer's place inside `parent` (or, with x = FLOW, next in the parent's row / column).
+pub fn FormOps.place(mut o: FormOps, parent: u64, id: u64, tag: str, x: f32, y: f32, w: f32, h: f32) {
+    o.create(id, tag)
+    if x >= 0.0 {
+        o.style(id, "position", "absolute")
+        o.style(id, "left", "${x}")
+        o.style(id, "top", "${y}")
+    }
+    if w >= 0.0 { o.style(id, "width", "${w}") }
+    if h >= 0.0 { o.style(id, "height", "${h}") }
+    o.add(parent, id)
+}
+
+/// The form: its size, colour and scheme. Controls go in it (parent 1).
+pub fn FormOps.form(mut o: FormOps, w: f32, h: f32, bg: str, dark: bool) {
+    o.line("V\t1")
+    o.line(if dark { "M\tdark" } else { "M\tlight" })
+    o.create(1, "view")
+    o.style(1, "width", "${w}")
+    o.style(1, "height", "${h}")
+    o.style(1, "backgroundColor", bg)
+    o.line("R\t1")
+}
+
+// ---------------------------------------------------------------------------------------------- Basic
+
+/// Text in a box: vertically centred, aligned left / center / right.
+pub fn FormOps.label(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                     text: str, color: str, size: f32, bold: bool, align: str) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "justifyContent", "center")
+    o.style(id, "alignItems", if align == "center" { "center" } else if align == "right" { "flex-end" } else { "flex-start" })
+    o.text(id, id + 1, text, color, size, bold)
+    o.style(id + 1, "textAlign", align)
+}
+
+/// A push button (pressable box, centred caption). Presses come back as `id`.
+pub fn FormOps.button(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                      text: str, bg: str, color: str, size: f32, bold: bool, radius: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "${radius}")
+    o.style(id, "justifyContent", "center")
+    o.style(id, "alignItems", "center")
+    o.prop(id, "$$press", "1")
+    o.text(id, id + 1, text, color, size, bold)
+}
+
+/// A coloured box (a card when it has a border); pressable when `press`.
+pub fn FormOps.panel(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                     bg: str, radius: f32, border: str, press: bool) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "${radius}")
+    if border != "" { o.style(id, "borderWidth", "1"); o.style(id, "borderColor", border) }
+    if press { o.prop(id, "$$press", "1") }
+}
+
+/// A thin line.
+pub fn FormOps.divider(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32, color: str) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "backgroundColor", color)
+}
+
+// ---------------------------------------------------------------------------------------------- Inputs
+
+/// A one-line text field. Edits come back as (id + 1, text).
+pub fn FormOps.input(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                     value: str, placeholder: str, bg: str, color: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "justifyContent", "center")
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "8")
+    o.create(id + 1, "input")
+    o.field_box(id + 1, h, size)
+    o.style(id + 1, "color", color)
+    o.style(id + 1, "fontSize", "${size}")
+    o.style(id + 1, "paddingLeft", "10")
+    o.style(id + 1, "paddingRight", "10")
+    o.prop(id + 1, "value", value)
+    o.prop(id + 1, "placeholder", placeholder)
+    o.prop(id + 1, "$$edit", "1")
+    o.add(id, id + 1)
+}
+
+/// A number with − and + (a NumberInput). Presses: id + 1 (−), id + 3 (+); edits: (id + 2, text).
+pub fn FormOps.number_input(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                            value: str, bg: str, color: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "flexDirection", "row")
+    o.style(id, "alignItems", "center")
+    o.style(id, "gap", "4")
+    o.step_button(id, id + 1, "−", h, bg, color, size)
+    o.create(id + 4, "view")
+    o.style(id + 4, "flex", "1")
+    o.style(id + 4, "height", "${h}")
+    o.style(id + 4, "backgroundColor", bg)
+    o.style(id + 4, "borderRadius", "8")
+    o.style(id + 4, "justifyContent", "center")
+    o.add(id, id + 4)
+    o.create(id + 2, "input")
+    o.field_box(id + 2, h, size)
+    o.style(id + 2, "color", color)
+    o.style(id + 2, "fontSize", "${size}")
+    o.style(id + 2, "textAlign", "center")
+    o.prop(id + 2, "value", value)
+    o.prop(id + 2, "$$edit", "1")
+    o.add(id + 4, id + 2)
+    o.step_button(id, id + 3, "+", h, bg, color, size)
+}
+
+/// A field as tall as its box, one line centred in it (equal padding above and below), no fill of its own.
+pub fn FormOps.field_box(mut o: FormOps, id: u64, h: f32, size: f32) {
+    let pad = (h - size * 1.55) / 2.0
+    let p = if pad < 0.0 { 0.0 } else { pad }
+    o.style(id, "height", "${h}")
+    o.style(id, "paddingTop", "${p}")
+    o.style(id, "paddingBottom", "${p}")
+    o.style(id, "backgroundColor", "transparent")
+}
+
+pub fn FormOps.step_button(mut o: FormOps, parent: u64, id: u64, text: str, h: f32, bg: str, color: str, size: f32) {
+    o.create(id, "view")
+    o.style(id, "width", "${h}")
+    o.style(id, "height", "${h}")
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "8")
+    o.style(id, "justifyContent", "center")
+    o.style(id, "alignItems", "center")
+    o.prop(id, "$$press", "1")
+    o.add(parent, id)
+    o.text(id, id + 100, text, color, size + 2.0, false)
+}
+
+/// A check box or a switch with its caption: the core's own `checkbox` / `switch` element (Android: CheckBox /
+/// Switch), the caption beside it; the row and the widget both press as `id`.
+pub fn FormOps.check(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                     caption: str, on: bool, switch: bool, accent: str, color: str, size: f32) {
+    o.toggle_row(parent, id, x, y, w, h, caption, on, if switch { "switch" } else { "checkbox" }, accent, color, size)
+}
+
+/// A radio button with its caption (Android: RadioButton); the row and the button press as `id`. The app keeps
+/// which one of a group is chosen.
+pub fn FormOps.radio(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                     caption: str, on: bool, accent: str, color: str, size: f32) {
+    o.toggle_row(parent, id, x, y, w, h, caption, on, "radio", accent, color, size)
+}
+
+fn FormOps.toggle_row(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                      caption: str, on: bool, kind: str, accent: str, color: str, size: f32) {
+    let switch = kind == "switch"
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "flexDirection", "row")
+    o.style(id, "alignItems", "center")
+    o.style(id, "gap", "10")
+    o.prop(id, "$$press", "1")
+    if switch {
+        o.text(id, id + 3, caption, color, size, false)
+        o.style(id + 3, "flex", "1")
+    }
+    o.create(id + 1, kind)
+    o.prop(id + 1, "checked", if on { "true" } else { "false" })
+    o.prop(id + 1, "$$press", "1")
+    o.style(id + 1, "tintColor", accent)
+    o.add(id, id + 1)
+    if !switch { o.text(id, id + 3, caption, color, size, false) }
+}
+
+/// A slider from `lo` to `hi`: the core's `slider` element (Android: SeekBar). Moves report (id + 1, value).
+pub fn FormOps.slider(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                      value: f32, lo: f32, hi: f32, accent: str) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "justifyContent", "center")
+    o.create(id + 1, "slider")
+    o.prop(id + 1, "value", "${value}")
+    o.prop(id + 1, "min", "${lo}")
+    o.prop(id + 1, "max", "${hi}")
+    o.prop(id + 1, "$$edit", "1")
+    o.style(id + 1, "tintColor", accent)
+    o.add(id, id + 1)
+}
+
+/// One choice of several, side by side (a Segmented control). Item i presses as id + 10 + i.
+pub fn FormOps.segmented(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                         items: str, selected: i64, bg: str, on_bg: str, color: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "flexDirection", "row")
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "8")
+    o.style(id, "padding", "2")
+    o.style(id, "gap", "2")
+    let parts = items.split("\n")
+    for i in 0..parts.len() {
+        let k = id + 10 + i * 10
+        o.create(k, "view")
+        o.style(k, "flex", "1")
+        o.style(k, "justifyContent", "center")
+        o.style(k, "alignItems", "center")
+        o.style(k, "borderRadius", "6")
+        // room around each word: a segmented control that is only as wide as its words keeps them apart
+        o.style(k, "paddingLeft", "12")
+        o.style(k, "paddingRight", "12")
+        if i.to_i64() == selected { o.style(k, "backgroundColor", on_bg) }
+        o.prop(k, "$$press", "1")
+        o.add(id, k)
+        o.text(k, k + 1, item_text(parts[i]), color, size, i.to_i64() == selected)
+    }
+}
+
+/// A drop-down: shows the chosen item; open, its items float under it. The face presses as id, item i as
+/// id + 10 + i * 10 (the list goes on the form, over the controls under it).
+pub fn FormOps.select(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                      items: str, selected: i64, open: bool, bg: str, color: str, size: f32) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "flexDirection", "row")
+    o.style(id, "alignItems", "center")
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "8")
+    o.style(id, "paddingLeft", "10")
+    o.style(id, "paddingRight", "10")
+    o.prop(id, "$$press", "1")
+    let parts = items.split("\n")
+    let shown = if selected >= 0 && selected.to_u64() < parts.len() { item_text(parts[selected.to_u64()]) } else { "" }
+    o.style(id, "borderWidth", "1")
+    o.style(id, "borderColor", "#48484a")
+    o.text(id, id + 1, shown, color, size, false)
+    o.style(id + 1, "flex", "1")
+    // the drop-down arrow: a built-in vector icon (fonts cannot change or crop it)
+    o.create(id + 3, "image")
+    o.prop(id + 3, "src", "cell:chevron-down")
+    o.style(id + 3, "width", "16")
+    o.style(id + 3, "height", "16")
+    o.style(id + 3, "tintColor", color)
+    o.add(id, id + 3)
+    if !open { return }
+    let list = id + 5
+    if x >= 0.0 { o.place(1, list, "view", x, y + h + 4.0, w, 8.0 + 32.0 * parts.len().to_f32()) }
+    else { o.place(parent, list, "view", FLOW, FLOW, w, 8.0 + 32.0 * parts.len().to_f32()) }
+    o.style(list, "backgroundColor", bg)
+    o.style(list, "borderRadius", "8")
+    o.style(list, "borderWidth", "1")
+    o.style(list, "borderColor", "#48484a")
+    o.style(list, "padding", "4")
+    for i in 0..parts.len() {
+        let k = id + 10 + i * 10
+        o.create(k, "view")
+        o.style(k, "height", "32")
+        o.style(k, "justifyContent", "center")
+        o.style(k, "paddingLeft", "8")
+        o.style(k, "borderRadius", "6")
+        if i.to_i64() == selected { o.style(k, "backgroundColor", "#0a84ff") }
+        o.prop(k, "$$press", "1")
+        o.add(list, k)
+        o.text(k, k + 1, item_text(parts[i]), color, size, false)
+    }
+}
+
+/// Tabs: a row of titles, the chosen one in the text colour with an accent line under it. Item i presses as
+/// id + 10 + i * 10.
+pub fn FormOps.tabs(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                    items: str, selected: i64, accent: str, color: str, muted: str, line: str, size: f32) {
+    // a column: the row of tabs, then a 1 pt line under them
+    o.place(parent, id, "view", x, y, w, h)
+    o.create(id + 5, "view")
+    o.style(id + 5, "flexDirection", "row")
+    o.style(id + 5, "flex", "1")
+    o.add(id, id + 5)
+    o.create(id + 6, "view")
+    o.style(id + 6, "height", "1")
+    o.style(id + 6, "backgroundColor", line)
+    o.add(id, id + 6)
+    let parts = items.split("\n")
+    for i in 0..parts.len() {
+        let k = id + 10 + i * 10
+        let on = i.to_i64() == selected
+        o.create(k, "view")
+        o.style(k, "justifyContent", "center")
+        o.style(k, "alignItems", "center")
+        o.style(k, "paddingLeft", "14")
+        o.style(k, "paddingRight", "14")
+        o.prop(k, "$$press", "1")
+        o.add(id + 5, k)
+        o.text(k, k + 1, item_text(parts[i]), if on { color } else { muted }, size, on)
+        o.style(k + 1, "flex", "1")
+        o.style(k + 1, "textAlign", "center")
+        // the line under the chosen tab (absolute: it takes no room)
+        if on {
+            o.create(k + 3, "view")
+            o.style(k + 3, "position", "absolute")
+            o.style(k + 3, "left", "8")
+            o.style(k + 3, "right", "8")
+            o.style(k + 3, "bottom", "0")
+            o.style(k + 3, "height", "2")
+            o.style(k + 3, "backgroundColor", accent)
+            o.style(k + 3, "borderRadius", "1")
+            o.add(k, k + 3)
+        }
+    }
+}
+
+/// A list box: rows in a scroll view, the chosen one highlighted. Row i presses as id + 10 + i * 4 (up to 247 rows).
+pub fn FormOps.list(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                    items: str, selected: i64, bg: str, on_bg: str, color: str, size: f32) {
+    o.place(parent, id, "scroll", x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "8")
+    o.line("y\t${id}\tc\tpadding\t4")
+    o.line("y\t${id}\tc\tgap\t2")
+    let parts = items.split("\n")
+    let n = if parts.len() > 247 { 247 } else { parts.len() }
+    for i in 0..n {
+        let k = id + 10 + i * 4
+        let on = i.to_i64() == selected
+        o.create(k, "view")
+        o.style(k, "height", "34")
+        o.style(k, "justifyContent", "center")
+        o.style(k, "paddingLeft", "10")
+        o.style(k, "borderRadius", "6")
+        if on { o.style(k, "backgroundColor", on_bg) }
+        o.prop(k, "$$press", "1")
+        o.add(id, k)
+        o.text(k, k + 1, item_text(parts[i]), color, size, false)
+    }
+}
+
+/// A toggle button: a button that stays down (accent) while on. Presses as id.
+pub fn FormOps.toggle(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                      caption: str, on: bool, bg: str, accent: str, color: str, on_color: str, size: f32, radius: f32) {
+    o.button(parent, id, x, y, w, h, caption, if on { accent } else { bg }, if on { on_color } else { color }, size, on, radius)
+    o.prop(id, "checked", if on { "true" } else { "false" })
+}
+
+/// "icon:Text" items show their text (item lists may name an icon first).
+pub fn item_text(s: str) -> str {
+    let c = s.find(":") ?? s.len()
+    if c == 0 || c >= s.len() { return s.clone() }
+    for i in 0..c {
+        let b = s.byte(i)
+        let ok = (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8
+        if !ok { return s.clone() }
+    }
+    s[c + 1..s.len()].clone()
+}
+
+// ---------------------------------------------------------------------------------------------- Feedback
+
+/// A bar filled `value` (0..1): the core's `progress` element (Android: ProgressBar).
+pub fn FormOps.progress(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32,
+                        value: f32, color: str, track: str) {
+    o.place(parent, id, "progress", x, y, w, h)
+    o.prop(id, "value", "${if value < 0.0 { 0.0 } else if value > 1.0 { 1.0 } else { value }}")
+    o.style(id, "tintColor", color)
+    o.style(id, "backgroundColor", track)
+}
+
+/// A small coloured pill with text.
+pub fn FormOps.badge(mut o: FormOps, parent: u64, id: u64, x: f32, y: f32, w: f32, h: f32, text: str, bg: str, color: str) {
+    o.place(parent, id, "view", x, y, w, h)
+    o.style(id, "backgroundColor", bg)
+    o.style(id, "borderRadius", "${h / 2.0}")
+    o.style(id, "justifyContent", "center")
+    o.style(id, "alignItems", "center")
+    o.text(id, id + 1, text, color, 12.0, true)
+}
+
+// ---------------------------------------------------------------------------------------------- Whole forms
+
+/// A label's text size that fits `text` in one line `w` points wide: `size`, or smaller for long text (a
+/// calculator's result). Never below 8 points.
+pub fn fit_font(text: str, w: f32, size: f32, bold: bool) -> f32 {
+    let room = w - 4.0
+    let need = Metrics {}.width(text, size, bold)
+    if need <= room || need <= 0.0 { return size }
+    let s = size * room / need
+    if s < 8.0 { 8.0 } else { s }
+}
+
+/// A form's screen stretched from its designed size (w0 x h0) to the window's (w x h): places and sizes follow
+/// each axis, text sizes, corners, padding and gaps the smaller one (a form whose controls scale with its
+/// window).
+pub fn scale_ops(ops: str, w0: f32, h0: f32, w: f32, h: f32) -> str {
+    if w0 <= 0.0 || h0 <= 0.0 || (w == w0 && h == h0) { return ops.clone() }
+    let sx = w / w0
+    let sy = h / h0
+    let s = if sx < sy { sx } else { sy }
+    let out = ""
+    for line in ops.split("\n") {
+        if line == "" { continue }
+        if !line.starts_with("y\t") { out.push(line); out.push("\n"); continue }
+        let f = line.split("\t")
+        if f.len() != 5 { out.push(line); out.push("\n"); continue }
+        let key = f[3].clone()
+        let k = if key == "left" || key == "right" || key == "width" || key == "paddingLeft" || key == "paddingRight"
+                    || key == "marginLeft" || key == "marginRight" { sx }
+            else if key == "top" || key == "bottom" || key == "height" || key == "paddingTop" || key == "paddingBottom"
+                    || key == "marginTop" || key == "marginBottom" { sy }
+            else if key == "fontSize" || key == "borderRadius" || key == "padding" || key == "gap" || key == "margin" { s }
+            else { 0.0 }
+        let v = std.num.parse_f64(f[4]) ?? -1.0e30
+        if k == 0.0 || v == -1.0e30 { out.push(line); out.push("\n"); continue }
+        out.push("y\t${f[1]}\t${f[2]}\t${key}\t${(v.to_f32() * k)}\n")
+    }
+    out
+}
+
+/// A form's screen in other colours: `pairs` is "#from=#to" pairs split by ";" (a form designed light, in its
+/// dark colours); the scheme line says dark. Colours are matched without case.
+pub fn recolour_ops(ops: str, pairs: str) -> str {
+    let map = Map.new<str, str>()
+    for p in pairs.split(";") {
+        let eq = p.find("=") ?? p.len()
+        if eq >= p.len() { continue }
+        map.insert(p[0..eq].trim().lower(), p[eq + 1..p.len()].trim().lower())
+    }
+    let out = ""
+    for line in ops.split("\n") {
+        if line == "" { continue }
+        if line == "M\tlight" { out.push("M\tdark\n"); continue }
+        let tab = line.rfind("\t") ?? line.len()
+        if tab < line.len() && line.byte(tab + 1) == 35u8 {
+            let c = line[tab + 1..line.len()].lower()
+            if map.lookup(c) is .Some(to) {
+                out.push(line[0..tab + 1])
+                out.push(to)
+                out.push("\n")
+                continue
+            }
+        }
+        out.push(line)
+        out.push("\n")
+    }
+    out
+}
+
+test "a form's screen stretched to its window" {
+    let o = FormOps {}
+    o.form(100.0, 200.0, "#ffffff", false)
+    o.button(1, 2000, 10.0, 20.0, 50.0, 40.0, "7", "#ffffff", "#000000", 20.0, false, 8.0)
+    let s = scale_ops(o.ops(), 100.0, 200.0, 200.0, 300.0)
+    assert s.contains("y\t2000\ts\tleft\t20\n") || s.contains("y\t2000\ts\tleft\t20.0\n")
+    assert s.contains("y\t2000\ts\ttop\t30\n") || s.contains("y\t2000\ts\ttop\t30.0\n")
+    assert s.contains("y\t2001\ts\tfontSize\t30\n") || s.contains("y\t2001\ts\tfontSize\t30.0\n")
+    assert scale_ops(o.ops(), 100.0, 200.0, 100.0, 200.0) == o.ops()
+}
+
+test "a form's screen in its dark colours" {
+    let o = FormOps {}
+    o.form(100.0, 200.0, "#FFFFFF", false)
+    let d = recolour_ops(o.ops(), "#ffffff=#1c1c1e; #000000=#f5f5f7")
+    assert d.contains("M\tdark\n")
+    assert d.contains("backgroundColor\t#1c1c1e\n")
+    assert !d.contains("#FFFFFF")
+}
+
+test "long text gets a smaller size" {
+    assert fit_font("12", 300.0, 40.0, false) == 40.0
+    assert fit_font("123,456,789,012,345", 200.0, 40.0, false) < 40.0
+}

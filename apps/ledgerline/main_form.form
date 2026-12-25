@@ -1,0 +1,3808 @@
+{
+  "name": "MainForm",
+  "caption": "Ledgerline",
+  "size": [
+    1280,
+    800
+  ],
+  "props": {
+    "color": "#ffffff"
+  },
+  "events": {
+    "on_create": "main_form_create"
+  },
+  "children": [
+    {
+      "type": "Panel",
+      "name": "pnl_top",
+      "bounds": [
+        0,
+        0,
+        1280,
+        60
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "color": "#f5f5f7",
+        "radius": 0.0
+      },
+      "events": {},
+      "children": [
+        {
+          "type": "Label",
+          "name": "lbl_brand",
+          "bounds": [
+            18,
+            16,
+            120,
+            28
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "Ledgerline",
+            "font_size": 18.0,
+            "text_color": "#0066cc",
+            "bold": true,
+            "align": "Left"
+          },
+          "events": {}
+        },
+        {
+          "type": "StatusBadge",
+          "name": "sbg_live",
+          "bounds": [
+            146,
+            19,
+            128,
+            22
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "Live · simulated",
+            "kind": "success",
+            "variant": "dot"
+          },
+          "events": {}
+        },
+        {
+          "type": "Label",
+          "name": "lbl_clock",
+          "bounds": [
+            290,
+            18,
+            90,
+            24
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "09:30:00",
+            "font_size": 12.0,
+            "text_color": "#636366",
+            "bold": false,
+            "align": "Left"
+          },
+          "events": {}
+        },
+        {
+          "type": "Label",
+          "name": "lbl_value_cap",
+          "bounds": [
+            800,
+            9,
+            150,
+            16
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "Account value",
+            "font_size": 11.0,
+            "text_color": "#636366",
+            "bold": false,
+            "align": "Right"
+          },
+          "events": {}
+        },
+        {
+          "type": "Label",
+          "name": "lbl_value",
+          "bounds": [
+            790,
+            26,
+            160,
+            22
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "$100,000.00",
+            "font_size": 14.0,
+            "text_color": "#1d1d1f",
+            "bold": true,
+            "align": "Right"
+          },
+          "events": {}
+        },
+        {
+          "type": "Label",
+          "name": "lbl_day_cap",
+          "bounds": [
+            960,
+            9,
+            64,
+            16
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "Today",
+            "font_size": 11.0,
+            "text_color": "#636366",
+            "bold": false,
+            "align": "Right"
+          },
+          "events": {}
+        },
+        {
+          "type": "Label",
+          "name": "lbl_day",
+          "bounds": [
+            950,
+            26,
+            74,
+            22
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "+0.00",
+            "font_size": 14.0,
+            "text_color": "#1a7f37",
+            "bold": true,
+            "align": "Right"
+          },
+          "events": {}
+        },
+        {
+          "type": "Label",
+          "name": "lbl_cash_cap",
+          "bounds": [
+            1040,
+            9,
+            94,
+            16
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "Cash",
+            "font_size": 11.0,
+            "text_color": "#636366",
+            "bold": false,
+            "align": "Right"
+          },
+          "events": {}
+        },
+        {
+          "type": "Label",
+          "name": "lbl_cash",
+          "bounds": [
+            1030,
+            26,
+            104,
+            22
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "$100,000.00",
+            "font_size": 14.0,
+            "text_color": "#1d1d1f",
+            "bold": true,
+            "align": "Right"
+          },
+          "events": {}
+        },
+        {
+          "type": "Button",
+          "name": "btn_search",
+          "bounds": [
+            1150,
+            10,
+            118,
+            40
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "Search  Ctrl K",
+            "color": "#e3e3e8",
+            "text_color": "#1d1d1f",
+            "font_size": 13.0,
+            "radius": 10.0
+          },
+          "events": {
+            "on_click": "btn_search_click"
+          }
+        }
+      ]
+    },
+    {
+      "type": "Divider",
+      "name": "div_top",
+      "bounds": [
+        0,
+        60,
+        1280,
+        1
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "color": "#e3e3e8"
+      },
+      "events": {}
+    },
+    {
+      "type": "Panel",
+      "name": "pnl_side",
+      "bounds": [
+        0,
+        61,
+        300,
+        739
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "color": "#f5f5f7",
+        "radius": 0.0
+      },
+      "events": {},
+      "children": [
+        {
+          "type": "SearchBox",
+          "name": "sch_q",
+          "bounds": [
+            12,
+            12,
+            276,
+            36
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "color": "#ececf0",
+            "value": "",
+            "placeholder": "Search symbols"
+          },
+          "events": {
+            "on_change": "sch_q_change"
+          }
+        },
+        {
+          "type": "Segmented",
+          "name": "seg_list",
+          "bounds": [
+            12,
+            58,
+            276,
+            32
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "color": "#ececf0",
+            "items": "Watchlist\nAll\nMovers",
+            "selected": 0
+          },
+          "events": {
+            "on_change": "seg_list_change"
+          }
+        },
+        {
+          "type": "Panel",
+          "name": "pnl_row0",
+          "bounds": [
+            12,
+            100,
+            276,
+            50
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "color": "#f5f5f7",
+            "radius": 10.0
+          },
+          "events": {
+            "on_click": "pnl_row0_click"
+          },
+          "children": [
+            {
+              "type": "Label",
+              "name": "lbl_sym0",
+              "bounds": [
+                10,
+                5,
+                90,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "SYM",
+                "font_size": 14.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_name0",
+              "bounds": [
+                10,
+                26,
+                100,
+                18
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Company",
+                "font_size": 11.0,
+                "text_color": "#636366",
+                "bold": false,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Sparkline",
+              "name": "spk_row0",
+              "bounds": [
+                108,
+                10,
+                72,
+                30
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "values": "3,5,4,8,6,9,7,11",
+                "color": "#1a7f37"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_px0",
+              "bounds": [
+                186,
+                4,
+                80,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "100.00",
+                "font_size": 13.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Right"
+              },
+              "events": {}
+            },
+            {
+              "type": "StatusBadge",
+              "name": "sbg_chg0",
+              "bounds": [
+                204,
+                26,
+                62,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "+0.0%",
+                "kind": "success",
+                "variant": "soft"
+              },
+              "events": {}
+            }
+          ]
+        },
+        {
+          "type": "Panel",
+          "name": "pnl_row1",
+          "bounds": [
+            12,
+            152,
+            276,
+            50
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "color": "#f5f5f7",
+            "radius": 10.0
+          },
+          "events": {
+            "on_click": "pnl_row1_click"
+          },
+          "children": [
+            {
+              "type": "Label",
+              "name": "lbl_sym1",
+              "bounds": [
+                10,
+                5,
+                90,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "SYM",
+                "font_size": 14.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_name1",
+              "bounds": [
+                10,
+                26,
+                100,
+                18
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Company",
+                "font_size": 11.0,
+                "text_color": "#636366",
+                "bold": false,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Sparkline",
+              "name": "spk_row1",
+              "bounds": [
+                108,
+                10,
+                72,
+                30
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "values": "3,5,4,8,6,9,7,11",
+                "color": "#1a7f37"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_px1",
+              "bounds": [
+                186,
+                4,
+                80,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "100.00",
+                "font_size": 13.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Right"
+              },
+              "events": {}
+            },
+            {
+              "type": "StatusBadge",
+              "name": "sbg_chg1",
+              "bounds": [
+                204,
+                26,
+                62,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "+0.0%",
+                "kind": "success",
+                "variant": "soft"
+              },
+              "events": {}
+            }
+          ]
+        },
+        {
+          "type": "Panel",
+          "name": "pnl_row2",
+          "bounds": [
+            12,
+            204,
+            276,
+            50
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "color": "#f5f5f7",
+            "radius": 10.0
+          },
+          "events": {
+            "on_click": "pnl_row2_click"
+          },
+          "children": [
+            {
+              "type": "Label",
+              "name": "lbl_sym2",
+              "bounds": [
+                10,
+                5,
+                90,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "SYM",
+                "font_size": 14.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_name2",
+              "bounds": [
+                10,
+                26,
+                100,
+                18
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Company",
+                "font_size": 11.0,
+                "text_color": "#636366",
+                "bold": false,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Sparkline",
+              "name": "spk_row2",
+              "bounds": [
+                108,
+                10,
+                72,
+                30
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "values": "3,5,4,8,6,9,7,11",
+                "color": "#1a7f37"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_px2",
+              "bounds": [
+                186,
+                4,
+                80,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "100.00",
+                "font_size": 13.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Right"
+              },
+              "events": {}
+            },
+            {
+              "type": "StatusBadge",
+              "name": "sbg_chg2",
+              "bounds": [
+                204,
+                26,
+                62,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "+0.0%",
+                "kind": "success",
+                "variant": "soft"
+              },
+              "events": {}
+            }
+          ]
+        },
+        {
+          "type": "Panel",
+          "name": "pnl_row3",
+          "bounds": [
+            12,
+            256,
+            276,
+            50
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "color": "#f5f5f7",
+            "radius": 10.0
+          },
+          "events": {
+            "on_click": "pnl_row3_click"
+          },
+          "children": [
+            {
+              "type": "Label",
+              "name": "lbl_sym3",
+              "bounds": [
+                10,
+                5,
+                90,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "SYM",
+                "font_size": 14.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_name3",
+              "bounds": [
+                10,
+                26,
+                100,
+                18
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Company",
+                "font_size": 11.0,
+                "text_color": "#636366",
+                "bold": false,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Sparkline",
+              "name": "spk_row3",
+              "bounds": [
+                108,
+                10,
+                72,
+                30
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "values": "3,5,4,8,6,9,7,11",
+                "color": "#1a7f37"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_px3",
+              "bounds": [
+                186,
+                4,
+                80,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "100.00",
+                "font_size": 13.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Right"
+              },
+              "events": {}
+            },
+            {
+              "type": "StatusBadge",
+              "name": "sbg_chg3",
+              "bounds": [
+                204,
+                26,
+                62,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "+0.0%",
+                "kind": "success",
+                "variant": "soft"
+              },
+              "events": {}
+            }
+          ]
+        },
+        {
+          "type": "Panel",
+          "name": "pnl_row4",
+          "bounds": [
+            12,
+            308,
+            276,
+            50
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "color": "#f5f5f7",
+            "radius": 10.0
+          },
+          "events": {
+            "on_click": "pnl_row4_click"
+          },
+          "children": [
+            {
+              "type": "Label",
+              "name": "lbl_sym4",
+              "bounds": [
+                10,
+                5,
+                90,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "SYM",
+                "font_size": 14.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_name4",
+              "bounds": [
+                10,
+                26,
+                100,
+                18
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Company",
+                "font_size": 11.0,
+                "text_color": "#636366",
+                "bold": false,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Sparkline",
+              "name": "spk_row4",
+              "bounds": [
+                108,
+                10,
+                72,
+                30
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "values": "3,5,4,8,6,9,7,11",
+                "color": "#1a7f37"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_px4",
+              "bounds": [
+                186,
+                4,
+                80,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "100.00",
+                "font_size": 13.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Right"
+              },
+              "events": {}
+            },
+            {
+              "type": "StatusBadge",
+              "name": "sbg_chg4",
+              "bounds": [
+                204,
+                26,
+                62,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "+0.0%",
+                "kind": "success",
+                "variant": "soft"
+              },
+              "events": {}
+            }
+          ]
+        },
+        {
+          "type": "Panel",
+          "name": "pnl_row5",
+          "bounds": [
+            12,
+            360,
+            276,
+            50
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "color": "#f5f5f7",
+            "radius": 10.0
+          },
+          "events": {
+            "on_click": "pnl_row5_click"
+          },
+          "children": [
+            {
+              "type": "Label",
+              "name": "lbl_sym5",
+              "bounds": [
+                10,
+                5,
+                90,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "SYM",
+                "font_size": 14.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_name5",
+              "bounds": [
+                10,
+                26,
+                100,
+                18
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Company",
+                "font_size": 11.0,
+                "text_color": "#636366",
+                "bold": false,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Sparkline",
+              "name": "spk_row5",
+              "bounds": [
+                108,
+                10,
+                72,
+                30
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "values": "3,5,4,8,6,9,7,11",
+                "color": "#1a7f37"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_px5",
+              "bounds": [
+                186,
+                4,
+                80,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "100.00",
+                "font_size": 13.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Right"
+              },
+              "events": {}
+            },
+            {
+              "type": "StatusBadge",
+              "name": "sbg_chg5",
+              "bounds": [
+                204,
+                26,
+                62,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "+0.0%",
+                "kind": "success",
+                "variant": "soft"
+              },
+              "events": {}
+            }
+          ]
+        },
+        {
+          "type": "Panel",
+          "name": "pnl_row6",
+          "bounds": [
+            12,
+            412,
+            276,
+            50
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "color": "#f5f5f7",
+            "radius": 10.0
+          },
+          "events": {
+            "on_click": "pnl_row6_click"
+          },
+          "children": [
+            {
+              "type": "Label",
+              "name": "lbl_sym6",
+              "bounds": [
+                10,
+                5,
+                90,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "SYM",
+                "font_size": 14.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_name6",
+              "bounds": [
+                10,
+                26,
+                100,
+                18
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Company",
+                "font_size": 11.0,
+                "text_color": "#636366",
+                "bold": false,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Sparkline",
+              "name": "spk_row6",
+              "bounds": [
+                108,
+                10,
+                72,
+                30
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "values": "3,5,4,8,6,9,7,11",
+                "color": "#1a7f37"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_px6",
+              "bounds": [
+                186,
+                4,
+                80,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "100.00",
+                "font_size": 13.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Right"
+              },
+              "events": {}
+            },
+            {
+              "type": "StatusBadge",
+              "name": "sbg_chg6",
+              "bounds": [
+                204,
+                26,
+                62,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "+0.0%",
+                "kind": "success",
+                "variant": "soft"
+              },
+              "events": {}
+            }
+          ]
+        },
+        {
+          "type": "Panel",
+          "name": "pnl_row7",
+          "bounds": [
+            12,
+            464,
+            276,
+            50
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "color": "#f5f5f7",
+            "radius": 10.0
+          },
+          "events": {
+            "on_click": "pnl_row7_click"
+          },
+          "children": [
+            {
+              "type": "Label",
+              "name": "lbl_sym7",
+              "bounds": [
+                10,
+                5,
+                90,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "SYM",
+                "font_size": 14.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_name7",
+              "bounds": [
+                10,
+                26,
+                100,
+                18
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Company",
+                "font_size": 11.0,
+                "text_color": "#636366",
+                "bold": false,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Sparkline",
+              "name": "spk_row7",
+              "bounds": [
+                108,
+                10,
+                72,
+                30
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "values": "3,5,4,8,6,9,7,11",
+                "color": "#1a7f37"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_px7",
+              "bounds": [
+                186,
+                4,
+                80,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "100.00",
+                "font_size": 13.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Right"
+              },
+              "events": {}
+            },
+            {
+              "type": "StatusBadge",
+              "name": "sbg_chg7",
+              "bounds": [
+                204,
+                26,
+                62,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "+0.0%",
+                "kind": "success",
+                "variant": "soft"
+              },
+              "events": {}
+            }
+          ]
+        },
+        {
+          "type": "Panel",
+          "name": "pnl_row8",
+          "bounds": [
+            12,
+            516,
+            276,
+            50
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "color": "#f5f5f7",
+            "radius": 10.0
+          },
+          "events": {
+            "on_click": "pnl_row8_click"
+          },
+          "children": [
+            {
+              "type": "Label",
+              "name": "lbl_sym8",
+              "bounds": [
+                10,
+                5,
+                90,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "SYM",
+                "font_size": 14.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_name8",
+              "bounds": [
+                10,
+                26,
+                100,
+                18
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Company",
+                "font_size": 11.0,
+                "text_color": "#636366",
+                "bold": false,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Sparkline",
+              "name": "spk_row8",
+              "bounds": [
+                108,
+                10,
+                72,
+                30
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "values": "3,5,4,8,6,9,7,11",
+                "color": "#1a7f37"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_px8",
+              "bounds": [
+                186,
+                4,
+                80,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "100.00",
+                "font_size": 13.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Right"
+              },
+              "events": {}
+            },
+            {
+              "type": "StatusBadge",
+              "name": "sbg_chg8",
+              "bounds": [
+                204,
+                26,
+                62,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "+0.0%",
+                "kind": "success",
+                "variant": "soft"
+              },
+              "events": {}
+            }
+          ]
+        },
+        {
+          "type": "Panel",
+          "name": "pnl_row9",
+          "bounds": [
+            12,
+            568,
+            276,
+            50
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "color": "#f5f5f7",
+            "radius": 10.0
+          },
+          "events": {
+            "on_click": "pnl_row9_click"
+          },
+          "children": [
+            {
+              "type": "Label",
+              "name": "lbl_sym9",
+              "bounds": [
+                10,
+                5,
+                90,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "SYM",
+                "font_size": 14.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_name9",
+              "bounds": [
+                10,
+                26,
+                100,
+                18
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Company",
+                "font_size": 11.0,
+                "text_color": "#636366",
+                "bold": false,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Sparkline",
+              "name": "spk_row9",
+              "bounds": [
+                108,
+                10,
+                72,
+                30
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "values": "3,5,4,8,6,9,7,11",
+                "color": "#1a7f37"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_px9",
+              "bounds": [
+                186,
+                4,
+                80,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "100.00",
+                "font_size": 13.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Right"
+              },
+              "events": {}
+            },
+            {
+              "type": "StatusBadge",
+              "name": "sbg_chg9",
+              "bounds": [
+                204,
+                26,
+                62,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "+0.0%",
+                "kind": "success",
+                "variant": "soft"
+              },
+              "events": {}
+            }
+          ]
+        },
+        {
+          "type": "Panel",
+          "name": "pnl_row10",
+          "bounds": [
+            12,
+            620,
+            276,
+            50
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "color": "#f5f5f7",
+            "radius": 10.0
+          },
+          "events": {
+            "on_click": "pnl_row10_click"
+          },
+          "children": [
+            {
+              "type": "Label",
+              "name": "lbl_sym10",
+              "bounds": [
+                10,
+                5,
+                90,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "SYM",
+                "font_size": 14.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_name10",
+              "bounds": [
+                10,
+                26,
+                100,
+                18
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Company",
+                "font_size": 11.0,
+                "text_color": "#636366",
+                "bold": false,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Sparkline",
+              "name": "spk_row10",
+              "bounds": [
+                108,
+                10,
+                72,
+                30
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "values": "3,5,4,8,6,9,7,11",
+                "color": "#1a7f37"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_px10",
+              "bounds": [
+                186,
+                4,
+                80,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "100.00",
+                "font_size": 13.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Right"
+              },
+              "events": {}
+            },
+            {
+              "type": "StatusBadge",
+              "name": "sbg_chg10",
+              "bounds": [
+                204,
+                26,
+                62,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "+0.0%",
+                "kind": "success",
+                "variant": "soft"
+              },
+              "events": {}
+            }
+          ]
+        },
+        {
+          "type": "Panel",
+          "name": "pnl_row11",
+          "bounds": [
+            12,
+            672,
+            276,
+            50
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "color": "#f5f5f7",
+            "radius": 10.0
+          },
+          "events": {
+            "on_click": "pnl_row11_click"
+          },
+          "children": [
+            {
+              "type": "Label",
+              "name": "lbl_sym11",
+              "bounds": [
+                10,
+                5,
+                90,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "SYM",
+                "font_size": 14.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_name11",
+              "bounds": [
+                10,
+                26,
+                100,
+                18
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Company",
+                "font_size": 11.0,
+                "text_color": "#636366",
+                "bold": false,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Sparkline",
+              "name": "spk_row11",
+              "bounds": [
+                108,
+                10,
+                72,
+                30
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "values": "3,5,4,8,6,9,7,11",
+                "color": "#1a7f37"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_px11",
+              "bounds": [
+                186,
+                4,
+                80,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "100.00",
+                "font_size": 13.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Right"
+              },
+              "events": {}
+            },
+            {
+              "type": "StatusBadge",
+              "name": "sbg_chg11",
+              "bounds": [
+                204,
+                26,
+                62,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "+0.0%",
+                "kind": "success",
+                "variant": "soft"
+              },
+              "events": {}
+            }
+          ]
+        },
+        {
+          "type": "EmptyState",
+          "name": "emp_list",
+          "bounds": [
+            12,
+            110,
+            276,
+            230
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "visible": false,
+            "icon": "cell:star",
+            "caption": "Your watchlist is empty",
+            "message": "Star a symbol (Ctrl D) to keep it here.",
+            "button": "Show all symbols"
+          },
+          "events": {
+            "on_click": "emp_list_click"
+          }
+        }
+      ]
+    },
+    {
+      "type": "Avatar",
+      "name": "av_sym",
+      "bounds": [
+        318,
+        82,
+        44,
+        44
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "caption": "IRIS",
+        "color": "#0066cc",
+        "text_color": "#ffffff"
+      },
+      "events": {}
+    },
+    {
+      "type": "Label",
+      "name": "lbl_sym",
+      "bounds": [
+        374,
+        80,
+        62,
+        28
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "caption": "IRIS",
+        "font_size": 20.0,
+        "text_color": "#1d1d1f",
+        "bold": true,
+        "align": "Left"
+      },
+      "events": {}
+    },
+    {
+      "type": "Label",
+      "name": "lbl_sector",
+      "bounds": [
+        438,
+        85,
+        160,
+        20
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "caption": "Technology",
+        "font_size": 11.0,
+        "text_color": "#636366",
+        "bold": false,
+        "align": "Left"
+      },
+      "events": {}
+    },
+    {
+      "type": "Label",
+      "name": "lbl_name",
+      "bounds": [
+        374,
+        108,
+        240,
+        18
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "caption": "Iris Semiconductor",
+        "font_size": 12.0,
+        "text_color": "#636366",
+        "bold": false,
+        "align": "Left"
+      },
+      "events": {}
+    },
+    {
+      "type": "Label",
+      "name": "lbl_price",
+      "bounds": [
+        600,
+        76,
+        212,
+        34
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "caption": "$414.16",
+        "font_size": 24.0,
+        "text_color": "#1d1d1f",
+        "bold": true,
+        "align": "Right"
+      },
+      "events": {}
+    },
+    {
+      "type": "Label",
+      "name": "lbl_change",
+      "bounds": [
+        540,
+        110,
+        272,
+        18
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "caption": "+1.86  (+0.4%) today",
+        "font_size": 12.0,
+        "text_color": "#1a7f37",
+        "bold": false,
+        "align": "Right"
+      },
+      "events": {}
+    },
+    {
+      "type": "Toggle",
+      "name": "tgl_star",
+      "bounds": [
+        828,
+        86,
+        114,
+        38
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "caption": "☆ Watch",
+        "checked": false,
+        "color": "#e3e3e8",
+        "accent": "#0066cc",
+        "font_size": 13.0
+      },
+      "events": {
+        "on_toggle": "tgl_star_toggle"
+      }
+    },
+    {
+      "type": "Segmented",
+      "name": "seg_range",
+      "bounds": [
+        318,
+        144,
+        250,
+        32
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "color": "#ececf0",
+        "items": "1D\n1W\n1M\n6M\n1Y",
+        "selected": 0
+      },
+      "events": {
+        "on_change": "seg_range_change"
+      }
+    },
+    {
+      "type": "Label",
+      "name": "lbl_range",
+      "bounds": [
+        640,
+        150,
+        230,
+        20
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "caption": "Today, live",
+        "font_size": 12.0,
+        "text_color": "#636366",
+        "bold": false,
+        "align": "Right"
+      },
+      "events": {}
+    },
+    {
+      "type": "StatusBadge",
+      "name": "sbg_range",
+      "bounds": [
+        880,
+        148,
+        62,
+        22
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "caption": "+0.0%",
+        "kind": "success",
+        "variant": "soft"
+      },
+      "events": {}
+    },
+    {
+      "type": "Canvas",
+      "name": "cv_chart",
+      "bounds": [
+        318,
+        190,
+        624,
+        300
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "color": "#f5f5f7"
+      },
+      "events": {}
+    },
+    {
+      "type": "Panel",
+      "name": "pnl_stat0",
+      "bounds": [
+        318,
+        504,
+        96,
+        58
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "color": "#f5f5f7",
+        "radius": 10.0
+      },
+      "events": {},
+      "children": [
+        {
+          "type": "Label",
+          "name": "lbl_stat_cap0",
+          "bounds": [
+            10,
+            8,
+            80,
+            16
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "Open",
+            "font_size": 11.0,
+            "text_color": "#636366",
+            "bold": false,
+            "align": "Left"
+          },
+          "events": {}
+        },
+        {
+          "type": "Label",
+          "name": "lbl_stat0",
+          "bounds": [
+            10,
+            26,
+            84,
+            22
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "0.00",
+            "font_size": 13.0,
+            "text_color": "#1d1d1f",
+            "bold": true,
+            "align": "Left"
+          },
+          "events": {}
+        }
+      ]
+    },
+    {
+      "type": "Panel",
+      "name": "pnl_stat1",
+      "bounds": [
+        424,
+        504,
+        96,
+        58
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "color": "#f5f5f7",
+        "radius": 10.0
+      },
+      "events": {},
+      "children": [
+        {
+          "type": "Label",
+          "name": "lbl_stat_cap1",
+          "bounds": [
+            10,
+            8,
+            80,
+            16
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "High",
+            "font_size": 11.0,
+            "text_color": "#636366",
+            "bold": false,
+            "align": "Left"
+          },
+          "events": {}
+        },
+        {
+          "type": "Label",
+          "name": "lbl_stat1",
+          "bounds": [
+            10,
+            26,
+            84,
+            22
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "0.00",
+            "font_size": 13.0,
+            "text_color": "#1d1d1f",
+            "bold": true,
+            "align": "Left"
+          },
+          "events": {}
+        }
+      ]
+    },
+    {
+      "type": "Panel",
+      "name": "pnl_stat2",
+      "bounds": [
+        529,
+        504,
+        96,
+        58
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "color": "#f5f5f7",
+        "radius": 10.0
+      },
+      "events": {},
+      "children": [
+        {
+          "type": "Label",
+          "name": "lbl_stat_cap2",
+          "bounds": [
+            10,
+            8,
+            80,
+            16
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "Low",
+            "font_size": 11.0,
+            "text_color": "#636366",
+            "bold": false,
+            "align": "Left"
+          },
+          "events": {}
+        },
+        {
+          "type": "Label",
+          "name": "lbl_stat2",
+          "bounds": [
+            10,
+            26,
+            84,
+            22
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "0.00",
+            "font_size": 13.0,
+            "text_color": "#1d1d1f",
+            "bold": true,
+            "align": "Left"
+          },
+          "events": {}
+        }
+      ]
+    },
+    {
+      "type": "Panel",
+      "name": "pnl_stat3",
+      "bounds": [
+        635,
+        504,
+        96,
+        58
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "color": "#f5f5f7",
+        "radius": 10.0
+      },
+      "events": {},
+      "children": [
+        {
+          "type": "Label",
+          "name": "lbl_stat_cap3",
+          "bounds": [
+            10,
+            8,
+            80,
+            16
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "Prev close",
+            "font_size": 11.0,
+            "text_color": "#636366",
+            "bold": false,
+            "align": "Left"
+          },
+          "events": {}
+        },
+        {
+          "type": "Label",
+          "name": "lbl_stat3",
+          "bounds": [
+            10,
+            26,
+            84,
+            22
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "0.00",
+            "font_size": 13.0,
+            "text_color": "#1d1d1f",
+            "bold": true,
+            "align": "Left"
+          },
+          "events": {}
+        }
+      ]
+    },
+    {
+      "type": "Panel",
+      "name": "pnl_stat4",
+      "bounds": [
+        740,
+        504,
+        96,
+        58
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "color": "#f5f5f7",
+        "radius": 10.0
+      },
+      "events": {},
+      "children": [
+        {
+          "type": "Label",
+          "name": "lbl_stat_cap4",
+          "bounds": [
+            10,
+            8,
+            80,
+            16
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "Volume",
+            "font_size": 11.0,
+            "text_color": "#636366",
+            "bold": false,
+            "align": "Left"
+          },
+          "events": {}
+        },
+        {
+          "type": "Label",
+          "name": "lbl_stat4",
+          "bounds": [
+            10,
+            26,
+            84,
+            22
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "0.00",
+            "font_size": 13.0,
+            "text_color": "#1d1d1f",
+            "bold": true,
+            "align": "Left"
+          },
+          "events": {}
+        }
+      ]
+    },
+    {
+      "type": "Panel",
+      "name": "pnl_stat5",
+      "bounds": [
+        846,
+        504,
+        96,
+        58
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "color": "#f5f5f7",
+        "radius": 10.0
+      },
+      "events": {},
+      "children": [
+        {
+          "type": "Label",
+          "name": "lbl_stat_cap5",
+          "bounds": [
+            10,
+            8,
+            80,
+            16
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "You hold",
+            "font_size": 11.0,
+            "text_color": "#636366",
+            "bold": false,
+            "align": "Left"
+          },
+          "events": {}
+        },
+        {
+          "type": "Label",
+          "name": "lbl_stat5",
+          "bounds": [
+            10,
+            26,
+            84,
+            22
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "0.00",
+            "font_size": 13.0,
+            "text_color": "#1d1d1f",
+            "bold": true,
+            "align": "Left"
+          },
+          "events": {}
+        }
+      ]
+    },
+    {
+      "type": "Tabs",
+      "name": "tab_book",
+      "bounds": [
+        318,
+        574,
+        300,
+        38
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "items": "Positions (0)\nOrders",
+        "selected": 0,
+        "accent": "#0066cc"
+      },
+      "events": {
+        "on_change": "tab_book_change"
+      }
+    },
+    {
+      "type": "DataTable",
+      "name": "dg_pos",
+      "bounds": [
+        318,
+        620,
+        624,
+        140
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "columns": "Symbol|Shares|Avg cost|Last|Value:2|Gain:2|Gain %",
+        "rows": "",
+        "empty": "No positions yet: buy a few shares with the ticket (Ctrl B)"
+      },
+      "events": {
+        "on_choose": "dg_pos_choose"
+      }
+    },
+    {
+      "type": "DataTable",
+      "name": "dg_orders",
+      "bounds": [
+        318,
+        620,
+        624,
+        140
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "visible": false,
+        "columns": "Time|Side|Symbol|Shares|Type|Price|Status:2",
+        "rows": "",
+        "empty": "No orders yet"
+      },
+      "events": {}
+    },
+    {
+      "type": "Label",
+      "name": "lbl_book",
+      "bounds": [
+        318,
+        766,
+        460,
+        22
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "caption": "Unrealised +0.00   Realised +0.00   Invested $0.00",
+        "font_size": 12.0,
+        "text_color": "#636366",
+        "bold": false,
+        "align": "Left"
+      },
+      "events": {}
+    },
+    {
+      "type": "Button",
+      "name": "btn_cancel_all",
+      "bounds": [
+        792,
+        762,
+        150,
+        30
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "visible": false,
+        "caption": "Cancel open orders",
+        "color": "#e3e3e8",
+        "text_color": "#1d1d1f",
+        "font_size": 12.0,
+        "radius": 8.0
+      },
+      "events": {
+        "on_click": "btn_cancel_all_click"
+      }
+    },
+    {
+      "type": "Panel",
+      "name": "pnl_right",
+      "bounds": [
+        960,
+        61,
+        320,
+        739
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "color": "#f5f5f7",
+        "radius": 0.0
+      },
+      "events": {},
+      "children": [
+        {
+          "type": "Panel",
+          "name": "pnl_ticket",
+          "bounds": [
+            14,
+            14,
+            292,
+            404
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "color": "#ffffff",
+            "radius": 14.0
+          },
+          "events": {},
+          "children": [
+            {
+              "type": "Label",
+              "name": "lbl_order",
+              "bounds": [
+                14,
+                12,
+                180,
+                22
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Order · IRIS",
+                "font_size": 13.0,
+                "text_color": "#1d1d1f",
+                "bold": true,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_last",
+              "bounds": [
+                190,
+                12,
+                88,
+                22
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "414.16",
+                "font_size": 12.0,
+                "text_color": "#636366",
+                "bold": false,
+                "align": "Right"
+              },
+              "events": {}
+            },
+            {
+              "type": "Segmented",
+              "name": "seg_side",
+              "bounds": [
+                14,
+                44,
+                264,
+                32
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "color": "#ececf0",
+                "items": "Buy\nSell",
+                "selected": 0
+              },
+              "events": {
+                "on_change": "seg_side_change"
+              }
+            },
+            {
+              "type": "Segmented",
+              "name": "seg_type",
+              "bounds": [
+                14,
+                84,
+                264,
+                32
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "color": "#ececf0",
+                "items": "Market\nLimit",
+                "selected": 0
+              },
+              "events": {
+                "on_change": "seg_type_change"
+              }
+            },
+            {
+              "type": "Label",
+              "name": "lbl_shares",
+              "bounds": [
+                14,
+                128,
+                60,
+                32
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Shares",
+                "font_size": 12.0,
+                "text_color": "#636366",
+                "bold": false,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "NumberInput",
+              "name": "num_qty",
+              "bounds": [
+                80,
+                126,
+                198,
+                36
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "color": "#ececf0",
+                "value": 10.0,
+                "step": 1.0
+              },
+              "events": {
+                "on_change": "num_qty_change"
+              }
+            },
+            {
+              "type": "Chip",
+              "name": "chp_q1",
+              "bounds": [
+                14,
+                172,
+                40,
+                30
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "1",
+                "checked": false,
+                "accent": "#0066cc"
+              },
+              "events": {
+                "on_toggle": "chp_q1_toggle"
+              }
+            },
+            {
+              "type": "Chip",
+              "name": "chp_q10",
+              "bounds": [
+                60,
+                172,
+                46,
+                30
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "10",
+                "checked": true,
+                "accent": "#0066cc"
+              },
+              "events": {
+                "on_toggle": "chp_q10_toggle"
+              }
+            },
+            {
+              "type": "Chip",
+              "name": "chp_q50",
+              "bounds": [
+                112,
+                172,
+                46,
+                30
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "50",
+                "checked": false,
+                "accent": "#0066cc"
+              },
+              "events": {
+                "on_toggle": "chp_q50_toggle"
+              }
+            },
+            {
+              "type": "Chip",
+              "name": "chp_q100",
+              "bounds": [
+                164,
+                172,
+                54,
+                30
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "100",
+                "checked": false,
+                "accent": "#0066cc"
+              },
+              "events": {
+                "on_toggle": "chp_q100_toggle"
+              }
+            },
+            {
+              "type": "Chip",
+              "name": "chp_max",
+              "bounds": [
+                224,
+                172,
+                54,
+                30
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Max",
+                "checked": false,
+                "accent": "#0066cc"
+              },
+              "events": {
+                "on_toggle": "chp_max_toggle"
+              }
+            },
+            {
+              "type": "Label",
+              "name": "lbl_limit",
+              "bounds": [
+                14,
+                212,
+                60,
+                32
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Limit",
+                "font_size": 12.0,
+                "text_color": "#636366",
+                "visible": false
+              },
+              "events": {}
+            },
+            {
+              "type": "Input",
+              "name": "txt_at",
+              "bounds": [
+                80,
+                210,
+                198,
+                36
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "color": "#ececf0",
+                "value": "",
+                "placeholder": "414.16",
+                "visible": false
+              },
+              "events": {
+                "on_change": "txt_at_change"
+              }
+            },
+            {
+              "type": "Divider",
+              "name": "div_ticket",
+              "bounds": [
+                14,
+                256,
+                264,
+                1
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "color": "#e3e3e8"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_est_cap",
+              "bounds": [
+                14,
+                264,
+                150,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Estimated cost",
+                "font_size": 12.0,
+                "text_color": "#636366",
+                "bold": false,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_est",
+              "bounds": [
+                140,
+                264,
+                138,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "$0.00",
+                "font_size": 13.0,
+                "text_color": "#1d1d1f",
+                "bold": false,
+                "align": "Right"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_after_cap",
+              "bounds": [
+                14,
+                288,
+                150,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Cash after",
+                "font_size": 12.0,
+                "text_color": "#636366",
+                "bold": false,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_after",
+              "bounds": [
+                140,
+                288,
+                138,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "$0.00",
+                "font_size": 13.0,
+                "text_color": "#1d1d1f",
+                "bold": false,
+                "align": "Right"
+              },
+              "events": {}
+            },
+            {
+              "type": "Button",
+              "name": "btn_place",
+              "bounds": [
+                14,
+                316,
+                264,
+                40
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Buy 10 IRIS",
+                "color": "#0066cc",
+                "text_color": "#ffffff",
+                "font_size": 14.0,
+                "radius": 10.0,
+                "bold": true
+              },
+              "events": {
+                "on_click": "btn_place_click"
+              }
+            },
+            {
+              "type": "Label",
+              "name": "lbl_err",
+              "bounds": [
+                14,
+                358,
+                264,
+                18
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "",
+                "font_size": 12.0,
+                "text_color": "#d70015",
+                "bold": false,
+                "align": "Left"
+              },
+              "events": {}
+            },
+            {
+              "type": "Kbd",
+              "name": "kbd_ctrl",
+              "bounds": [
+                14,
+                378,
+                40,
+                22
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Ctrl"
+              },
+              "events": {}
+            },
+            {
+              "type": "Kbd",
+              "name": "kbd_enter",
+              "bounds": [
+                58,
+                378,
+                48,
+                22
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Enter"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_keys",
+              "bounds": [
+                112,
+                378,
+                172,
+                22
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "places it · Ctrl B / E buy / sell",
+                "font_size": 11.0,
+                "text_color": "#636366",
+                "bold": false,
+                "align": "Left"
+              },
+              "events": {}
+            }
+          ]
+        },
+        {
+          "type": "Label",
+          "name": "lbl_news",
+          "bounds": [
+            14,
+            436,
+            120,
+            26
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "News",
+            "font_size": 14.0,
+            "text_color": "#1d1d1f",
+            "bold": true,
+            "align": "Left"
+          },
+          "events": {}
+        },
+        {
+          "type": "Label",
+          "name": "lbl_sim",
+          "bounds": [
+            200,
+            438,
+            106,
+            22
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "caption": "simulated",
+            "font_size": 11.0,
+            "text_color": "#636366",
+            "bold": false,
+            "align": "Right"
+          },
+          "events": {}
+        },
+        {
+          "type": "Panel",
+          "name": "pnl_news0",
+          "bounds": [
+            14,
+            470,
+            292,
+            60
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "color": "#ffffff",
+            "radius": 10.0
+          },
+          "events": {
+            "on_click": "pnl_news0_click"
+          },
+          "children": [
+            {
+              "type": "StatusBadge",
+              "name": "sbg_news0",
+              "bounds": [
+                10,
+                8,
+                64,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "SYM",
+                "kind": "success",
+                "variant": "soft"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_ago0",
+              "bounds": [
+                180,
+                8,
+                102,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "just now",
+                "font_size": 11.0,
+                "text_color": "#636366",
+                "bold": false,
+                "align": "Right"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_head0",
+              "bounds": [
+                10,
+                32,
+                276,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Headline",
+                "font_size": 12.0,
+                "text_color": "#1d1d1f",
+                "bold": false,
+                "align": "Left"
+              },
+              "events": {}
+            }
+          ]
+        },
+        {
+          "type": "Panel",
+          "name": "pnl_news1",
+          "bounds": [
+            14,
+            536,
+            292,
+            60
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "color": "#ffffff",
+            "radius": 10.0
+          },
+          "events": {
+            "on_click": "pnl_news1_click"
+          },
+          "children": [
+            {
+              "type": "StatusBadge",
+              "name": "sbg_news1",
+              "bounds": [
+                10,
+                8,
+                64,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "SYM",
+                "kind": "success",
+                "variant": "soft"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_ago1",
+              "bounds": [
+                180,
+                8,
+                102,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "just now",
+                "font_size": 11.0,
+                "text_color": "#636366",
+                "bold": false,
+                "align": "Right"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_head1",
+              "bounds": [
+                10,
+                32,
+                276,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Headline",
+                "font_size": 12.0,
+                "text_color": "#1d1d1f",
+                "bold": false,
+                "align": "Left"
+              },
+              "events": {}
+            }
+          ]
+        },
+        {
+          "type": "Panel",
+          "name": "pnl_news2",
+          "bounds": [
+            14,
+            602,
+            292,
+            60
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "color": "#ffffff",
+            "radius": 10.0
+          },
+          "events": {
+            "on_click": "pnl_news2_click"
+          },
+          "children": [
+            {
+              "type": "StatusBadge",
+              "name": "sbg_news2",
+              "bounds": [
+                10,
+                8,
+                64,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "SYM",
+                "kind": "success",
+                "variant": "soft"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_ago2",
+              "bounds": [
+                180,
+                8,
+                102,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "just now",
+                "font_size": 11.0,
+                "text_color": "#636366",
+                "bold": false,
+                "align": "Right"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_head2",
+              "bounds": [
+                10,
+                32,
+                276,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Headline",
+                "font_size": 12.0,
+                "text_color": "#1d1d1f",
+                "bold": false,
+                "align": "Left"
+              },
+              "events": {}
+            }
+          ]
+        },
+        {
+          "type": "Panel",
+          "name": "pnl_news3",
+          "bounds": [
+            14,
+            668,
+            292,
+            60
+          ],
+          "anchors": [
+            "Left",
+            "Top"
+          ],
+          "props": {
+            "color": "#ffffff",
+            "radius": 10.0
+          },
+          "events": {
+            "on_click": "pnl_news3_click"
+          },
+          "children": [
+            {
+              "type": "StatusBadge",
+              "name": "sbg_news3",
+              "bounds": [
+                10,
+                8,
+                64,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "SYM",
+                "kind": "success",
+                "variant": "soft"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_ago3",
+              "bounds": [
+                180,
+                8,
+                102,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "just now",
+                "font_size": 11.0,
+                "text_color": "#636366",
+                "bold": false,
+                "align": "Right"
+              },
+              "events": {}
+            },
+            {
+              "type": "Label",
+              "name": "lbl_head3",
+              "bounds": [
+                10,
+                32,
+                276,
+                20
+              ],
+              "anchors": [
+                "Left",
+                "Top"
+              ],
+              "props": {
+                "caption": "Headline",
+                "font_size": 12.0,
+                "text_color": "#1d1d1f",
+                "bold": false,
+                "align": "Left"
+              },
+              "events": {}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "CommandPalette",
+      "name": "cmd_pal",
+      "bounds": [
+        440,
+        60,
+        400,
+        300
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "items": "",
+        "checked": false
+      },
+      "events": {
+        "on_choose": "cmd_pal_choose"
+      }
+    },
+    {
+      "type": "Dialog",
+      "name": "dlg_help",
+      "bounds": [
+        470,
+        250,
+        340,
+        280
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "caption": "Keyboard",
+        "message": "↑ ↓  previous / next symbol\nCtrl 1–5  chart range\nCtrl B / Ctrl E  buy / sell ticket\nCtrl Enter  place the order\nCtrl D  watch / unwatch\nCtrl K  find a symbol\nCtrl P  pause the market\nEsc  close",
+        "items": "Close",
+        "checked": false
+      },
+      "events": {}
+    },
+    {
+      "type": "Toast",
+      "name": "tst_msg",
+      "bounds": [
+        540,
+        740,
+        200,
+        36
+      ],
+      "anchors": [
+        "Left",
+        "Top"
+      ],
+      "props": {
+        "caption": "",
+        "checked": false
+      },
+      "events": {}
+    }
+  ],
+  "components": [
+    {
+      "type": "Timer",
+      "name": "tmr_market",
+      "props": {
+        "interval": 1000,
+        "enabled": true
+      },
+      "events": {
+        "on_timer": "tmr_market_timer"
+      }
+    },
+    {
+      "type": "Action",
+      "name": "act_next",
+      "props": {
+        "shortcut": "down",
+        "enabled": true
+      },
+      "events": {
+        "on_execute": "act_next_execute"
+      }
+    },
+    {
+      "type": "Action",
+      "name": "act_prev",
+      "props": {
+        "shortcut": "up",
+        "enabled": true
+      },
+      "events": {
+        "on_execute": "act_prev_execute"
+      }
+    },
+    {
+      "type": "Action",
+      "name": "act_buy",
+      "props": {
+        "shortcut": "mod+b",
+        "enabled": true
+      },
+      "events": {
+        "on_execute": "act_buy_execute"
+      }
+    },
+    {
+      "type": "Action",
+      "name": "act_sell",
+      "props": {
+        "shortcut": "mod+e",
+        "enabled": true
+      },
+      "events": {
+        "on_execute": "act_sell_execute"
+      }
+    },
+    {
+      "type": "Action",
+      "name": "act_place",
+      "props": {
+        "shortcut": "mod+enter",
+        "enabled": true
+      },
+      "events": {
+        "on_execute": "act_place_execute"
+      }
+    },
+    {
+      "type": "Action",
+      "name": "act_palette",
+      "props": {
+        "shortcut": "mod+k",
+        "enabled": true
+      },
+      "events": {
+        "on_execute": "act_palette_execute"
+      }
+    },
+    {
+      "type": "Action",
+      "name": "act_star",
+      "props": {
+        "shortcut": "mod+d",
+        "enabled": true
+      },
+      "events": {
+        "on_execute": "act_star_execute"
+      }
+    },
+    {
+      "type": "Action",
+      "name": "act_pause",
+      "props": {
+        "shortcut": "mod+p",
+        "enabled": true
+      },
+      "events": {
+        "on_execute": "act_pause_execute"
+      }
+    },
+    {
+      "type": "Action",
+      "name": "act_range1",
+      "props": {
+        "shortcut": "mod+1",
+        "enabled": true
+      },
+      "events": {
+        "on_execute": "act_range1_execute"
+      }
+    },
+    {
+      "type": "Action",
+      "name": "act_range2",
+      "props": {
+        "shortcut": "mod+2",
+        "enabled": true
+      },
+      "events": {
+        "on_execute": "act_range2_execute"
+      }
+    },
+    {
+      "type": "Action",
+      "name": "act_range3",
+      "props": {
+        "shortcut": "mod+3",
+        "enabled": true
+      },
+      "events": {
+        "on_execute": "act_range3_execute"
+      }
+    },
+    {
+      "type": "Action",
+      "name": "act_range4",
+      "props": {
+        "shortcut": "mod+4",
+        "enabled": true
+      },
+      "events": {
+        "on_execute": "act_range4_execute"
+      }
+    },
+    {
+      "type": "Action",
+      "name": "act_range5",
+      "props": {
+        "shortcut": "mod+5",
+        "enabled": true
+      },
+      "events": {
+        "on_execute": "act_range5_execute"
+      }
+    },
+    {
+      "type": "Action",
+      "name": "act_help",
+      "props": {
+        "shortcut": "f1",
+        "enabled": true
+      },
+      "events": {
+        "on_execute": "act_help_execute"
+      }
+    },
+    {
+      "type": "Action",
+      "name": "act_escape",
+      "props": {
+        "shortcut": "escape",
+        "enabled": true
+      },
+      "events": {
+        "on_execute": "act_escape_execute"
+      }
+    }
+  ]
+}

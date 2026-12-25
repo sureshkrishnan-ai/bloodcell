@@ -1,0 +1,216 @@
+namespace cell_gallery
+
+// The Apps group: small apps built only from the components above.
+
+// Made-up companies: symbol, name, a long run of prices the demo walks along (it moves on with the ticks).
+const STOCK_SYMS: [str; 5] = ["ACME", "BOLT", "CRUX", "DUNE", "EMBR"]
+const STOCK_NAMES: [str; 5] = ["Acme Tools", "Bolt Energy", "Crux Labs", "Dune Freight", "Ember Foods"]
+const STOCK_RUNS: [str; 5] = [
+    "131,133,132,135,138,137,140,139,142,141,144,146,145,143,147,149,148,151,150,152,149,147,150,153",
+    "41,40,40.5,39.8,39.2,39.9,40.4,39.1,38.6,38.9,38.2,37.8,38.4,38.6,39.3,38.8,38.1,37.6,37.9,38.5,38.9,39.4,38.7,38.6",
+    "7.2,7.6,7.4,8.1,8.4,8.2,8.9,9.3,9.1,9.6,9.8,9.5,10.2,10.6,10.1,9.7,9.9,10.4,10.9,11.2,10.8,10.3,9.9,9.8",
+    "75,75.4,76.1,75.8,76.4,77,76.6,76.9,77.3,77.1,76.8,77.4,77.9,77.5,77.2,77.6,78.1,77.7,77.3,77.6,77.9,77.4,77.1,77.2",
+    "26,25.6,25.9,25.1,24.8,25.2,24.6,24.1,24.4,23.9,23.6,24.1,23.8,23.3,23.7,23.4,23.1,23.6,23.9,23.5,23.2,23.7,23.4,23.4"]
+const HOLDINGS: str = "ACME\t20\t131.00\nCRUX\t150\t7.40\nDUNE\t12\t74.20\nEMBR\t60\t26.10"
+
+const PHOTO_NAMES: [str; 6] = ["Lake at dawn", "City at night", "Jetty", "Night train", "Reeds", "Rooftops"]
+const NOTE_TITLES: [str; 3] = ["Trip to the lake", "Shopping", "Ideas for the gallery"]
+const NOTE_BODIES: [str; 3] = [
+    "# Trip to the lake\nLeave on **Saturday** at 9.\n- Tent and two sleeping bags\n- The blue kettle\n- Swimming things\n> Ask Sam about the boat.",
+    "# Shopping\n- Milk\n- Bread\n- Apples (the red ones)\n- Coffee\n- Rice\n\nTotal about **$$30**.",
+    "# Ideas for the gallery\n1. A canvas demo once it lands\n2. A drag and drop board\n3. Live quotes in the data table\n\nKeep every demo *small and real*."]
+
+/// The last `n` prices of a stock's run, moved on by the ticks (one step a second).
+fn prices(i: u64, ticks: i64, n: u64) -> Vec<f64> {
+    let all = STOCK_RUNS[i].split(",")
+    let out = Vec.new<f64>()
+    let len = all.len()
+    let shift = (ticks / 10).to_u64() % len
+    for k in 0..n {
+        let j = (k + shift + len - n % len) % len
+        out.push(std.num.parse_f64(all[j]) ?? 0.0)
+    }
+    out
+}
+
+fn csv(v: Vec<f64>) -> str {
+    let out = ""
+    for i in 0..v.len() {
+        if i > 0 { out.push(",") }
+        out.push("${v[i]}")
+    }
+    out
+}
+
+/// A price with two decimals.
+fn money(v: f64) -> str {
+    let a = if v < 0.0 { -v } else { v }
+    let c = (a * 100.0 + 0.5).to_i64()
+    let cents = c % 100
+    "${if v < 0.0 && c > 0 { "-" } else { "" }}${c / 100}.${if cents < 10 { "0" } else { "" }}${cents}"
+}
+
+fn change_pct(v: Vec<f64>) -> f64 {
+    let a = v[0]
+    let b = v[v.len() - 1]
+    if a == 0.0 { 0.0 } else { (b - a) / a * 100.0 }
+}
+
+fn signed(p: f64) -> str {
+    let a = if p < 0.0 { -p } else { p }
+    let t = (a * 10.0 + 0.5).to_i64()
+    "${if p < 0.0 { "−" } else { "+" }}${t / 10}.${t % 10}%"
+}
+
+fn app_demo(s: Gallery, mut ui: cell.Ui, n: str) -> bool {
+    if n == "Stocks" { stocks_app(s, mut ui) }
+    else if n == "AI Chat" { chat_app(s, mut ui) }
+    else if n == "Block editor" { blocks_app(s, mut ui) }
+    else if n == "Photos" { photos(s, mut ui) }
+    else if n == "Notes" { notes(s, mut ui) }
+    else if n == "Settings" { settings(s, mut ui) }
+    else { return false }
+    true
+}
+
+fn figure(mut ui: cell.Ui, cap: str, val: str) {
+    ui.col(cell.Layout { gap: 2.0, cls: "flex-1" }) { mut ui =>
+        ui.text(cap, 12.5, k_muted(ui.theme.dark), false)
+        ui.text(val, 15.0, k_ink(ui.theme.dark), false)
+    }
+}
+
+fn min_of(v: Vec<f64>) -> f64 {
+    let m = v[0]
+    for x in v { if x < m { m = x } }
+    m
+}
+
+fn max_of(v: Vec<f64>) -> f64 {
+    let m = v[0]
+    for x in v { if x > m { m = x } }
+    m
+}
+
+fn photo_src(i: u64) -> str { if i % 2 == 0 { "asset:/picture.png" } else { "asset:/night.png" } }
+
+fn photos(s: Gallery, mut ui: cell.Ui) {
+    if s.ap.photo >= 0 {
+        let i = s.ap.photo.to_u64()
+        sec(mut ui, PHOTO_NAMES[i].clone(), "${i + 1} of 6 · Lake weekend", { mut ui =>
+            ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+                ui.button("ph_back", "‹ Album")
+                ui.spacer()
+                ui.button("ph_share", "Share")
+            }
+            let items = ""
+            for k in 0..6u64 {
+                if k > 0 { items.push("\n") }
+                items.push(photo_src(k))
+            }
+            ui.carousel("ph_view", items, s.ap.photo, 340.0)
+            ui.rating("ph_stars", 3 + (i % 3).to_i64(), 5)
+        })
+        return
+    }
+    for half in 0..2u64 {
+        sec(mut ui, if half == 0 { "Saturday" } else { "Sunday" }, if half == 0 { "3 photos · by the water" } else { "3 photos · in town" }, { mut ui =>
+            ui.grid(3, 8.0) { mut ui =>
+                for k in half * 3..half * 3 + 3 {
+                    ui.tap_row("ph${k}", cell.Layout { cls: "rounded-[10]" }) { mut ui =>
+                        ui.picture(photo_src(k), 150.0, 110.0, "cover")
+                    }
+                }
+            }
+            ui.caption(if half == 0 { "Lake at dawn · City at night · Jetty" } else { "Night train · Reeds · Rooftops" })
+        })
+    }
+}
+
+fn notes(s: Gallery, mut ui: cell.Ui) {
+    sec(mut ui, "Notes", "Three notes; press one to read it", { mut ui =>
+        let items = ""
+        for k in 0..3u64 {
+            if k > 0 { items.push("\n") }
+            items.push("cell:note\t${NOTE_TITLES[k]}\t${if k == 0 { "Today" } else if k == 1 { "Yesterday" } else { "Monday" }}\t")
+        }
+        ui.list_view("note", items, s.ap.note, -1.0)
+    })
+    sec(mut ui, NOTE_TITLES[s.ap.note.to_u64()].clone(), if s.ap.editing { "Editing the Markdown" } else { "Read as Markdown" }, { mut ui =>
+        ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+            ui.spacer()
+            if s.ap.editing { ui.button("n_cancel", "Cancel"); ui.primary("n_save", "Save") } else { ui.button("n_edit", "Edit") }
+        }
+        let body = if s.ap.editing { s.ap.note_draft.clone() } else if s.ap.saved_note == s.ap.note { s.ap.saved_body.clone() } else { NOTE_BODIES[s.ap.note.to_u64()].clone() }
+        if s.ap.editing { ui.text_area("n_text", body, "Write in Markdown", 240.0) }
+        else { ui.markdown(body, -1.0) }
+    })
+}
+
+fn settings(s: Gallery, mut ui: cell.Ui) {
+    sec(mut ui, "Account", "Your name and email", { mut ui =>
+        ui.row(cell.Layout { gap: 12.0, align: "center" }) { mut ui =>
+            ui.avatar(s.ap.s_name, 44.0)
+            ui.col(cell.Layout { gap: 2.0 }) { mut ui =>
+                ui.text(s.ap.s_name, 15.0, k_ink(ui.theme.dark), true)
+                ui.caption(s.ap.s_mail)
+            }
+        }
+        ui.text_box("s_name", s.ap.s_name, "Name")
+        ui.text_box("s_mail", s.ap.s_mail, "Email")
+    })
+    sec(mut ui, "Notifications", "What may interrupt you", { mut ui =>
+        ui.switch("s_push", "Push notifications", s.ap.s_push)
+        ui.switch("s_mails", "Weekly email summary", s.ap.s_mails)
+        ui.switch("s_sounds", "Sounds", s.ap.s_sounds)
+    })
+    sec(mut ui, "Display", "Look, text size and language", { mut ui =>
+        ui.row(cell.Layout {}) { mut ui => ui.segmented("s_look", "Light\nDark\nAutomatic", s.ap.s_look) }
+        ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+            ui.label("Text size")
+            ui.col(cell.Layout { grow: true }) { mut ui => ui.slider("s_text", s.ap.s_text, 11.0, 22.0) }
+            ui.label("${s.ap.s_text.to_i64()} pt")
+        }
+        ui.select("s_lang", "English\nFrançais\nDeutsch\nEspañol\nItaliano", s.ap.s_lang)
+    })
+    sec(mut ui, "Privacy", "What leaves this device", { mut ui =>
+        ui.check("s_share", "Share anonymous usage numbers", s.ap.s_share)
+        ui.link("s_policy", "Read the privacy policy")
+        ui.row(cell.Layout { gap: 8.0 }) { mut ui =>
+            ui.spacer()
+            ui.button("s_reset", "Reset")
+            ui.primary("s_save", "Save changes")
+        }
+    })
+}
+
+fn on_apps(mut s: Gallery, e: cell.Event) {
+    if e.chosen("stock") { s.ap.stock = e.index }
+    for i in 0..5u64 { if e.pressed("pick${i}") { s.ap.stock = i.to_i64() } }
+    if e.pressed("st_buy") { show_toast(mut s, "A buy order would open here") }
+    if e.pressed("st_sell") { show_toast(mut s, "A sell order would open here") }
+    if e.pressed("ph_back") { s.ap.photo = -1 }
+    for k in 0..6u64 { if e.chosen("ph${k}") || e.pressed("ph${k}") { s.ap.photo = k.to_i64() } }
+    if e.chosen("ph_view") { s.ap.photo = e.index }
+    if e.pressed("ph_share") { s.sheet = true }
+    if e.chosen("note") && e.index >= 0 { s.ap.note = e.index; s.ap.editing = false; s.ap.note_draft = "" }
+    if e.pressed("n_edit") {
+        s.ap.editing = true
+        s.ap.note_draft = if s.ap.saved_note == s.ap.note { s.ap.saved_body.clone() } else { NOTE_BODIES[s.ap.note.to_u64()].clone() }
+    }
+    if e.pressed("n_cancel") { s.ap.editing = false; s.ap.note_draft = "" }
+    if e.changed("n_text") { s.ap.note_draft = e.text.clone() }
+    if e.pressed("n_save") { s.ap.editing = false; s.ap.saved_note = s.ap.note; s.ap.saved_body = s.ap.note_draft.clone(); show_toast(mut s, "Note saved") }
+    if e.changed("s_name") { s.ap.s_name = e.text.clone() }
+    if e.changed("s_mail") { s.ap.s_mail = e.text.clone() }
+    if e.pressed("s_push") { s.ap.s_push = !s.ap.s_push }
+    if e.pressed("s_mails") { s.ap.s_mails = !s.ap.s_mails }
+    if e.pressed("s_sounds") { s.ap.s_sounds = !s.ap.s_sounds }
+    if e.chosen("s_look") { s.ap.s_look = e.index }
+    if e.changed("s_text") { s.ap.s_text = (std.num.parse_f64(e.text) ?? 15.0).to_f32() }
+    if e.chosen("s_lang") { s.ap.s_lang = e.index }
+    if e.pressed("s_share") { s.ap.s_share = !s.ap.s_share }
+    if e.pressed("s_policy") { show_toast(mut s, "The policy would open here") }
+    if e.pressed("s_reset") { s.ap.s_push = true; s.ap.s_mails = false; s.ap.s_sounds = true; s.ap.s_look = 0; s.ap.s_text = 15.0; s.ap.s_share = false }
+    if e.pressed("s_save") { show_toast(mut s, "Settings saved") }
+}

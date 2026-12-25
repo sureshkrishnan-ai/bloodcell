@@ -1,0 +1,92 @@
+namespace cell_site
+
+// The docs site builder: each page of site/nav.txt ("Section | Title | file") is site/content/<file>.md, turned
+// into HTML with pkg/md and put in site/template.html (title, sidebar, content, previous / next). Raw HTML in the
+// Markdown is kept (the gallery's grid, the pictures' figures): the content is ours. Everything in site/assets/ is
+// copied to out/assets/. `{{repo}}` in a page is the repository's web address (the first line of site/repo.txt,
+// e.g. https://github.com/OWNER/bloodcell) and `{{github}}` the part before the repository's name (links to the
+// sibling repository: `{{github}}/bloodwork`).
+//
+//   cell_site <site dir>          (default: site)  ->  <site dir>/out/<file>.html
+
+struct Page {
+    section: str = ""
+    title: str = ""
+    file: str = ""
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } { run() }
+}
+
+fn read(path: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.read_text(path)? } catch { _ => "" }
+}
+
+fn run() -> u8 needs { std.sys.Host } {
+    let dir = std.sys.Env.arg(0) ?? "site"
+    let template = read("${dir}/template.html")
+    if template == "" { std.sys.Stdio.eprintln("cell_site: no ${dir}/template.html"); return 1 }
+    let repo = read("${dir}/repo.txt").split("\n")[0].trim().clone()
+    let parts = repo.split("/")
+    let github = ""
+    for i in 0..parts.len() - 1 {
+        if i > 0 { github.push("/") }
+        github.push(parts[i])
+    }
+    let pages = Vec.new<Page>()
+    for line in read("${dir}/nav.txt").split("\n") {
+        let f = line.split("|")
+        if f.len() == 3 && !line.trim().starts_with("#") {
+            pages.push(Page { section: f[0].trim(), title: f[1].trim(), file: f[2].trim() })
+        }
+    }
+    let _ = try { std.sys.Fs.make_dir_all("${dir}/out")? } catch { _ => () }
+    let built: u64 = 0
+    for i in 0..pages.len() {
+        let p = pages[i].clone()
+        let src = read("${dir}/content/${p.file}.md").replace("{{repo}}", repo.clone()).replace("{{github}}", github.clone())
+        if src == "" { std.sys.Stdio.eprintln("cell_site: missing content/${p.file}.md"); continue }
+        // the sidebar: sections in nav order, this page marked
+        let nav = ""
+        let section = ""
+        for q in pages {
+            if q.section != section {
+                if section != "" { nav.push("</ul>") }
+                nav.push("<h4>${q.section}</h4><ul>")
+                section = q.section.clone()
+            }
+            let here = if q.file == p.file { " class=\"here\"" } else { "" }
+            nav.push("<li><a href=\"${q.file}.html\"${here}>${q.title}</a></li>")
+        }
+        if section != "" { nav.push("</ul>") }
+        let prev = if i > 0 { "<a class=\"prev\" href=\"${pages[i - 1].file}.html\">← ${pages[i - 1].title}</a>" } else { "<span></span>" }
+        let next = if i + 1 < pages.len() { "<a class=\"next\" href=\"${pages[i + 1].file}.html\">${pages[i + 1].title} →</a>" } else { "<span></span>" }
+        let html = template.replace("{{title}}", p.title).replace("{{section}}", p.section).replace("{{nav}}", nav)
+            .replace("{{content}}", md.to_html_with(src, md.Options { unsafe_html: true })).replace("{{prev}}", prev).replace("{{next}}", next)
+        let ok = try { std.sys.write_text("${dir}/out/${p.file}.html", html)?; true } catch { _ => false }
+        if ok { built = built + 1 }
+    }
+    // everything in assets/ (the stylesheet, pictures), folders and all, next to the pages
+    let copied = copy_tree("${dir}/assets", "${dir}/out/assets")
+    std.sys.Stdio.eprintln("cell_site: ${built} pages, ${copied} asset files -> ${dir}/out")
+    0
+}
+
+/// Copies every file under `from` to the same place under `to`; returns how many files were copied.
+fn copy_tree(from: str, to: str) -> u64 needs { std.sys.Fs, std.sys.Stdio } {
+    let _ = try { std.sys.Fs.make_dir_all(to)? } catch { _ => () }
+    let entries = try { std.sys.Fs.list(from)? } catch { _ => Vec.new<std.sys.DirEntry>() }
+    let n: u64 = 0
+    for e in entries {
+        let src = "${from}/${e.name}"
+        let dst = "${to}/${e.name}"
+        if e.kind is .Dir {
+            n = n + copy_tree(src, dst)
+        } else if e.kind is .File {
+            let ok = try { std.sys.Fs.copy_file(src, dst)?; true } catch { _ => false }
+            if ok { n = n + 1 } else { std.sys.Stdio.eprintln("cell_site: could not copy ${src}") }
+        }
+    }
+    n
+}

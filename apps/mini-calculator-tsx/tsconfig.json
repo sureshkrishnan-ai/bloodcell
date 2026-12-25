@@ -1,0 +1,2 @@
+{ "compilerOptions": { "jsx": "react-jsx", "jsxImportSource": "cell", "strict": true, "target": "ES2022", "module": "ESNext",
+  "moduleResolution": "Bundler", "noEmit": true, "paths": { "cell": ["../../runtime/simple/index.js"], "cell/*": ["../../runtime/simple/*.js"] } } }

@@ -1,0 +1,85 @@
+namespace cell
+
+// Retained tree: a screen described again in full (a Blood app's view, a designer form after an event) is compared
+// with the tree the host already shows; only the differences become operations, and only they are applied. The
+// returned operations are what a remote host (Android's Mounter) needs to stay in step.
+
+fn esc(s: str) -> str { s.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n") }
+
+fn map_diff(out: str, id: u64, group: str, old: Map<str, str>, new: Map<str, str>) -> str {
+    let o = out.clone()
+    for k in new.keys_view() {
+        let v = new.lookup(k) ?? ""
+        if (old.lookup(k) ?? "\u{0}") != v {
+            o.push(if group == "p" { "p\t${id}\t${esc(k)}\t${esc(v)}\n" } else { "y\t${id}\t${group}\t${esc(k)}\t${esc(v)}\n" })
+        }
+    }
+    for k in old.keys_view() {
+        if !new.contains(k) { o.push(if group == "p" { "P\t${id}\t${esc(k)}\n" } else { "Y\t${id}\t${group}\t${esc(k)}\n" }) }
+    }
+    o
+}
+
+/// Brings the tree to the screen `ops` describe in full; returns the operations that changed it (empty: nothing).
+/// The two trees keep their elements in different slots: they are matched by the app's ids.
+fn keys_differ(a: Vec<str>, b: Vec<str>) -> bool {
+    for i in 0..a.len() { if a[i] != b[i] { return true } }
+    false
+}
+
+pub fn Tree.sync(mut t: Tree, ops: str) -> str {
+    let n = Tree {}
+    n.apply_ops(ops)
+    t.quit = n.quit
+    // keyboard shortcuts the screen binds (a "K" operation): the host binds them
+    if n.keys.len() != t.keys.len() || keys_differ(n.keys, t.keys) { t.keys = n.keys.clone(); t.version = t.version + 1 }
+    let out = ""
+    if n.dark != t.dark { out.push(if n.dark { "M\tdark\n" } else { "M\tlight\n" }) }
+    // gone (or now another kind of element): removed first
+    let gone = Map.new<u64, bool>()
+    for ts in 1..t.elems.len() {
+        if !t.elems[ts].alive { continue }
+        let id = t.ids[ts]
+        let ns = n.find(id)
+        let keep = ns != 0 && n.elems[ns].alive && n.elems[ns].tag == t.elems[ts].tag
+        // "X" removes only this element: its children may be on the new screen too (under another parent, or
+        // under a new element with this id); "r" would take them with it
+        if !keep { out.push("X\t${id}\n"); gone.insert(id, true) }
+    }
+    // new and changed elements
+    for ns in 1..n.elems.len() {
+        let e = n.elems[ns]
+        if !e.alive { continue }
+        let id = n.ids[ns]
+        let ts = t.find(id)
+        let had = ts != 0 && t.elems[ts].alive && t.elems[ts].tag == e.tag
+        if !had { out.push("c\t${id}\t${esc(e.tag)}\n") }
+        let old = if had { t.elems[ts].clone() } else { Elem {} }
+        if e.tag == "#text" && (!had || old.text != e.text) { out.push("t\t${id}\t${esc(e.text)}\n") }
+        out = map_diff(out, id, "p", old.props, e.props)
+        out = map_diff(out, id, "s", old.style, e.style)
+        out = map_diff(out, id, "h", old.hover, e.hover)
+        out = map_diff(out, id, "a", old.active, e.active)
+        out = map_diff(out, id, "c", old.content, e.content)
+    }
+    // children, by id: where a list differs, it is put again in order (append detaches first)
+    for ns in 1..n.elems.len() {
+        let e = n.elems[ns]
+        if !e.alive { continue }
+        let id = n.ids[ns]
+        let ts = t.find(id)
+        let had = ts != 0 && t.elems[ts].alive && t.elems[ts].tag == e.tag
+        let same = had && t.elems[ts].kids.len() == e.kids.len()
+        let differs = !same || {
+            let d = false
+            // a child removed above (made again as another kind) left this list: it is put again too
+            for i in 0..e.kids.len() { if t.ids[t.elems[ts].kids[i]] != n.ids[e.kids[i]] || gone.contains(n.ids[e.kids[i]]) { d = true } }
+            d
+        }
+        if differs { for k in e.kids { out.push("a\t${id}\t${n.ids[k]}\t0\n") } }
+    }
+    let new_root = n.id_of(n.root)
+    if new_root != t.id_of(t.root) { out.push("R\t${new_root}\n") }
+    if out != "" { t.apply_ops(out) }
+    out
+}

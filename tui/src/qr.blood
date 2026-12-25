@@ -1,0 +1,156 @@
+namespace celltui
+
+// A small QR Code encoder (ISO/IEC 18004): byte mode, error correction level L, versions 1-5 (one
+// Reed-Solomon block each), mask 0. Follows the structure of Project Nayuki's QR Code generator (MIT).
+
+priv fn gf_mul(a: u64, b: u64) -> u64 {
+    let r: u64 = 0
+    let x = a
+    let y = b
+    while y > 0 {
+        if y & 1 != 0 { r = r ^ x }
+        x = x << 1
+        if x & 256 != 0 { x = x ^ 285 }
+        y = y >> 1
+    }
+    r
+}
+/// Reed-Solomon error correction codewords for `data`.
+pub fn rs_ecc(data: Vec<u64>, n: u64) -> Vec<u64> {
+    let g: Vec<u64> = [1]
+    let root: u64 = 1
+    for _ in 0..n {
+        let ng: Vec<u64> = []
+        for _ in 0..g.len()+1 { ng.push(0) }
+        for j in 0..g.len() {
+            ng[j] = ng[j] ^ g[j]
+            ng[j+1] = ng[j+1] ^ gf_mul(g[j],root)
+        }
+        g = move ng
+        root = gf_mul(root,2)
+    }
+    let rem: Vec<u64> = []
+    for _ in 0..n { rem.push(0) }
+    for d in data {
+        let factor = d ^ rem[0]
+        for j in 0..n-1 { rem[j] = rem[j+1] }
+        rem[n-1] = 0
+        for j in 0..n { rem[j] = rem[j] ^ gf_mul(g[j+1],factor) }
+    }
+    rem
+}
+priv fn data_cw(v: u64) -> u64 { match v { 1 => 19, 2 => 34, 3 => 55, 4 => 80, _ => 108 } }
+priv fn ecc_cw(v: u64) -> u64 { match v { 1 => 7, 2 => 10, 3 => 15, 4 => 20, _ => 26 } }
+pub fn qr_size(m: Vec<bool>) -> u64 {
+    let n: u64 = 0
+    while n*n < m.len() { n += 1 }
+    n
+}
+priv fn put_bits(mut bits: Vec<bool>, v: u64, n: u64) {
+    for k in 0..n { bits.push((v >> (n-1-k)) & 1 != 0) }
+}
+priv fn set_fn(mut m: Vec<bool>, mut func: Vec<bool>, n: u64, x: u64, y: u64, dark: bool) {
+    m[y*n+x] = dark
+    func[y*n+x] = true
+}
+/// The modules of the QR code for `s`, row by row (true = dark); empty when `s` is longer than 106 bytes.
+pub fn qr_matrix(s: str) -> Vec<bool> {
+    let bytes = std.bytes.of_str(s)
+    let len = bytes.len()
+    let ver: u64 = 0
+    for v in 1..6 { if ver == 0 && len+2 <= data_cw(v) { ver = v } }
+    if ver == 0 { return [] }
+    // data codewords
+    let bits: Vec<bool> = []
+    put_bits(mut bits,4,4)
+    put_bits(mut bits,len,8)
+    for b in bytes { put_bits(mut bits,b.to_u64(),8) }
+    let cap = data_cw(ver)*8
+    let term = std.num.min(4,cap-bits.len())
+    put_bits(mut bits,0,term)
+    while bits.len()%8 != 0 { bits.push(false) }
+    let pad: u64 = 236
+    while bits.len() < cap {
+        put_bits(mut bits,pad,8)
+        pad = if pad == 236 { 17 } else { 236 }
+    }
+    let data: Vec<u64> = []
+    for k in 0..bits.len()/8 {
+        let v: u64 = 0
+        for j in 0..8 { v = v*2+(if bits[k*8+j] { 1 } else { 0 }) }
+        data.push(v)
+    }
+    let ecc = rs_ecc(data,ecc_cw(ver))
+    let all: Vec<u64> = data.clone()
+    for e in ecc { all.push(e) }
+    // function patterns
+    let n = 17+4*ver
+    let m: Vec<bool> = []
+    let func: Vec<bool> = []
+    for _ in 0..n*n { m.push(false); func.push(false) }
+    for k in 0..n {
+        set_fn(mut m,mut func,n,6,k,k%2 == 0)
+        set_fn(mut m,mut func,n,k,6,k%2 == 0)
+    }
+    let corners: Vec<(u64,u64)> = [(3,3),(n-4,3),(3,n-4)]
+    for c in corners {
+        let (cx,cy) = c
+        for dy in 0..9 {
+            for dx in 0..9 {
+                let xx = cx.to_i64()+dx.to_i64()-4
+                let yy = cy.to_i64()+dy.to_i64()-4
+                if xx < 0 || yy < 0 || xx >= n.to_i64() || yy >= n.to_i64() { continue }
+                let ax = std.num.max((dx.to_i64()-4).abs(),(dy.to_i64()-4).abs())
+                set_fn(mut m,mut func,n,xx.to_u64(),yy.to_u64(),ax != 2 && ax != 4)
+            }
+        }
+    }
+    if ver >= 2 {
+        let a = 4*ver+10
+        for dy in 0..5 {
+            for dx in 0..5 {
+                let ax = std.num.max((dx.to_i64()-2).abs(),(dy.to_i64()-2).abs())
+                set_fn(mut m,mut func,n,a-2+dx,a-2+dy,ax != 1)
+            }
+        }
+    }
+    // format bits: level L (01), mask 0
+    let fdata: u64 = 8
+    let rem = fdata
+    for _ in 0..10 { rem = (rem << 1) ^ ((rem >> 9)*1335) }
+    let fbits = ((fdata << 10) | rem) ^ 21522
+    for k in 0..6 { set_fn(mut m,mut func,n,8,k,(fbits >> k) & 1 != 0) }
+    set_fn(mut m,mut func,n,8,7,(fbits >> 6) & 1 != 0)
+    set_fn(mut m,mut func,n,8,8,(fbits >> 7) & 1 != 0)
+    set_fn(mut m,mut func,n,7,8,(fbits >> 8) & 1 != 0)
+    for k in 9..15 { set_fn(mut m,mut func,n,14-k,8,(fbits >> k) & 1 != 0) }
+    for k in 0..8 { set_fn(mut m,mut func,n,n-1-k,8,(fbits >> k) & 1 != 0) }
+    for k in 8..15 { set_fn(mut m,mut func,n,8,n-15+k,(fbits >> k) & 1 != 0) }
+    set_fn(mut m,mut func,n,8,n-8,true)
+    // codewords in the zigzag, then mask 0
+    let total = all.len()*8
+    let i: u64 = 0
+    let right = n-1
+    loop {
+        if right == 6 { right = 5 }
+        for vert in 0..n {
+            for j in 0..2 {
+                let x = right-j
+                let upward = (right+1) & 2 == 0
+                let y = if upward { n-1-vert } else { vert }
+                if !func[y*n+x] && i < total {
+                    m[y*n+x] = (all[i >> 3] >> (7-(i & 7))) & 1 != 0
+                    i += 1
+                }
+            }
+        }
+        if right < 2 { break }
+        right -= 2
+    }
+    for y in 0..n {
+        for x in 0..n {
+            if !func[y*n+x] && (x+y)%2 == 0 { m[y*n+x] = !m[y*n+x] }
+        }
+    }
+    m
+}

@@ -1,0 +1,118 @@
+namespace cell_js
+
+// Runs a compiled TSX app (bundle.js) on Bloodcell's GPU host with blood-js as the JavaScript engine.
+// The same JS runtime (../runtime) and the same core and drawing as the QuickJS host (src/hosts/gpu/app.blood);
+// only the engine differs. Files are read before the window opens (Blood allows no file access in UI callbacks).
+//
+//   cell_js <bundle.js> [runtime dir] [title] [width] [height]
+
+const RUNTIME: [str; 9] = ["core", "rt", "host", "index", "base", "plot", "desktop", "mobile", "menubar"]
+
+/// Import names -> one module each (blood-js matches names exactly; QuickJS's loader resolved paths).
+fn canonical_imports(src: str) -> str {
+    let s = src.clone()
+    for f in RUNTIME { s = s.replace("\"./${f}.js\"", "\"cell:${f}\"") }
+    for pair in [["nsh:rt", "rt"], ["nsh/base/plot", "plot"], ["nsh/base", "base"], ["nsh/desktop", "desktop"],
+                 ["nsh/mobile", "mobile"], ["nsh", "index"]] {
+        s = s.replace("from\"${pair[0]}\"", "from\"cell:${pair[1]}\"").replace("from \"${pair[0]}\"", "from \"cell:${pair[1]}\"")
+    }
+    s
+}
+
+pub struct App {
+    vm: js.Vm = js.Vm.new()
+    tree: cell.Tree = cell.Tree {}
+    errors: u64 = 0
+}
+
+/// Evaluates `src`; its value as a string ("" when it failed: the error is counted, its text kept for stderr).
+fn call(mut a: App, src: str) -> str {
+    try { a.vm.eval_to_string(src)? } catch { _ => { a.errors = a.errors + 1; "" } }
+}
+
+fn refresh(mut a: App, move cmds: ui.Cmds<cell.GpuMsg>) -> ui.Cmds<cell.GpuMsg> {
+    let next = std.num.parse_i64(call(mut a, "__cell.tick(Date.now())")) ?? -1
+    let ops = call(mut a, "__cell.ops()")
+    if ops != "" { a.tree.apply_ops(ops) }
+    if call(mut a, "__cell.quit === true") == "true" { cmds.quit() }
+    if next >= 0 { cmds.after(std.time.millis(next), cell.GpuMsg.Tick) }
+    move cmds
+}
+
+/// Every .svg under `dir`, keyed as the app names it ("asset:/<path below assets>").
+fn load_icons(mut t: cell.Tree, dir: str, rel: str) needs { std.sys.Fs } {
+    let entries = try { std.sys.Fs.list(if rel == "" { dir.clone() } else { "${dir}/${rel}" })? } catch { _ => Vec.new<std.sys.DirEntry>() }
+    for e in entries {
+        let name = e.name.clone()
+        let path = if rel == "" { name.clone() } else { "${rel}/${name}" }
+        if name.ends_with(".svg") {
+            let text = try { std.sys.Fs.read_text("${dir}/${path}")? } catch { _ => "" }
+            if text != "" { t.icons.insert("asset:/${path}", cell.parse_icon(text)) }
+        } else if !name.contains(".") {
+            load_icons(mut t, dir, path)
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } { provide { ui.WindowHost } { run() } }
+}
+
+fn run() -> u8 needs { std.sys.Host, ui.WindowHost } {
+    let bundle = std.sys.Env.arg(0) ?? ""
+    if bundle == "" { std.sys.Stdio.eprintln("usage: cell_js <bundle.js> [runtime dir] [title] [width] [height]"); return 2 }
+    let runtime = std.sys.Env.arg(1) ?? "runtime"
+    let title = std.sys.Env.arg(2) ?? "Bloodcell"
+    let w = std.num.parse_f64(std.sys.Env.arg(3) ?? "1086") ?? 1086.0
+    let h = std.num.parse_f64(std.sys.Env.arg(4) ?? "581") ?? 581.0
+
+    let a = App {}
+    for f in RUNTIME {
+        let src = try { std.sys.Fs.read_text("${runtime}/${f}.js")? } catch { _ => "" }
+        a.vm.register_module("cell:${f}", canonical_imports(src))
+    }
+    let app_src = try { std.sys.Fs.read_text(bundle)? } catch { _ => "" }
+    if app_src == "" { std.sys.Stdio.eprintln("cell_js: cannot read ${bundle}"); return 1 }
+    let scheme = std.sys.Env.var("CELL_SCHEME") ?? "dark"
+    a.vm.set_global_str("__cell_storage_text", "{}")
+    a.vm.set_global_str("__cell_scheme", scheme)
+    a.vm.set_global_str("__cell_formfactor", std.sys.Env.var("CELL_FORMFACTOR") ?? "desktop")
+    let _ = call(mut a, "globalThis.__cell_storage = {}; 0")
+    let loaded = try { let _ = a.vm.eval_module_named("app", canonical_imports(app_src))?; true } catch { _ => false }
+    if !loaded {
+        let msg = if a.vm.last_diagnostic() is .Some(d) { d.format_diagnostic(app_src) } else { "unknown error" }
+        std.sys.Stdio.eprintln("cell_js: the app failed to load:\n${msg}")
+        return 1
+    }
+    let slash = bundle.rfind("/") ?? 0
+    a.tree.assets = if slash > 0 { "${bundle[0..slash]}/assets" } else { "assets" }
+    load_icons(mut a.tree, a.tree.assets, "")
+    let _ = call(mut a, "__cell.event(\"resize\", 0, JSON.stringify({ width: ${w}, height: ${h} }))")
+    let _ = call(mut a, "__cell.tick(Date.now())")
+    a.tree.apply_ops(call(mut a, "__cell.ops()"))
+    std.sys.Stdio.eprintln("cell_js: first screen ready (${a.errors} JS errors)")
+    ui.run(title, w.to_f32(), h.to_f32(), a,
+        { (a: App, mut v: ui.View<cell.GpuMsg>) -> () => cell.draw_tree(a.tree, mut v) },
+        { (mut a: App, move m: cell.GpuMsg, move cmds: ui.Cmds<cell.GpuMsg>) -> ui.Cmds<cell.GpuMsg> =>
+            match m {
+                .Tick => {}
+                .Poll => {}
+                .Press(id) => { let _ = call(mut a, "__cell.event(\"press\", ${id}, \"{}\")") }
+                .Edit(id, text) => {
+                    a.vm.set_global_str("__cell_text", text)
+                    let _ = call(mut a, "__cell.event(\"change\", ${id}, JSON.stringify({ text: globalThis.__cell_text }))")
+                }
+                .Key(k) => {
+                    a.vm.set_global_str("__cell_key", k)
+                    let _ = call(mut a, "__cell.keyString(globalThis.__cell_key)")
+                }
+                .EditFocus(id, text, fid) => {
+                    let _ = fid
+                    a.vm.set_global_str("__cell_text", text)
+                    let _ = call(mut a, "__cell.event(\"change\", ${id}, JSON.stringify({ text: globalThis.__cell_text }))")
+                }
+                .Focus(fid) => { let _ = fid }
+            }
+            refresh(mut a, move cmds)
+        })
+}

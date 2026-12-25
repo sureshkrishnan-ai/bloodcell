@@ -1,0 +1,12 @@
+/// Bloodcell's GPU host with blood-js (pure-Blood ES2025 VM) instead of QuickJS: no C of ours at all.
+Package {
+    name: "cell_js"
+    version: "0.1.0"
+    src: "."
+    entry: "cell_js.main"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "bloodcell", source: .Path { path: ".." }, allow_ffi: true }
+        Dep { name: "js", source: .Git { url: "https://github.com/adonm/blood-js.git", tag: "v0.4.0" } }
+    ]
+}

@@ -1,0 +1,391 @@
+namespace notes
+
+// Notes: Markdown notes in a folder. A sidebar with search, tags and the notes (pinned first); the note in an
+// editor, a preview, or both side by side. Every note is a .md file (named after its title); pins and times are
+// in the folder's .index.json. On a phone: the list, and a tap pushes the note.
+
+pub struct Notes {
+    notes: Vec<Note> = first_notes()
+    /// the open note (an index into notes; -1 none)
+    sel: i64 = 0
+    q: str = ""
+    tag: str = ""
+    /// 0 write, 1 split, 2 preview
+    mode: i64 = 1
+    ratio: f32 = 0.5
+    depth: i64 = 0
+    confirm: bool = false
+    toast: str = ""
+    toast_age: i64 = 0
+    /// local seconds since 1970 (0 until a clock says)
+    now: i64 = 0
+    /// ticks since the last edit (a note is renamed after its title once typing stops)
+    idle: i64 = 0
+    /// the folder ("" none: the web and Android keep notes while the app runs)
+    dir: str = ""
+    /// files of deleted and renamed notes (the desktop host deletes them)
+    gone: Vec<str> = Vec.new<str>()
+    gen: i64 = 0
+}
+
+/// The notes a new install starts with.
+pub fn first_notes() -> Vec<Note> { samples(FALLBACK_DAY * 86400 + 9 * 3600) }
+
+impl cell.App for Notes {
+    fn view(s: Self, mut ui: cell.Ui) {
+        let lk = apply_look(mut ui)
+        ui.every(2000)
+        ui.shortcut("new", "mod+n")
+        ui.shortcut("m0", "mod+1")
+        ui.shortcut("m1", "mod+2")
+        ui.shortcut("m2", "mod+3")
+        ui.shortcut("pin", "mod+shift+p")
+        ui.shortcut("del", "mod+shift+backspace")
+        ui.shortcut("next", "alt+down")
+        ui.shortcut("prev", "alt+up")
+        ui.shortcut("escape", "escape")
+        keep(s, mut ui)
+        let wide = ui.w >= 720.0
+        let bg = ui.theme.bg.clone()
+        ui.col(cell.Layout { grow: true, bg }) { mut ui =>
+            if wide {
+                let sw: f32 = if ui.w >= 1100.0 { 320.0 } else { 280.0 }
+                ui.row(cell.Layout { grow: true }) { mut ui =>
+                    ui.col(cell.Layout { width: sw, bg: lk.side.clone(), pad: 12.0, gap: 10.0 }) { mut ui => sidebar(s, mut ui, false) }
+                    ui.col(cell.Layout { grow: true }) { mut ui => editor(s, mut ui, false) }
+                }
+            } else if s.depth == 0 || s.sel < 0 {
+                ui.col(cell.Layout { grow: true, pad: 12.0, gap: 10.0 }) { mut ui => sidebar(s, mut ui, true) }
+            } else {
+                ui.nav_stack("nav", "Notes\n${title_of(s.notes[s.sel.to_u64()].body)}", 1)
+                editor(s, mut ui, true)
+            }
+        }
+        if s.confirm && s.sel >= 0 {
+            ui.dialog("confirm", true, "Delete “${title_of(s.notes[s.sel.to_u64()].body)}”?", "Its file is deleted from the notes folder.", "Cancel\nDelete")
+        }
+        if s.toast != "" { ui.toast(s.toast, true) }
+    }
+
+    fn on(mut s: Self, e: cell.Event) { on_event(mut s, e) }
+}
+
+/// The files: every note, the index, and the files of deleted or renamed notes.
+fn keep(s: Notes, mut ui: cell.Ui) {
+    if s.dir == "" { return }
+    let idx = Index {}
+    for n in s.notes {
+        ui.save("${s.dir}/${n.file}", n.body)
+        idx.notes.push(Meta { file: n.file.clone(), pinned: n.pinned, modified: n.modified })
+    }
+    ui.save("${s.dir}/.index.json", std.json.encode(idx))
+    for f in s.gone { ui.forget("${s.dir}/${f}") }
+}
+
+fn sidebar(s: Notes, mut ui: cell.Ui, phone: bool) {
+    let lk = look_of(ui.theme.dark)
+    ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+        ui.icon("cell:note", 22.0)
+        ui.style("color", lk.accent.clone())
+        ui.label("Notes")
+        ui.class("font-bold text-lg")
+        ui.spacer()
+        ui.caption("${s.notes.len()}")
+        ui.primary("new", "+ New")
+    }
+    ui.search("q", s.q, "Search notes")
+    let tags = all_tags(s.notes)
+    if tags.len() > 0 {
+        ui.row(cell.Layout { gap: 6.0, cls: "flex-wrap" }) { mut ui =>
+            for t in tags { ui.chip("t:${t}", "#${t}", s.tag == t) }
+        }
+    }
+    let v = listed(s.notes, s.q, s.tag)
+    fresh_ids(mut ui, (s.gen % 2) * 1000)
+    if v.len() == 0 {
+        if s.notes.len() == 0 { ui.empty_state("new", "cell:note", "No notes yet", "Write your first note: it is saved as a Markdown file.", "New note") }
+        else { ui.empty_state("clear", "cell:search", "Nothing matches", "No note has “${s.q}${if s.tag != "" { " #${s.tag}" } else { "" }}”.", "Clear the search") }
+        return
+    }
+    ui.scroll(cell.Layout { gap: 4.0 }) { mut ui =>
+        let pins = false
+        for k in 0..v.len() {
+            let i = v[k]
+            let n = s.notes[i].clone()
+            if k == 0 && n.pinned { section(mut ui, "Pinned"); pins = true }
+            if pins && !n.pinned { section(mut ui, "Notes"); pins = false }
+            let on = !phone && i.to_i64() == s.sel
+            ui.tap_col("n${i}", cell.Layout { gap: 3.0, pad: 10.0, radius: 10.0, bg: if on { lk.sel.clone() } else { "" }, cls: "hover:bg-[${lk.hover}]" }) { mut ui =>
+                ui.row(cell.Layout { gap: 6.0, align: "center" }) { mut ui =>
+                    if n.pinned { ui.icon("cell:star", 13.0); ui.style("color", lk.accent.clone()) }
+                    ui.label(title_of(n.body))
+                    ui.class("font-semibold")
+                    ui.spacer()
+                    ui.caption(when(s.now, n.modified))
+                }
+                ui.caption(snippet_of(n.body))
+            }
+        }
+    }
+}
+
+fn editor(s: Notes, mut ui: cell.Ui, phone: bool) {
+    let lk = look_of(ui.theme.dark)
+    if s.sel < 0 || s.sel.to_u64() >= s.notes.len() {
+        ui.col(cell.Layout { grow: true, justify: "center", align: "center" }) { mut ui =>
+            ui.empty_state("new", "cell:note", "No note open", "Pick a note on the left, or start a new one (Ctrl N).", "New note")
+        }
+        return
+    }
+    let n = s.notes[s.sel.to_u64()].clone()
+    ui.row(cell.Layout { gap: 8.0, pad: 10.0, align: "center" }) { mut ui =>
+        if phone { ui.segmented("pmode", "Write\nPreview", if s.mode == 0 { 0 } else { 1 }) } else { ui.segmented("mode", "Write\nSplit\nPreview", s.mode) }
+        if s.mode != 2 && !(phone && s.mode != 0) {
+            ui.toolbar("fmt", "cell:bold\nI\nH\n|\ncell:list\n1.\ncell:checkbox\n|\ncell:code")
+        }
+        ui.spacer()
+        ui.toggle("pin", if n.pinned { "Pinned" } else { "Pin" }, n.pinned)
+        ui.button("del", "Delete")
+    }
+    ui.divider()
+    let h = ui.h - (if phone { 150.0 } else { 104.0 })
+    let body = n.body.clone()
+    fresh_ids(mut ui, 2000 + (s.gen % 2) * 1000)
+    if phone {
+        ui.col(cell.Layout { grow: true, pad: 12.0 }) { mut ui =>
+            if s.mode == 0 { ui.text_area("body", body, "Start with a title…", h - 24.0) } else { preview(s, mut ui, body, h - 24.0) }
+        }
+    } else if s.mode == 0 {
+        ui.col(cell.Layout { grow: true, pad: 16.0 }) { mut ui => ui.text_area("body", body, "Start with a title…", h - 32.0) }
+    } else if s.mode == 2 {
+        ui.col(cell.Layout { grow: true, pad: 24.0 }) { mut ui => preview(s, mut ui, body, h - 48.0) }
+    } else {
+        ui.resizable("split", s.ratio, { mut ui =>
+            ui.text_area("body", body, "Start with a title…", h)
+        }, { mut ui =>
+            preview(s, mut ui, body, h)
+        })
+    }
+    ui.row(cell.Layout { gap: 14.0, pad: 8.0, bg: lk.side.clone() }) { mut ui =>
+        ui.caption("${words_of(n.body)} words")
+        ui.caption("${n.body.len()} characters")
+        ui.spacer()
+        ui.caption(if s.dir == "" { "Kept while the app runs" } else { n.file })
+    }
+}
+
+/// The note as Markdown, with its checklist lines as boxes you tick.
+fn preview(s: Notes, mut ui: cell.Ui, body: str, h: f32) {
+    let lines = body.split("\n")
+    let checks = false
+    for l in lines { if l.trim().starts_with("- [") { checks = true } }
+    if !checks { ui.markdown(body, h); return }
+    // a checklist: the Markdown in pieces, the checklist lines as check boxes
+    ui.scroll(cell.Layout { gap: 6.0, height: h }) { mut ui =>
+        let chunk = ""
+        for i in 0..lines.len() {
+            let t = lines[i].trim()
+            if t.starts_with("- [ ] ") || t.starts_with("- [x] ") {
+                if chunk.trim() != "" { ui.markdown(chunk, -1.0) }
+                chunk = ""
+                ui.check("c${i}", t[6..t.len()], t.starts_with("- [x]"))
+            } else {
+                chunk.push(lines[i])
+                chunk.push("\n")
+            }
+        }
+        if chunk.trim() != "" { ui.markdown(chunk, -1.0) }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- events
+
+fn say(mut s: Notes, text: str) { s.toast = text.clone(); s.toast_age = 0 }
+
+fn stamp(s: Notes) -> i64 { if s.now > 0 { s.now } else { FALLBACK_DAY * 86400 + 12 * 3600 } }
+
+/// The open note takes its title's file name (once typing stops, or when another note opens).
+fn settle(mut s: Notes) {
+    if s.sel < 0 || s.sel.to_u64() >= s.notes.len() { return }
+    let i = s.sel.to_u64()
+    let want = unique_file(s.notes, file_for(title_of(s.notes[i].body)), s.sel)
+    if want == s.notes[i].file { return }
+    let old = s.notes[i].file.clone()
+    s.notes[i].file = want.clone()
+    // the old name goes (and a name used again is not deleted)
+    let g = Vec.new<str>()
+    for f in s.gone { if f != want { g.push(f.clone()) } }
+    if old != "" { g.push(old) }
+    s.gone = g
+}
+
+fn open(mut s: Notes, i: i64) {
+    settle(mut s)
+    s.sel = i
+    s.depth = 1
+    s.gen = s.gen + 1
+}
+
+fn on_event(mut s: Notes, e: cell.Event) {
+    if e.clock() { s.now = int(e.text, 0); return }
+    if e.ticked() {
+        if e.text != "" { s.now = int(e.text, s.now) }
+        s.idle = s.idle + 1
+        if s.idle == 2 { settle(mut s) }
+        if s.toast != "" { s.toast_age = s.toast_age + 1; if s.toast_age > 1 { s.toast = "" } }
+        return
+    }
+    let v = listed(s.notes, s.q, s.tag)
+    for i in 0..s.notes.len() { if e.pressed("n${i}") { open(mut s, i.to_i64()) } }
+    if e.chosen("nav") { settle(mut s); s.depth = 0; s.gen = s.gen + 1 }
+    if e.changed("q") { s.q = e.text.clone(); s.gen = s.gen + 1 }
+    if e.pressed("clear") { s.q = ""; s.tag = ""; s.gen = s.gen + 1 }
+    for t in all_tags(s.notes) { if e.pressed("t:${t}") { s.tag = if s.tag == t { "" } else { t.clone() }; s.gen = s.gen + 1 } }
+    if e.pressed("new") {
+        settle(mut s)
+        let n = Note { file: unique_file(s.notes, "Untitled.md", -1), body: "", modified: stamp(s) }
+        s.notes.push(n)
+        s.sel = (s.notes.len() - 1).to_i64()
+        s.depth = 1
+        s.mode = if s.mode == 2 { 1 } else { s.mode }
+        s.q = ""
+        s.tag = ""
+        s.gen = s.gen + 1
+    }
+    if e.pressed("next") || e.pressed("prev") {
+        let at: i64 = -1
+        for k in 0..v.len() { if v[k].to_i64() == s.sel { at = k.to_i64() } }
+        let to = if e.pressed("next") { at + 1 } else { at - 1 }
+        if to >= 0 && to < v.len().to_i64() { open(mut s, v[to.to_u64()].to_i64()) }
+    }
+    if s.sel < 0 || s.sel.to_u64() >= s.notes.len() { return }
+    let i = s.sel.to_u64()
+    if e.changed("body") {
+        s.notes[i].body = e.text.clone()
+        s.notes[i].modified = stamp(s)
+        s.idle = 0
+    }
+    if e.chosen("fmt") {
+        // the toolbar's lines: B I H | list numbered checklist | code
+        let what = if e.index <= 2 { e.index } else if e.index >= 4 && e.index <= 6 { e.index - 1 } else if e.index == 8 { 6 } else { -1 }
+        if what >= 0 { s.notes[i].body = format_last(s.notes[i].body, what); s.notes[i].modified = stamp(s); s.idle = 0 }
+    }
+    for k in 0..s.notes[i].body.split("\n").len() {
+        if e.pressed("c${k}") { s.notes[i].body = toggle_check(s.notes[i].body, k); s.notes[i].modified = stamp(s) }
+    }
+    if e.chosen("mode") { s.mode = e.index }
+    if e.chosen("pmode") { s.mode = e.index * 2 }
+    if e.pressed("m0") { s.mode = 0 }
+    if e.pressed("m1") { s.mode = 1 }
+    if e.pressed("m2") { s.mode = 2 }
+    if e.changed("split") { s.ratio = clamp(numf(e.text, 0.5), 0.2, 0.8).to_f32() }
+    if e.pressed("pin") {
+        s.notes[i].pinned = !s.notes[i].pinned
+        say(mut s, if s.notes[i].pinned { "Pinned" } else { "Unpinned" })
+        s.gen = s.gen + 1
+    }
+    if e.pressed("del") { s.confirm = true }
+    if e.chosen("confirm") {
+        s.confirm = false
+        if e.index == 1 {
+            let gone = s.notes[i].file.clone()
+            let title = title_of(s.notes[i].body)
+            let kept = Vec.new<Note>()
+            for k in 0..s.notes.len() { if k != i { kept.push(s.notes[k].clone()) } }
+            s.notes = kept
+            s.gone.push(gone)
+            let left = listed(s.notes, s.q, s.tag)
+            s.sel = if left.len() > 0 { left[0].to_i64() } else { -1 }
+            s.depth = 0
+            s.gen = s.gen + 1
+            say(mut s, "“${title}” deleted")
+        }
+    }
+    if e.pressed("escape") { s.confirm = false }
+}
+
+// ---------------------------------------------------------------------------------------------- the desktop app
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+    provide { std.sys.SystemFs } {
+        provide { ui.WindowHost } {
+            let t = std.sys.Clock.wall()
+            let now = t.ns / 1000000000 + (try { std.sys.Clock.zone_offset(t)? } catch { _ => 0 })
+            let base = try { std.os.env("BLOODCELL_DATA")? } catch { _ => "" }
+            let home = try { std.os.env("HOME")? } catch { _ => "/tmp" }
+            let dir = if base != "" { "${base}/notes" } else { "${home}/Documents/Bloodcell Notes" }
+            let s = Notes { dir: dir.clone() }
+            let idx = Index {}
+            let itext = try { std.sys.Fs.read_text("${dir}/.index.json")? } catch { _ => "" }
+            if itext != "" { idx = std.json.decode<Index>(itext) ?? Index {} }
+            let found = Vec.new<Note>()
+            let names = try { std.sys.Fs.list(dir)? } catch { _ => Vec.new<std.sys.DirEntry>() }
+            for en in names {
+                if !en.name.ends_with(".md") || en.name.starts_with(".") { continue }
+                let body = try { std.sys.Fs.read_text("${dir}/${en.name}")? } catch { _ => "" }
+                let n = Note { file: en.name.clone(), body }
+                for m in idx.notes { if m.file == en.name { n.pinned = m.pinned; n.modified = m.modified } }
+                // a file the index does not know (written by another program): its own time
+                if n.modified == 0 {
+                    let mt = try { let st = std.sys.Fs.stat("${dir}/${en.name}")?; st.modified.ns / 1000000000 } catch { _ => 0i64 }
+                    n.modified = if mt > 0 { mt + (now - t.ns / 1000000000) } else { 0 }
+                }
+                found.push(n)
+            }
+            if found.len() > 0 || itext != "" {
+                s.notes = found
+            } else {
+                // the first start: the sample notes are written to the folder
+                s.notes = samples(now)
+                let _ok = try {
+                    std.sys.Fs.make_dir_all(dir)?
+                    let first = Index {}
+                    for n in s.notes {
+                        std.sys.write_text("${dir}/${n.file}", n.body)?
+                        first.notes.push(Meta { file: n.file.clone(), pinned: n.pinned, modified: n.modified })
+                    }
+                    std.sys.write_text("${dir}/.index.json", std.json.encode(first))?
+                    true
+                } catch { _ => false }
+            }
+            let v = listed(s.notes, "", "")
+            s.sel = if v.len() > 0 { v[0].to_i64() } else { -1 }
+            // BLOODCELL_SIZE=WxH opens the window at another size (a phone-width check: 400x820)
+            let size = (try { std.os.env("BLOODCELL_SIZE")? } catch { _ => "" }).split("x")
+            let ww = if size.len() == 2 { (std.num.parse_f64(size[0]) ?? 1180.0).to_f32() } else { 1180.0 }
+            let wh = if size.len() == 2 { (std.num.parse_f64(size[1]) ?? 760.0).to_f32() } else { 760.0 }
+            cell.run_at("Notes", ww, wh, cell.Theme.system(), s, now)
+        }
+    }
+    }
+}
+
+test "typing changes the note; the file follows its title once typing stops" {
+    let s = Notes {}
+    s.sel = 1
+    on_event(mut s, cell.Event { kind: "change", key: "body", text: "# Market list\n- eggs" })
+    assert s.notes[1].file == "Groceries.md" && title_of(s.notes[1].body) == "Market list"
+    on_event(mut s, cell.Event { kind: "tick" })
+    on_event(mut s, cell.Event { kind: "tick" })
+    assert s.notes[1].file == "Market list.md" && s.gone.len() == 1 && s.gone[0] == "Groceries.md"
+}
+
+test "new, pin, delete" {
+    let s = Notes {}
+    on_event(mut s, cell.Event { kind: "press", key: "new" })
+    assert s.notes.len() == 5 && s.sel == 4 && s.notes[4].file == "Untitled.md"
+    on_event(mut s, cell.Event { kind: "press", key: "pin" })
+    assert s.notes[4].pinned && listed(s.notes, "", "")[0] == 4
+    on_event(mut s, cell.Event { kind: "press", key: "del" })
+    assert s.confirm
+    on_event(mut s, cell.Event { kind: "choose", key: "confirm", index: 1 })
+    assert s.notes.len() == 4 && !s.confirm && s.gone[s.gone.len() - 1] == "Untitled.md"
+}
+
+test "a checklist box ticks its line" {
+    let s = Notes {}
+    s.sel = 1
+    on_event(mut s, cell.Event { kind: "press", key: "c2" })
+    assert s.notes[1].body.contains("- [x] Bread")
+}

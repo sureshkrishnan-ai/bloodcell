@@ -1,0 +1,6 @@
+/// A Blood workspace for Bloodcell, its examples and apps, and (when it is cloned beside it) Bloodwork's sample
+/// projects. Copy it to the folder that holds the bloodcell/ checkout, as workspace.blood, then run `blood pkg lock`
+/// there. Blood path dependencies (apps -> ../..) resolve only inside one workspace.
+Workspace {
+    members: ["bloodcell", "bloodcell/bjs", "bloodcell/tui", "bloodcell/third_party/batatui", "bloodcell/examples/*", "bloodcell/apps/ledgerline", "bloodcell/apps/notes", "bloodcell/apps/week", "bloodcell/apps/tasks", "bloodcell/apps/gauges", "bloodcell/apps/settings", "bloodcell/apps/photos", "bloodcell/apps/weather", "bloodcell/tools/site", "bloodwork/projects/*"]
+}

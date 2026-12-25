@@ -1,0 +1,489 @@
+namespace cell
+
+// TSX apps on cell.Ui: the app's JS (runtime/ui, bundled by tools/tsx/build.sh) renders a tree of Bloodcell
+// components; this file parses it and writes each node with the same cell.Ui call a Blood app makes
+// (tsx_ui.gen.blood, generated from tsx/spec.mjs). Events go back to the JS handlers. TsxApp is an ordinary
+// cell.App, so it runs wherever cell.run runs (Linux GPU host; the web and Android builds of cell.App apps).
+
+/// One component of a TSX screen.
+pub struct TsxNode {
+    kind: str = ""
+    key: str = ""
+    /// which body of its parent it goes in ("" the first, "second", a virtual list's row, a dock's tab)
+    slot: str = ""
+    props: Map<str, str> = Map.new<str, str>()
+    kids: Vec<u64> = []
+}
+
+/// A TSX screen: node 0 holds the top-level components.
+pub struct TsxTree {
+    nodes: Vec<TsxNode> = []
+    quit: bool = false
+}
+
+/// Parses the runtime's frame: one line per node, "id parent Tag key slot prop=value ..." (tabs; \t \n \\ escaped).
+pub fn tsx_parse(text: str) -> TsxTree {
+    let t = TsxTree {}
+    t.nodes.push(TsxNode {})
+    for line in text.split("\n") {
+        let f = line.split("\t")
+        if f.len() < 5 { continue }
+        if f[2] == "@quit" { t.quit = true; continue }
+        let id = std.num.parse_u64(f[0]) ?? 0
+        let parent = std.num.parse_u64(f[1]) ?? 0
+        if id != t.nodes.len() || parent >= id { continue }
+        let n = TsxNode { kind: f[2].clone(), key: unescape(f[3]), slot: unescape(f[4]) }
+        for k in 5..f.len() {
+            let eq = f[k].find("=") ?? f[k].len()
+            if eq >= f[k].len() { continue }
+            let name = f[k][0..eq].clone()
+            let value = unescape(f[k][eq + 1..f[k].len()].clone())
+            n.props.insert(move name, move value)
+        }
+        t.nodes.push(move n)
+        t.nodes[parent].kids.push(id)
+    }
+    t
+}
+
+fn TsxTree.key(t: TsxTree, i: u64) -> str { t.nodes[i].key.clone() }
+fn TsxTree.s(t: TsxTree, i: u64, name: str, d: str) -> str { t.nodes[i].props.lookup(name) ?? d.clone() }
+fn TsxTree.has(t: TsxTree, i: u64, name: str) -> bool { t.nodes[i].props.contains(name) }
+fn TsxTree.d(t: TsxTree, i: u64, name: str, d: f64) -> f64 {
+    if t.nodes[i].props.lookup(name) is .Some(v) { std.num.parse_f64(v) ?? d } else { d }
+}
+fn TsxTree.f(t: TsxTree, i: u64, name: str, d: f32) -> f32 { t.d(i, name, d.to_f64()).to_f32() }
+fn TsxTree.n(t: TsxTree, i: u64, name: str, d: i64) -> i64 {
+    if t.nodes[i].props.lookup(name) is .Some(v) { std.num.parse_i64(v) ?? (std.num.parse_f64(v) ?? d.to_f64()).to_i64() } else { d }
+}
+fn TsxTree.u(t: TsxTree, i: u64, name: str, d: u64) -> u64 {
+    let v = t.n(i, name, d.to_i64())
+    if v < 0 { 0u64 } else { v.to_u64() }
+}
+fn TsxTree.b(t: TsxTree, i: u64, name: str, d: bool) -> bool {
+    if t.nodes[i].props.lookup(name) is .Some(v) { v == "1" || v == "true" } else { d }
+}
+
+/// Layout from a container's props (gap, padding, align, justify, bg, radius, grow, width, height).
+fn TsxTree.layout(t: TsxTree, i: u64) -> Layout {
+    Layout { gap: t.f(i, "gap", 0.0), pad: t.f(i, "padding", 0.0), align: t.s(i, "align", ""), justify: t.s(i, "justify", ""),
+             bg: t.s(i, "bg", ""), radius: t.f(i, "radius", 0.0), grow: t.b(i, "grow", false),
+             width: t.f(i, "width", -1.0), height: t.f(i, "height", -1.0) }
+}
+
+fn TsxTree.table(t: TsxTree, i: u64) -> TableView {
+    TableView { sort: t.n(i, "sort", -1), desc: t.b(i, "desc", false), selected: t.n(i, "selected", -1), checks: t.b(i, "checks", false),
+                checked: t.s(i, "checked", ""), empty: t.s(i, "empty", "No rows"), height: t.f(i, "height", -1.0) }
+}
+
+fn TsxTree.glass(t: TsxTree, i: u64) -> Glass {
+    Glass { tint: t.s(i, "tint", "#ffffff2e"), blur: t.f(i, "blur", 24.0), radius: t.f(i, "radius", 24.0), rim: t.f(i, "rim", 0.6),
+            shadow: t.f(i, "shadow", 0.35), backdrop: t.s(i, "backdrop", ""), pill: t.b(i, "pill", false) }
+}
+
+fn TsxTree.floats(t: TsxTree, i: u64, name: str) -> Vec<f32> {
+    let out = Vec.new<f32>()
+    for x in t.s(i, name, "").split("\n") { if x.trim() != "" { out.push((std.num.parse_f64(x.trim()) ?? 0.0).to_f32()) } }
+    out
+}
+
+fn TsxTree.strs(t: TsxTree, i: u64, name: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    for x in t.s(i, name, "").split("\n") { if x != "" { out.push(x.clone()) } }
+    out
+}
+
+fn tsx_num(f: Vec<str>, k: u64) -> f32 { if k < f.len() { (std.num.parse_f64(f[k]) ?? 0.0).to_f32() } else { 0.0 } }
+fn tsx_str(f: Vec<str>, k: u64) -> str { if k < f.len() { f[k].clone() } else { "" } }
+
+/// A canvas's drawing: one op a line, "op\targs" — line x1 y1 x2 y2 colour w | rect x y w h colour lw |
+/// fill_rect x y w h colour | circle cx cy r colour w | fill_circle cx cy r colour | arc cx cy r a0 a1 colour w |
+/// pie cx cy r a0 a1 colour | text x y text colour size | polyline colour w x y x y ... | fill_poly colour x y ...
+pub fn tsx_paint(ops: str, w: f32, h: f32) -> Paint {
+    let p = Paint.new(w, h)
+    for line in ops.split("\n") {
+        let f = line.split("\t")
+        if f.len() < 2 { continue }
+        let op = f[0].clone()
+        if op == "line" { p.line(tsx_num(f, 1), tsx_num(f, 2), tsx_num(f, 3), tsx_num(f, 4), tsx_str(f, 5), tsx_num(f, 6)) }
+        else if op == "rect" { p.rect(tsx_num(f, 1), tsx_num(f, 2), tsx_num(f, 3), tsx_num(f, 4), tsx_str(f, 5), tsx_num(f, 6)) }
+        else if op == "fill_rect" { p.fill_rect(tsx_num(f, 1), tsx_num(f, 2), tsx_num(f, 3), tsx_num(f, 4), tsx_str(f, 5)) }
+        else if op == "circle" { p.circle(tsx_num(f, 1), tsx_num(f, 2), tsx_num(f, 3), tsx_str(f, 4), tsx_num(f, 5)) }
+        else if op == "fill_circle" { p.fill_circle(tsx_num(f, 1), tsx_num(f, 2), tsx_num(f, 3), tsx_str(f, 4)) }
+        else if op == "arc" { p.arc(tsx_num(f, 1), tsx_num(f, 2), tsx_num(f, 3), tsx_num(f, 4), tsx_num(f, 5), tsx_str(f, 6), tsx_num(f, 7)) }
+        else if op == "pie" { p.pie(tsx_num(f, 1), tsx_num(f, 2), tsx_num(f, 3), tsx_num(f, 4), tsx_num(f, 5), tsx_str(f, 6)) }
+        else if op == "text" { p.text(tsx_num(f, 1), tsx_num(f, 2), tsx_str(f, 3), tsx_str(f, 4), tsx_num(f, 5)) }
+        else if op == "polyline" || op == "fill_poly" {
+            let pts = Vec.new<f32>()
+            let first = if op == "polyline" { 3u64 } else { 2u64 }
+            for k in first..f.len() { pts.push(tsx_num(f, k)) }
+            if op == "polyline" { p.polyline(pts, tsx_str(f, 1), tsx_num(f, 2)) } else { p.fill_poly(pts, tsx_str(f, 1)) }
+        }
+    }
+    p
+}
+
+// ---- components written by hand (spec ui "*name")
+
+fn tsx_text(t: TsxTree, i: u64, mut u: Ui) {
+    let text = t.s(i, "text", "")
+    if t.has(i, "size") || t.has(i, "color") || t.has(i, "bold") {
+        u.text(text, t.f(i, "size", 14.0), t.s(i, "color", ""), t.b(i, "bold", false))
+    } else {
+        u.label(text)
+    }
+}
+
+fn tsx_every(t: TsxTree, i: u64, mut u: Ui) {
+    let ms = t.u(i, "ms", 1000u64)
+    if ms > 0 && (u.tick_ms == 0 || ms < u.tick_ms) { u.every(ms) }
+}
+
+fn tsx_shortcut(t: TsxTree, i: u64, mut u: Ui) { u.shortcut(t.key(i), t.s(i, "combo", "")) }
+
+fn tsx_sparkline(t: TsxTree, i: u64, mut u: Ui) {
+    let c = t.s(i, "color", "")
+    if c == "" { u.sparkline(t.s(i, "values", ""), t.f(i, "width", 120.0), t.f(i, "height", 32.0)) }
+    else { u.sparkline_in(t.s(i, "values", ""), t.f(i, "width", 120.0), t.f(i, "height", 32.0), c) }
+}
+
+// ---- writing the tree
+
+/// Writes node `i` and then what every element may carry: style keys, classes, shadow, gradient, clip.
+pub fn tsx_node(t: TsxTree, i: u64, mut u: Ui) {
+    let kind = t.nodes[i].kind.clone()
+    if !tsx_call(t, i, kind, mut u) { u.caption("<${kind}>: not a Bloodcell component") }
+    for k in t.nodes[i].props.keys_view() {
+        if !k.starts_with("@") { continue }
+        let v = t.nodes[i].props.lookup(k) ?? ""
+        if k.starts_with("@style.") { u.style(k[7..k.len()], v) }
+        else if k == "@class" { u.class(v) }
+        else if k == "@clip" { u.clip() }
+        else if k == "@shadow" {
+            let f = v.split(",")
+            u.shadow(tsx_num(f, 0), tsx_num(f, 1), tsx_num(f, 2))
+        } else if k == "@gradient" {
+            let f = v.split(",")
+            u.gradient(tsx_str(f, 0), tsx_str(f, 1), tsx_str(f, 2) == "1")
+        }
+    }
+}
+
+/// Writes the children of node `i` that go in `slot`.
+pub fn tsx_kids(t: TsxTree, i: u64, slot: str, mut u: Ui) {
+    for k in t.nodes[i].kids {
+        if t.nodes[k].slot == slot { tsx_node(t, k, mut u) }
+    }
+}
+
+// ---- the app
+
+/// A TSX app as a cell.App: the screen its JS rendered last, and the tick its timers want.
+pub struct TsxApp {
+    tree: TsxTree = TsxTree {}
+    tick_ms: u64 = 0
+    /// renders and events so far (tests, measurements)
+    frames: u64 = 0
+    /// events the loop has not given the JS yet (cell.App.on cannot call QuickJS: tsx_flush does)
+    pending: Vec<Event> = Vec.new<Event>()
+}
+
+impl App for TsxApp {
+    fn view(s: TsxApp, mut ui: Ui) {
+        tsx_kids(s.tree, 0, "", mut ui)
+        if s.tick_ms > 0 && (ui.tick_ms == 0 || s.tick_ms < ui.tick_ms) { ui.every(s.tick_ms) }
+        if s.tree.quit { ui.quit() }
+    }
+    fn on(mut s: TsxApp, e: Event) { s.pending.push(e.clone()) }
+}
+
+/// Gives the JS the events cell.App.on queued, then takes its new screen.
+pub fn tsx_flush(mut s: TsxApp) needs { Js } {
+    if s.pending.len() == 0 { return }
+    let evs = std.mem.take(mut s.pending)
+    for e in evs { tsx_send(mut s, e) }
+}
+
+/// Sends a cell.Event to the JS handlers, then takes the new screen (when it changed).
+pub fn tsx_send(mut s: TsxApp, e: Event) needs { Js } {
+    js_set_global("__cell_evtext", e.text)
+    js_set_global("__cell_everr", e.err)
+    let _ = js_call("__cellui.event(${js_quote(e.kind)}, ${js_quote(e.key)}, ${e.index}, globalThis.__cell_evtext, globalThis.__cell_everr)")
+    tsx_refresh(mut s)
+}
+
+/// Takes the screen the JS rendered if it changed, the tick it wants, and prints its logs.
+pub fn tsx_refresh(mut s: TsxApp) needs { Js } {
+    let f = js_call("__cellui.frame()")
+    if f != "" { s.tree = tsx_parse(f); s.frames = s.frames + 1 }
+    s.tick_ms = std.num.parse_u64(js_call("__cellui.wantTick()")) ?? 0
+    let logs = js_call("__cellui.logs()")
+    if logs != "" { host_eprint(logs) }
+}
+
+/// Loads a TSX app bundle (tools/tsx/build.sh: one script) and renders its first screen. "" when it loaded, else
+/// the error.
+pub fn tsx_load(mut s: TsxApp, script: str, dark: bool) -> str needs { Js } {
+    js_set_global("__cell_scheme", if dark { "dark" } else { "light" })
+    let failed: i32 = 0
+    let n = Js.call_raw(std.bytes.of_str(script), mut failed)
+    if failed != 0 { return js_result(n) }
+    if js_call("typeof __cellui") != "object" { return "the bundle did not load the \"cell\" runtime (runtime/ui)" }
+    tsx_refresh(mut s)
+    if s.frames == 0 { return "the app rendered nothing (call mount(App))" }
+    ""
+}
+
+/// The app's Blood services for TSX's host.call (async): an app's `main` provides a layer of it (the one
+/// tools/tsx/services.mjs writes, with the app's state), around cell.run_tsx_with. They run in the window's loop,
+/// between frames, with the files, programs and clock std.sys.Host gives.
+pub service TsxCalls {
+    fn call(name: str, data: str) -> TsxOut
+}
+
+/// No services: every host.call fails.
+pub layer TsxCalls.None: TsxCalls {
+    fn call(name: str, data: str) -> TsxOut { TsxOut { json: "${name}: this app has no Blood services" } }
+}
+
+/// Opens a window running the TSX app bundle `script` (its text) with `theme`, without Blood services.
+/// Returns 0 when the window closes, 1 when the bundle fails to load, 2 without a window.
+pub fn run_tsx(title: str, w: f32, h: f32, script: str, theme: Theme, ctx: u64) -> u8
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Process, Js } {
+    provide { TsxCalls.None } { run_tsx_with(title, w, h, script, theme, ctx) }
+}
+
+/// run_tsx with the app's Blood services: host.call goes to the TsxCalls layer main provides, host.callSync to the
+/// app's blood_cell_tsx_dispatch (its quick, effect-free calls) with the state box `ctx`.
+pub fn run_tsx_with(title: str, w: f32, h: f32, script: str, theme: Theme, ctx: u64) -> u8
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Process, Js, TsxCalls } {
+    Js.set_ctx(ctx)
+    js_set_global("__cell_services", if ctx != 0 { "1" } else { "0" })
+    let s = TsxApp {}
+    let err = tsx_load(mut s, script, theme.dark)
+    if err != "" { host_eprint("tsx: ${err}"); return 1 }
+    provide { FxRender.None } { tsx_loop(title, w, h, theme, move s) }
+}
+
+/// Runs the host.call requests the JS made (`obj`: "__cellui" or the NSH runtime's "__cell") and gives it the
+/// answers; a few rounds, as answers can make more calls. True when any ran.
+pub fn tsx_serve(obj: str) -> bool needs { Js, TsxCalls } {
+    let any = false
+    for _ in 0..8 {
+        let calls = js_call("${obj}.calls ? ${obj}.calls() : \"\"")
+        if calls == "" { break }
+        for line in calls.split("\n") {
+            let f = line.split("\t")
+            if f.len() < 3 { continue }
+            let data = line[(f[0].len() + f[1].len() + 2)..line.len()].clone()
+            let out = TsxCalls.call(f[1].clone(), data)
+            js_set_global("__cell_answer", out.json)
+            let _ = js_call("${obj}.answer(${f[0]}, ${if out.ok { "true" } else { "false" }}, globalThis.__cell_answer)")
+        }
+        any = true
+    }
+    any
+}
+
+// The desktop loop for a TSX app: run.blood's run_loop with the JS step written in (a cell.App's `on` cannot call
+// QuickJS: Blood lets only `main` provide an extern service, so `on` queues and tsx_flush hands the queue over).
+fn tsx_loop(title: str, w: f32, h: f32, theme: Theme, move state: TsxApp) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, FxRender, Js, TsxCalls } {
+    let a = Running<TsxApp> { state }
+    a.screen = screen_of(a.state, w, h, theme.clone(), Vec.new<str>(), Map.new<str, str>())
+    if poll_watches(mut a) { tsx_flush(mut a.state); a.screen = screen_of(a.state, w, h, theme.clone(), Vec.new<str>(), Map.new<str, str>()) }
+    tsx_settle(mut a)
+    save_files(mut a)
+    let _ = a.tree.sync(a.screen.ops.ops())
+    let sh = ui.Window.open(w, if h > 900.0 { 900.0 } else { h }, title, ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    load_images(mut a.tree, mut sh)
+    let scene = ui.Scene.new<GpuMsg>(w, h)
+    let (drv, pump) = ui.engine.RunDriver.begin(mut sh, mut scene, 16u64)
+    let done = false
+    defer { if !done { drv.abort(mut scene) } }
+    want_tick(mut a, mut scene)
+    want_poll(mut a, mut scene)
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => {
+                if a.t0_ns == 0 { a.t0_ns = scene.now_ns }
+                let vp = scene.draft.vp()
+                if vp.w != a.screen.w || vp.h != a.screen.h {
+                    a.screen = screen_of(a.state, vp.w, vp.h, a.screen.theme.clone(), a.screen.open.clone(), a.screen.memo.clone())
+                    let _ = a.tree.sync(a.screen.ops.ops())
+                }
+                if a.tree.version != a.laid || vp.w != a.laid_w || vp.h != a.laid_h {
+                    a.frames = a.tree.layout(vp.w, vp.h, a.tree.metrics)
+                    a.laid = a.tree.version
+                    a.laid_w = vp.w
+                    a.laid_h = vp.h
+                }
+                watch_scrolls(mut a, mut scene, vp.w, vp.h)
+                watch_hover(mut a, mut scene, vp.w, vp.h)
+                effects_prepare(mut a.tree, a.frames, mut sh, scene.now_ns)
+                draw_with(a.tree, a.frames, mut scene.draft)
+                let (next_d, next_p) = ui.engine.RunDriver.after_draw(move drv, mut sh, mut scene, 16u64)
+                drv = move next_d
+                pump = move next_p
+            }
+            .On { msg } => {
+                if msg is .Poll {
+                    let sink0 = ui.dispatch_prepare(mut scene)
+                    ui.dispatch_commit(mut scene, move sink0)
+                    a.poll_pending = false
+                    let vp = scene.draft.vp()
+                    watch_scrolls(mut a, mut scene, vp.w, vp.h)
+                    want_poll(mut a, mut scene)
+                    pump = .Draw
+                    continue
+                }
+                let sink = ui.dispatch_prepare(mut scene)
+                a.now_ns = scene.now_ns
+                tsx_step(mut a, move msg)
+                if a.focus is .Some(fid) { a.focus = .None; sink.focus(fid) }
+                ui.dispatch_commit(mut scene, move sink)
+                want_tick(mut a, mut scene)
+                want_poll(mut a, mut scene)
+                if a.tree.quit { return 0u8 }
+                load_images(mut a.tree, mut sh)
+                pump = .Draw
+            }
+        }
+    }
+    done = true
+    0u8
+}
+
+fn tsx_step(mut a: Running<TsxApp>, move m: GpuMsg) needs { std.sys.Fs, std.sys.Process, Js, TsxCalls } {
+    let e = match m {
+        .Press(id) => a.screen.event_of_press(id)
+        .Edit(id, text) => a.screen.event_of_edit(id, move text)
+        .EditFocus(id, text, fid) => { a.focus = .Some(fid); a.screen.event_of_edit(id, move text) }
+        .Focus(fid) => { a.focus = .Some(fid); Event {} }
+        .Key(k) => {
+            let name = a.screen.shortcuts.lookup(k) ?? ""
+            if name == "" { Event {} } else { Event { kind: "press", key: name } }
+        }
+        .Tick => {
+            a.tick_pending = false
+            Event { kind: "tick" }
+        }
+        .Poll => Event {}
+    }
+    let tick = e.kind == "tick"
+    if e.kind != "" { tsx_send(mut a.state, e) }
+    // host.call requests run once the frame that asked for them is drawn: on the next tick (the JS asks for one)
+    if tick && tsx_serve("__cellui") { tsx_refresh(mut a.state) }
+    if tick && poll_watches(mut a) { tsx_flush(mut a.state) }
+    a.screen = screen_of(a.state, a.screen.w, a.screen.h, a.screen.theme.clone(), a.screen.open.clone(), a.screen.memo.clone())
+    tsx_settle(mut a)
+    let _ = a.tree.sync(a.screen.ops.ops())
+    save_files(mut a)
+}
+
+/// Programs the screen asks for (Exec): their events go to the JS, and the screen is written again (8 rounds).
+fn tsx_settle(mut a: Running<TsxApp>) needs { std.sys.Process, Js } {
+    let n = 0i64
+    while n < 8 && run_execs(mut a) {
+        tsx_flush(mut a.state)
+        a.screen = screen_of(a.state, a.screen.w, a.screen.h, a.screen.theme.clone(), a.screen.open.clone(), a.screen.memo.clone())
+        n = n + 1
+    }
+}
+
+// ---- headless checks (tools/tsx/test.sh): no window
+
+/// The screen a TsxApp writes, as the desktop loop builds it.
+pub fn tsx_screen(s: TsxApp, w: f32, h: f32, theme: Theme) -> Ui {
+    let u = Ui { w, h, theme: theme.clone() }
+    u.begin()
+    cell.App.view(s, mut u)
+    u.finish()
+    u
+}
+
+/// The block id of the component with `key` on screen `u` (0: none).
+pub fn ui_block_of(u: Ui, key: str) -> u64 {
+    for k in u.keys.keys_view() { if (u.keys.lookup(k) ?? "") == key { return k } }
+    0
+}
+
+/// Runs a test bundle headless: it renders its components and lists events to send in globalThis.__tsxTests
+/// ([{ key, kind, index, text, expect }]); each is checked for its Blood block (the component was written by its
+/// cell.Ui call), then sent — a press through Ui.event_of_press when the component's block answers it as that
+/// event — and the bundle's __tsxCheck(i) says whether the handler got what it expected. One line per test.
+pub fn tsx_check(script: str) -> str needs { Js } {
+    let s = TsxApp {}
+    let err = tsx_load(mut s, script, false)
+    if err != "" { return "load: ${err}\n" }
+    let n = std.num.parse_u64(js_call("(globalThis.__tsxTests || []).length")) ?? 0
+    let out = ""
+    let pass = 0u64
+    for i in 0..n {
+        let u = tsx_screen(s, 900.0, 700.0, Theme.light())
+        let key = js_call("__tsxTests[${i}].key")
+        let kind = js_call("__tsxTests[${i}].kind")
+        let tag = js_call("__cellui.node(${js_quote(key)})")
+        let block = ui_block_of(u, key)
+        let blood_kind = if block > 0 { u.kinds.lookup(block) ?? "" } else { "" }
+        // keyed components that make a block must have one; Timer, Shortcut, Watch, Exec only register with the Ui
+        let blockless = tag == "Timer" || tag == "Shortcut" || tag == "Watch" || tag == "Exec" || tag == "Save" || tag == "Forget"
+        let rendered = (tag != "" || kind == "tick") && (block > 0 || blockless || kind == "")
+        let via = "sent"
+        let e = Event { kind: kind.clone(), key: key.clone(), index: std.num.parse_i64(js_call("__tsxTests[${i}].index ?? -1")) ?? -1,
+                        text: js_call("__tsxTests[${i}].text ?? \"\"") }
+        if kind == "press" && block > 0 {
+            let pe = u.event_of_press(block)
+            if pe.kind == "press" && pe.key == key { e = pe; via = "pressed" }
+        }
+        if kind != "" { tsx_send(mut s, e) }
+        let ok = rendered && js_call("__tsxCheck(${i})") == "true"
+        if ok { pass = pass + 1 }
+        out.push("${if ok { "ok  " } else { "FAIL" }}\t${tag}\t${key}\tblock=${block}(${blood_kind})\t${kind}:${via}\t${js_call("__tsxTests[${i}].got ?? \"\"")}\n")
+    }
+    let u = tsx_screen(s, 900.0, 700.0, Theme.light())
+    if u.ops.ops().contains("not a Bloodcell component") { out.push("FAIL\tsome element is not a Bloodcell component\n") }
+    out.push("${pass}/${n} passed\n")
+    out
+}
+
+/// What a service call gave (the generated dispatcher's): JSON when ok, else the message.
+pub struct TsxOut { ok: bool = false, json: str = "" }
+
+/// A Blood service's answer that can fail: `json` (std.json.encode of the value, "" none), or `error` ("" none):
+/// TSX's host.call rejects with an Error of that message.
+pub struct HostResult { json: str = "", error: str = "" }
+
+pub fn HostResult.ok(json: str) -> HostResult { HostResult { json: json.clone() } }
+pub fn HostResult.fail(message: str) -> HostResult { HostResult { error: message.clone() } }
+
+/// Gives `host.call` in an NSH-runtime app (cell.run_gpu: CrabOS bundles) the app's Blood services: the state box
+/// its generated dispatcher takes (0: none). Call it before cell.run_gpu.
+pub fn tsx_set_services(ctx: u64) needs { Js } {
+    Js.set_ctx(ctx)
+    js_set_global("__cell_services", if ctx != 0 { "1" } else { "0" })
+}
+
+// ---- Blood services (the app's Blood code answering TSX's host.call / host.callSync)
+
+/// A named call from TSX: `name` ("settings.get") and its data as JSON ("null" when none).
+pub struct TsxCall { name: str = "", data: str = "null" }
+
+/// The call being answered (inside the app's blood_cell_tsx_dispatch).
+pub fn tsx_request() -> TsxCall needs { Js } {
+    let r = js_result(Js.request_raw())
+    let tab = r.find("\t") ?? r.len()
+    if tab >= r.len() { return TsxCall { name: r.clone() } }
+    TsxCall { name: r[0..tab].clone(), data: r[tab + 1..r.len()].clone() }
+}
+
+/// Answers the call with JSON (std.json.encode of the result; "" for no value).
+pub fn tsx_reply(json: str) needs { Js } { Js.reply_raw(std.bytes.of_str(json)) }
+
+/// Fails the call: TSX gets an Error (a HostError) with `message`.
+pub fn tsx_fail(message: str) needs { Js } { Js.reply_raw(std.bytes.of_str("\u{1}${message}")) }
+
+/// Blood -> TSX: `name` with `json` to the app's host.on(name, ...) handlers (after this call, or the next frame).
+pub fn tsx_push(name: str, json: str) needs { Js } { Js.push_raw(std.bytes.of_str("${name}\t${json}")) }

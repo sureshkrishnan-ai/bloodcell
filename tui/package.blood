@@ -1,0 +1,11 @@
+/// Bloodcell TUI: terminal forms and controls for Blood apps, drawn with batatui (MIT, a Blood port of Ratatui).
+Package {
+    name: "bloodcell_tui"
+    version: "0.1.0"
+    src: "src"
+    entry: "celltui.demo.main"
+    deps: [
+        Dep { name: "batatui", source: .Path { path: "../third_party/batatui" }, allow_ffi: true }
+    ]
+    ffi: Ffi {}
+}

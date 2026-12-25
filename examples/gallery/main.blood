@@ -1,0 +1,810 @@
+namespace cell_gallery
+
+// Bloodcell's Gallery: every component with a live demo, in one app written in Blood with cell.Ui.
+// Wide window (700 points and more): a sidebar (brand, search, Apps and the Elements' sections) and the selected
+// entry beside it: a breadcrumb, its title and line, and its demo in sections (a title over a card), two columns
+// when there is room. Narrow (a phone): a hero and the list in cards; a tap pushes the entry's page with Back.
+// The demos are in demos_*.blood; the entries (section, name, icon, one-line detail) are below.
+
+pub struct Gallery {
+    // ---- the gallery itself
+    sel: str = "Stocks"
+    q: str = ""
+    depth: i64 = 0
+    // bumped when the page or the search changes (fresh_ids)
+    gen: i64 = 0
+    qgen: i64 = 0
+    ticks: i64 = 0
+    said: str = ""
+    toast: bool = false
+    toast_text: str = ""
+    toast_age: i64 = 0
+    // ---- primitives
+    list_sel: i64 = 1
+    contact: i64 = -1
+    // ---- components
+    acc: i64 = 0
+    acc2: i64 = -1
+    taps: i64 = 0
+    hold: bool = false
+    slide: i64 = 0
+    slide2: i64 = 1
+    all: i64 = 2
+    t_cheese: bool = true
+    t_olives: bool = false
+    t_basil: bool = false
+    agree: bool = false
+    exp1: bool = true
+    exp2: bool = false
+    colour: str = "#0a84ff"
+    fruit: str = ""
+    reviewer: str = ""
+    pal: bool = false
+    pq: str = ""
+    rows: str = "ACME\tAcme Tools\t142.10\t+1.8\t12,400\nBOLT\tBolt Energy\t38.62\t-0.7\t48,210\nCRUX\tCrux Labs\t9.84\t+4.2\t220,950\nDUNE\tDune Freight\t77.15\t+0.3\t8,120\nEMBR\tEmber Foods\t23.40\t-1.9\t31,005\nFERN\tFern Health\t61.08\t+0.9\t15,660\nGLOW\tGlow Media\t4.51\t-3.4\t402,100\nHALO\tHalo Air\t118.70\t+2.6\t6,940"
+    sort: i64 = -1
+    desc: bool = false
+    tsel: i64 = -1
+    checked: str = ""
+    due: str = "2026-12-31"
+    meet: str = "2027-01-08"
+    meet_time: str = "10:30"
+    dlg: bool = false
+    rename: bool = false
+    new_name: str = "Quarterly plan"
+    diff_mode: i64 = 0
+    ecat: i64 = 0
+    equery: str = ""
+    picked: str = ""
+    name: str = ""
+    email: str = "ada@"
+    pw: str = ""
+    find: str = ""
+    nav_depth: i64 = 0
+    nav_item: i64 = 0
+    qty: f64 = 2.0
+    guests: f64 = 4.0
+    code: str = "48"
+    page: i64 = 2
+    plot: i64 = 0
+    pop: bool = true
+    prog: f32 = 0.35
+    phase: i64 = 0
+    ship: i64 = 1
+    size: i64 = 1
+    country: i64 = 0
+    sheet: bool = false
+    vol: f32 = 60.0
+    lo: f32 = 20.0
+    hi: f32 = 80.0
+    mail: i64 = 0
+    wifi: bool = true
+    bt: bool = false
+    air: bool = false
+    tab: i64 = 0
+    story: str = "The ship left at dawn.\nBy noon the coast was a grey line behind us, and the gulls had turned back.\n\nNobody spoke about the storm."
+    bold: bool = true
+    ital: bool = false
+    under: bool = false
+    filters: str = ",0,"
+    align: i64 = 0
+    tree_sel: i64 = -1
+    // the More group's and the apps' state (in their own structs: one struct of every field is more than
+    // the JSON derive Android uses takes in one go)
+    mo: MoreState = MoreState {}
+    hs: HostState = HostState {}
+    ap: AppState = AppState {}
+    ctx: bool = false
+    // the Code card under a demo is open
+    code_open: bool = true
+    // light or dark: 0 as the system says, 1 light, 2 dark
+    scheme: i64 = 0
+    // Esc presses (the view closes open drop-downs when it changes)
+    esc: i64 = 0
+    // the trading screen, the chat, the block editor and the extra button / check demos
+    xs: ExtraState = ExtraState {}
+}
+
+@derive(std.Json)
+pub struct ExtraState {
+    st_sel: i64 = 0
+    st_tab: i64 = 0
+    st_range: i64 = 0
+    st_levels: i64 = 0
+    chat_log: str = CHAT_FIRST
+    chat_draft: str = ""
+    chat_shown: i64 = -1
+    chat_n: i64 = 0
+    chat_copied: i64 = -1
+    copies: i64 = 0
+    copy_text: str = ""
+    blk: str = BLOCKS_START
+    blk_sel: i64 = -1
+    blk_menu: bool = false
+    blk_drag: i64 = -1
+    icon_said: str = ""
+    work_t: i64 = 0
+    up_t: i64 = 0
+    hold_on: bool = false
+    hold_t: i64 = 0
+    hold_done: bool = false
+    tasks: str = ",0,1,"
+    choices: str = ",0,"
+}
+
+@derive(std.Json)
+pub struct MoreState {
+    cal: str = "2026-12-24"
+    alarm: str = "07:15"
+    trip: str = "2027-01-04..2027-01-09"
+    stars: i64 = 4
+    step: i64 = 1
+    c_veg: bool = true
+    c_fast: bool = false
+    c_open: bool = true
+    tags: str = "design\nblood"
+    draft: str = ""
+    crumb: i64 = 3
+    seg: i64 = 1
+    pw2: str = ""
+    search2: str = ""
+    feedback: str = ""
+    ltsel: i64 = -1
+    chart: i64 = 0
+}
+
+@derive(std.Json)
+pub struct AppState {
+    stock: i64 = 0
+    photo: i64 = -1
+    note: i64 = 0
+    editing: bool = false
+    note_draft: str = ""
+    saved_note: i64 = -1
+    saved_body: str = ""
+    s_name: str = "Ada Lovelace"
+    s_mail: str = "ada@example.org"
+    s_push: bool = true
+    s_mails: bool = false
+    s_sounds: bool = true
+    s_look: i64 = 0
+    s_text: f32 = 15.0
+    s_lang: i64 = 0
+    s_share: bool = false
+}
+
+// The entries, one a line: their section of the sidebar, name, icon, and what the demo shows. "Apps" first, then
+// the elements in sections (the sidebar's groups: Apps, and Elements with its sections).
+const ENTRIES: str = "Apps\tStocks\tcell:chart\tA trading screen: a watchlist, the day's chart, ranges and an order book
+Apps\tAI Chat\tcell:message\tA chat with an offline helper: streamed replies, code blocks, copy and regenerate
+Apps\tPhotos\tcell:image\tAn album in a grid, and a viewer
+Apps\tBlock editor\tcell:lines\tA page of blocks: headings, lists, to-dos, quotes and code; a slash menu; drag to move
+Apps\tNotes\tcell:note\tNotes in a list, read as Markdown or edited
+Apps\tSettings\tcell:gear\tSections of switches, fields and choices, saved with a toast
+Primitives\tText\tcell:type\tHeadings, body text, captions, a paragraph that wraps, languages, inline pieces
+Primitives\tImage\tcell:image\tPictures that fit or fill their box, thumbnails, vector icons
+Primitives\tScroll\tcell:scroll\tA long column inside a fixed box, a feed of cards
+Primitives\tList\tcell:list\tA list box, phone-style rows with sections, 10,000 rows made only as they show
+Primitives\tCanvas\tcell:pen\tA landscape drawn with cell.Paint: fills, paths, arcs and text; tap it to paint dots
+Primitives\tShader\tcell:sparkle\tGPU shaders drawn behind a view, with uniforms that animate
+Primitives\tWebView\tcell:globe\tA web page inside the app, with its address and navigation
+Primitives\tVideo\tcell:play\tA player with play, seek and volume
+Primitives\tDrag and drop\tcell:move\tA box you drag around, tasks reordered or dropped on Done
+Actions\tButton\tcell:button\tPlain and main buttons, toggles, a split button, a counter
+Actions\tSplitButton\tcell:chevron-down\tSave, and the other ways to save
+Actions\tLink\tcell:link\tLinks in text, a footer of links, what was pressed
+Actions\tToggle\tcell:toggle\tBold, italic and underline; filters that can all be on
+Actions\tToolbar\tcell:sliders\tA row of tool buttons with icons and separators
+Actions\tMenu\tcell:more\tMenu buttons, a row's menu, a context menu
+Actions\tMenuBar\tcell:menu\tA window's File, Edit, View and Help menus
+Actions\tContextMenu\tcell:pointer\tA menu at the pointer, with a sub-menu
+Actions\tCommand\tcell:command\tA palette opened with Ctrl+K that filters as you type
+Actions\tKbd\tcell:keyboard\tKeyboard keys in a shortcut list
+Inputs\tInput\tcell:input\tA sign-up form with live checks, a password, search
+Inputs\tPassword\tcell:lock\tA new password and how strong it is
+Inputs\tSearch\tcell:search\tA search field with a clear button that filters a list
+Inputs\tTextArea\tcell:lines\tFeedback in several lines, with a count
+Inputs\tTextView\tcell:note\tSeveral lines of text you can edit
+Inputs\tNumberInput\tcell:hash\tA quantity and guests stepped with − and +
+Inputs\tOtpInput\tcell:otp\tA six-digit sign-in code, one box per digit
+Inputs\tCheckbox\tcell:checkbox\tToppings with Select all (mixed state), a consent box
+Inputs\tRadio\tcell:radio\tShipping options, one at a time
+Inputs\tSwitch\tcell:toggle\tWi-Fi, Bluetooth and flight mode
+Inputs\tSlider\tcell:sliders\tVolume, and a price range with two handles
+Inputs\tSelect\tcell:select\tA size and a country from drop-down lists
+Inputs\tCombobox\tcell:chevrons\tA fruit typed with suggestions, a reviewer picked from a list
+Inputs\tTagInput\tcell:tag\tTags added with a comma and removed with ×
+Inputs\tShortcutInput\tcell:keyboard\tA field that records a key combination
+Inputs\tColorPicker\tcell:palette\tSwatches and a code field, with a live preview
+Inputs\tEmojiPicker\tcell:smile\tCategories, search and a grid; picks go into a message
+Inputs\tRating\tcell:star\tStars for a review
+Inputs\tChip\tcell:tag\tFilter chips that are on or off
+Dates\tCalendar\tcell:calendar\tA month to pick a day from
+Dates\tDatePicker\tcell:calendar\tA due date, a meeting's day and time
+Dates\tDateRange\tcell:calendar\tA trip from one day to another
+Dates\tTimeField\tcell:clock\tAn alarm time stepped by hours and minutes
+Navigation\tTabs\tcell:tabs\tAn account's Overview, Activity and Billing
+Navigation\tSegmented\tcell:segmented\tDay, Week, Month
+Navigation\tNavStack\tcell:stack\tPages pushed onto a stack with a back button
+Navigation\tBreadcrumb\tcell:crumbs\tWhere you are in a folder path
+Navigation\tPagination\tcell:pages\tPages of search results
+Navigation\tSteps\tcell:flag\tA checkout's steps, done up to the current one
+Navigation\tTree\tcell:tree\tFolders that open and close, a file picked
+Navigation\tTitleBar\tcell:window\tA window's title with minimise, maximise and close
+Overlays\tDialog\tcell:window\tA delete confirmed over a dim, a rename with a field
+Overlays\tSheet\tcell:panel\tShare options rising from the bottom of the screen
+Overlays\tPopover\tcell:popover\tA tip card next to its button, closed by its ×
+Overlays\tToast\tcell:bell\tA short message at the bottom that goes away by itself
+Overlays\tTooltip\tcell:message\tHints while the pointer rests on a button
+Overlays\tHoverCard\tcell:pointer\tPeople's cards behind the mentions in a review
+Feedback\tAlert\tcell:alert\tInfo, success, warning and error messages
+Feedback\tBadge\tcell:tag\tCounts and status badges in four styles
+Feedback\tProgress\tcell:progress\tAn upload's bar, a busy bar, a value you drag
+Feedback\tSpinner\tcell:loader\tWaiting for something to load
+Feedback\tSkeleton\tcell:lines\tGrey bars while content loads
+Feedback\tEmptyState\tcell:inbox\tA screen with nothing yet, and what to do
+Data\tDataTable\tcell:table\tStocks you can sort by any column, select and check
+Data\tTreeTable\tcell:tree\tFolders with sizes and kinds in columns
+Data\tListView\tcell:list\tPhone-style rows with icons, avatars, values and sections
+Data\tTimeline\tcell:clock\tA parcel's journey, event by event
+Data\tStat\tcell:bars\tNumbers at a glance with their change
+Data\tAvatar\tcell:user\tA team with initials, sizes, a stacked group with its overflow
+Data\tAvatarGroup\tcell:users\tWho is in a document, stacked
+Data\tPlot\tcell:chart\tLines and bars from the same numbers, switched by a segmented control
+Data\tCharts\tcell:bars\tLine, area, donut, pie, scatter, stacked bars and sparklines
+Data\tMarkdown\tcell:markdown\tRelease notes written in Markdown
+Data\tDiffView\tcell:code\tTwo versions of a file compared line by line
+Layout\tAccordion\tcell:rows\tA FAQ that opens one answer at a time, settings sections
+Layout\tCollapsible\tcell:chevrons\tStorage and advanced settings under their titles
+Layout\tCarousel\tcell:carousel\tPictures one at a time with arrows and dots, an onboarding
+Layout\tCard/Hero/Grid\tcell:card\tA banner, and cards in a grid
+Layout\tSplitView\tcell:split\tA mailbox: messages on the left, the open one on the right
+Layout\tResizable\tcell:columns\tFolders and a message, with the line between them you drag
+Layout\tDock\tcell:layers\tAn editor's panels: tabs dragged between groups or to an edge to split
+Editors\tEditor\tcell:code\tBlood code with colours and line numbers
+Editors\tRichEditor\tcell:bold\tMeeting notes: bold, italic, headings and lists, with a preview
+Editors\tTerminal\tcell:terminal\tA pretend shell that answers in colour"
+
+/// The sidebar's sections in order; the first is the Apps group, the others make up Elements.
+const SECTIONS: [str; 11] = ["Apps", "Primitives", "Actions", "Inputs", "Dates", "Navigation", "Overlays", "Feedback", "Data", "Layout", "Editors"]
+
+// The gallery's look, light and dark (after the reference gallery's greys; the generic blue accent).
+// k_<name>(dark) gives a colour for the look in use: views pass ui.theme.dark.
+fn k_side(d: bool) -> str { if d { "#0d1010" } else { "#f1f4f2" } }
+fn k_line(d: bool) -> str { if d { "#1f2523" } else { "#e3e8e5" } }
+fn k_card_line(d: bool) -> str { if d { "#232a28" } else { "#dde3e0" } }
+fn k_sel(d: bool) -> str { if d { "#272d2b" } else { "#e0e4e2" } }
+fn k_hover(d: bool) -> str { if d { "#1c2120" } else { "#e8ecea" } }
+fn k_ink(d: bool) -> str { if d { "#f2f5f3" } else { "#161a18" } }
+fn k_ink2(d: bool) -> str { if d { "#c9cecb" } else { "#3b423e" } }
+fn k_muted(d: bool) -> str { if d { "#98a39d" } else { "#69726e" } }
+fn k_faint(d: bool) -> str { if d { "#7a857f" } else { "#8a928e" } }
+fn k_accent(d: bool) -> str { if d { "#3b9bff" } else { "#0066cc" } }
+fn k_bg(d: bool) -> str { if d { "#0a0c0c" } else { "#f7f9f8" } }
+fn k_card(d: bool) -> str { if d { "#111414" } else { "#ffffff" } }
+fn k_panel(d: bool) -> str { if d { "#161a19" } else { "#f4f6f5" } }
+fn k_code_bg(d: bool) -> str { if d { "#0d1010" } else { "#fbfcfb" } }
+fn k_code(d: bool) -> str { if d { "#d6dbd8" } else { "#24292f" } }
+fn k_good(d: bool) -> str { if d { "#30d158" } else { "#1a7f37" } }
+fn k_bad(d: bool) -> str { if d { "#ff6961" } else { "#d70015" } }
+
+/// The gallery's theme for a light or a dark look.
+fn gallery_theme(d: bool) -> cell.Theme {
+    if d {
+        cell.Theme { bg: "#0a0c0c", fg: "#f2f5f3", muted: "#98a39d", field: "#111414", raised: "#1f2523", accent: "#3b9bff",
+                    on_accent: "#001a3a", dark: true, line: "#2b3230", pill: true, control_h: 40.0, control_font: 15.0 }
+    } else {
+        cell.Theme { bg: "#f7f9f8", fg: "#161a18", muted: "#69726e", field: "#ffffff", raised: "#eef1ef", accent: "#0066cc",
+                    on_accent: "#ffffff", dark: false, line: "#d9dfdc", pill: true, control_h: 40.0, control_font: 15.0 }
+    }
+}
+
+/// Whether the gallery is dark: the choice (0 as the system says, 1 light, 2 dark); the system's answer comes from
+/// the host (the web page sets "@sysdark"; Linux starts the Ui with Theme.system()).
+fn is_dark(s: Gallery, ui: cell.Ui) -> bool {
+    if s.scheme == 1 { return false }
+    if s.scheme == 2 { return true }
+    let sys = ui.memo.lookup("@sysdark") ?? ""
+    if sys != "" { sys == "1" } else { ui.theme.dark }
+}
+
+
+fn field(line: str, i: u64) -> str {
+    let f = line.split("\t")
+    if i < f.len() { f[i].clone() } else { "" }
+}
+
+fn all_lines() -> Vec<str> { ENTRIES.split("\n") }
+
+/// A section's entries that match the search.
+fn shown(sec: str, q: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    let ql = q.trim().lower()
+    for l in all_lines() {
+        if field(l, 0) != sec { continue }
+        if ql == "" || field(l, 1).lower().contains(ql) || field(l, 3).lower().contains(ql) { out.push(l.clone()) }
+    }
+    out
+}
+
+fn line_of(name: str) -> str {
+    for l in all_lines() { if field(l, 1) == name { return l.clone() } }
+    ""
+}
+
+fn detail_of(name: str) -> str { field(line_of(name), 3) }
+fn group_of(name: str) -> str { if field(line_of(name), 0) == "Apps" { "Apps" } else { "Elements" } }
+
+/// Moves the block numbers on by `n` blocks. Ids count from the top of the screen, so a new page would take
+/// over the ids of the page before it, with other kinds of components and parents; starting it on ids the last
+/// screen did not use builds it fresh (and its scroll view starts at the top).
+fn fresh_ids(mut ui: cell.Ui, n: i64) { ui.next = ui.next + n.to_u64() }
+
+fn total() -> u64 { all_lines().len() }
+
+/// A line across (a 1-point box in `c`).
+fn hline(mut ui: cell.Ui, c: str) { ui.col(cell.Layout { height: 1.0, bg: c.clone() }) { mut ui => ui.spacer() } }
+fn vline(mut ui: cell.Ui, c: str) { ui.col(cell.Layout { width: 1.0, bg: c.clone() }) { mut ui => ui.spacer() } }
+
+/// An icon in a colour of its own.
+fn tinted(mut ui: cell.Ui, src: str, size: f32, c: str) {
+    ui.icon(src, size)
+    ui.style("tintColor", c)
+}
+
+// ---------------------------------------------------------------------------------------------- sections
+
+/// A part of a demo: its title and a line under it, then a white card that holds it. On a wide screen the
+/// sections go into two columns (the demo is written twice, each time keeping every other section).
+fn sec(mut ui: cell.Ui, title: str, sub: str, body: |mut cell.Ui| -> ()) {
+    let col = std.num.parse_i64(ui.memo.lookup("gal:col") ?? "-1") ?? -1
+    let n = std.num.parse_i64(ui.memo.lookup("gal:n") ?? "0") ?? 0
+    ui.memo.insert("gal:n", "${n + 1}")
+    if col >= 0 && n % 2 != col { return }
+    ui.col(cell.Layout { gap: 8.0 }, { mut ui =>
+        ui.col(cell.Layout { gap: 2.0, cls: "px-[2]" }, { mut ui =>
+            ui.text(title, 14.0, k_ink(ui.theme.dark), true)
+            if sub != "" { ui.text(sub, 12.5, k_muted(ui.theme.dark), false) }
+        })
+        ui.col(cell.Layout { gap: 12.0, pad: 16.0, cls: "bg-[${k_card(ui.theme.dark)}] border border-[${k_card_line(ui.theme.dark)}] rounded-[12]" }, body)
+    })
+}
+
+/// Entries whose demo needs the page's whole width (one column even on a wide screen).
+const ONE_COL: [str; 9] = ["SplitView", "Dock", "Resizable", "Editor", "RichEditor", "Terminal", "DiffView", "Markdown", "TitleBar"]
+
+fn one_col(n: str) -> bool {
+    for x in ONE_COL { if x == n { return true } }
+    false
+}
+
+/// The entry's code (code.blood, cut from demos_*.blood by tools/gen_code.py) under its demo: a card of
+/// monospace lines in Blood's colours.
+fn code_card(s: Gallery, mut ui: cell.Ui) {
+    let src = code_of(s.sel)
+    if src == "" { return }
+    let open = s.code_open
+    ui.col(cell.Layout { gap: 8.0 }) { mut ui =>
+        ui.row(cell.Layout { gap: 8.0, align: "center", cls: "px-[2]" }) { mut ui =>
+            ui.col(cell.Layout { gap: 2.0, cls: "flex-1" }) { mut ui =>
+                ui.text("Code", 14.0, k_ink(ui.theme.dark), true)
+                ui.text("The demo above as it is written in the gallery's source", 12.5, k_muted(ui.theme.dark), false)
+            }
+            ui.button("code_toggle", if open { "Hide code" } else { "Show code" })
+        }
+        if open {
+            let lines = src.split("\n")
+            let spans = cell.code_spans(src, "blood", ui.theme.dark).split("\n")
+            // as many characters a row as the card holds (12.5 pt monospace: about 7.6 pt a character)
+            let room = if ui.w >= 700.0 { ui.w - 233.0 - 64.0 - 34.0 } else { ui.w - 32.0 - 34.0 }
+            let cols = (room / 7.6).to_u64()
+            ui.col(cell.Layout { pad: 16.0, cls: "bg-[${k_code_bg(ui.theme.dark)}] border border-[${k_card_line(ui.theme.dark)}] rounded-[12]" }) { mut ui =>
+                for i in 0..lines.len() {
+                    code_line(mut ui, lines[i], if i < spans.len() { spans[i].clone() } else { "" }, cols)
+                }
+            }
+        }
+    }
+}
+
+/// One line of code: its characters in their colours (spans "start,length,colour;..." in characters), broken
+/// into rows of at most `cols` characters (a long line goes on under itself, indented).
+fn code_line(mut ui: cell.Ui, line: str, spans: str, cols: u64) {
+    if line.trim() == "" { ui.col(cell.Layout { height: 19.0 }) { mut ui => ui.spacer() }; return }
+    let chars = Vec.new<str>()
+    let inks = Vec.new<str>()
+    for c in line.chars() {
+        let t = std.text.from_scalar(c)
+        chars.push(if t == " " { "\u{a0}" } else { t })
+        inks.push(k_code(ui.theme.dark).clone())
+    }
+    let toks = if spans == "" { Vec.new<str>() } else { spans.split(";") }
+    for tk in toks {
+        let f = tk.split(",")
+        if f.len() != 3 { continue }
+        let from = std.num.parse_u64(f[0]) ?? 0
+        let len = std.num.parse_u64(f[1]) ?? 0
+        for i in from..from + len { if i < inks.len() { inks[i] = f[2].clone() } }
+    }
+    let lead = 0u64
+    while lead < chars.len() && chars[lead] == "\u{a0}" { lead = lead + 1 }
+    let width = if cols > lead + 12 { cols } else { lead + 12 }
+    let at = 0u64
+    let first = true
+    while at < chars.len() {
+        let pad = if first { 0u64 } else { lead + 4 }
+        let room = width - pad
+        let end = if at + room < chars.len() { at + room } else { chars.len() }
+        ui.row(cell.Layout { height: 19.0, align: "center" }) { mut ui =>
+            if pad > 0 {
+                let sp = ""
+                for _ in 0..pad { sp.push("\u{a0}") }
+                mono(mut ui, sp, k_code(ui.theme.dark))
+            }
+            let i = at
+            while i < end {
+                let j = i + 1
+                while j < end && inks[j] == inks[i] { j = j + 1 }
+                mono(mut ui, join(chars, i, j), inks[i])
+                i = j
+            }
+        }
+        at = end
+        first = false
+    }
+}
+
+
+fn join(v: Vec<str>, from: u64, to: u64) -> str {
+    let out = ""
+    let end = if to > v.len() { v.len() } else { to }
+    for i in from..end { out.push(v[i]) }
+    out
+}
+
+fn mono(mut ui: cell.Ui, t: str, c: str) {
+    if t == "" { return }
+    ui.text(t, 12.5, c, false)
+    ui.style("fontFamily", "monospace")
+    ui.style("flexShrink", "0")
+}
+
+/// The selected entry's demo, in two columns when there is room.
+fn demo_columns(s: Gallery, mut ui: cell.Ui, two0: bool) {
+    let two = two0 && !one_col(s.sel)
+    if two {
+        ui.row(cell.Layout { gap: 20.0, align: "start" }) { mut ui =>
+            for c in 0..2i64 {
+                ui.memo.insert("gal:col", "${c}")
+                ui.memo.insert("gal:n", "0")
+                ui.col(cell.Layout { gap: 24.0, cls: "flex-1" }) { mut ui => demo(s, mut ui) }
+            }
+        }
+    } else {
+        ui.memo.insert("gal:col", "-1")
+        ui.memo.insert("gal:n", "0")
+        ui.col(cell.Layout { gap: 24.0 }) { mut ui => demo(s, mut ui) }
+    }
+    ui.memo.insert("gal:col", "-1")
+}
+
+// ---------------------------------------------------------------------------------------------- sidebar
+
+/// One entry in the sidebar: its icon and name; the selected one on a grey fill.
+fn side_row(s: Gallery, mut ui: cell.Ui, l: str) {
+    let name = field(l, 1)
+    let on = name == s.sel
+    let bg = if on { "bg-[${k_sel(ui.theme.dark)}]" } else { "hover:bg-[${k_hover(ui.theme.dark)}]" }
+    ui.tap_row("e:${name}", cell.Layout { gap: 10.0, align: "center", height: 30.0, cls: "px-[10] rounded-[8] ${bg}" }) { mut ui =>
+        tinted(mut ui, field(l, 2), 15.0, if on { k_ink(ui.theme.dark) } else { k_ink2(ui.theme.dark) })
+        ui.text(name, 13.5, if on { k_ink(ui.theme.dark) } else { k_ink2(ui.theme.dark) }, on)
+    }
+}
+
+/// The sidebar's list: Apps, then Elements and its sections.
+fn side_groups(s: Gallery, mut ui: cell.Ui) {
+    let any = false
+    let elements = false
+    for sec_name in SECTIONS {
+        let v = shown(sec_name, s.q)
+        if v.len() == 0 { continue }
+        any = true
+        if sec_name == "Apps" {
+            ui.col(cell.Layout { cls: "px-[10] pt-[6] pb-[4]" }) { mut ui => ui.text("Apps", 13.0, k_ink(ui.theme.dark), true) }
+        } else {
+            if !elements {
+                elements = true
+                ui.col(cell.Layout { cls: "px-[10] pt-[18] pb-[2]" }) { mut ui => ui.text("Elements", 13.0, k_ink(ui.theme.dark), true) }
+            }
+            ui.col(cell.Layout { cls: "px-[10] pt-[6] pb-[4]" }) { mut ui => ui.text(sec_name, 12.5, k_faint(ui.theme.dark), false) }
+        }
+        for l in v { side_row(s, mut ui, l) }
+    }
+    if !any {
+        ui.col(cell.Layout { gap: 4.0, pad: 12.0 }) { mut ui =>
+            ui.text("Nothing matches", 13.0, k_ink(ui.theme.dark), true)
+            ui.text("No entry has “${s.q}” in its name or description.", 12.5, k_muted(ui.theme.dark), false)
+            ui.link("clear_q", "Clear the search")
+        }
+    }
+}
+
+/// The search field with its Ctrl+K hint, in a bordered box of the sidebar's colour.
+fn search_box(s: Gallery, mut ui: cell.Ui, bg: str, hint: bool) {
+    ui.row(cell.Layout { gap: 6.0, align: "center", height: 40.0, cls: "bg-[${bg}] border border-[${k_card_line(ui.theme.dark)}] rounded-[10] pr-[8]" }) { mut ui =>
+        let keep = ui.theme.field.clone()
+        let keep_line = ui.theme.line.clone()
+        ui.theme.field = bg.clone()
+        ui.theme.line = ""            // the box around it is the outline
+        ui.col(cell.Layout { cls: "flex-1" }) { mut ui => ui.search("q", s.q, "Search demos") }
+        ui.theme.field = keep
+        ui.theme.line = keep_line
+        if hint {
+            ui.col(cell.Layout { cls: "px-[6] py-[2] border border-[${k_card_line(ui.theme.dark)}] rounded-[5] bg-[${k_bg(ui.theme.dark)}]" }) { mut ui =>
+                ui.text("Ctrl+K", 11.0, k_muted(ui.theme.dark), false)
+            }
+        }
+    }
+}
+
+fn sidebar(s: Gallery, mut ui: cell.Ui) {
+    ui.col(cell.Layout { width: 232.0, cls: "bg-[${k_side(ui.theme.dark)}]" }) { mut ui =>
+        ui.row(cell.Layout { gap: 8.0, align: "center", height: 46.0, cls: "px-[18]" }) { mut ui =>
+            tinted(mut ui, "cell:drop", 20.0, k_accent(ui.theme.dark))
+            ui.text("Bloodcell", 15.0, k_ink(ui.theme.dark), true)
+            ui.spacer()
+            tinted(mut ui, "cell:sidebar", 15.0, k_muted(ui.theme.dark))
+        }
+        ui.col(cell.Layout { cls: "px-[8] pb-[8]" }) { mut ui => search_box(s, mut ui, k_bg(ui.theme.dark), true) }
+        fresh_ids(mut ui, (s.qgen % 2) * 1000)
+        ui.scroll(cell.Layout { gap: 1.0, pad: 8.0 }) { mut ui => side_groups(s, mut ui) }
+        hline(mut ui, k_line(ui.theme.dark))
+        ui.row(cell.Layout { align: "center", height: 44.0, cls: "px-[14]" }) { mut ui =>
+            ui.text("Bloodcell 0.1", 12.5, k_muted(ui.theme.dark), false)
+            ui.spacer()
+            scheme_switch(s, mut ui)
+        }
+    }
+    vline(mut ui, k_line(ui.theme.dark))
+}
+
+// ---------------------------------------------------------------------------------------------- phone list
+
+/// A row of the phone list: the icon in a small box, the name and its line, a chevron.
+fn phone_row(mut ui: cell.Ui, l: str, last: bool) {
+    let name = field(l, 1)
+    ui.tap_row("e:${name}", cell.Layout { gap: 12.0, align: "center", cls: "px-[14] py-[10] hover:bg-[${k_hover(ui.theme.dark)}]" }) { mut ui =>
+        ui.col(cell.Layout { width: 30.0, height: 30.0, align: "center", justify: "center", cls: "border border-[${k_card_line(ui.theme.dark)}] rounded-[8]" }) { mut ui =>
+            tinted(mut ui, field(l, 2), 15.0, k_ink2(ui.theme.dark))
+        }
+        ui.col(cell.Layout { gap: 1.0, cls: "flex-1" }) { mut ui =>
+            ui.text(name, 15.0, k_ink(ui.theme.dark), false)
+            ui.text(short(field(l, 3), 44), 12.5, k_muted(ui.theme.dark), false)
+        }
+        tinted(mut ui, "cell:chevron-right", 14.0, k_muted(ui.theme.dark))
+    }
+    if !last { ui.col(cell.Layout { cls: "pl-[56]" }) { mut ui => hline(mut ui, k_line(ui.theme.dark)) } }
+}
+
+/// `t` cut to about `n` bytes (on a character boundary) with an ellipsis.
+fn short(t: str, n: u64) -> str {
+    if t.len() <= n { return t.clone() }
+    let cut = n
+    while cut > 0 && !t.is_char_boundary(cut) { cut = cut - 1 }
+    "${t[0..cut].trim()}…"
+}
+
+fn card_cls(d: bool) -> str { "bg-[${k_card(d)}] border border-[${k_card_line(d)}] rounded-[14]" }
+
+fn phone_list(s: Gallery, mut ui: cell.Ui) {
+    // the hero
+    ui.col(cell.Layout { gap: 6.0, pad: 20.0, cls: card_cls(ui.theme.dark) }) { mut ui =>
+        tinted(mut ui, "cell:drop", 40.0, k_accent(ui.theme.dark))
+        ui.col(cell.Layout { height: 6.0 }) { mut ui => ui.spacer() }
+        ui.text("Bloodcell", 28.0, k_ink(ui.theme.dark), true)
+        ui.text("One app, every screen", 15.0, k_accent(ui.theme.dark), false)
+        ui.col(cell.Layout { height: 6.0 }) { mut ui => ui.spacer() }
+        ui.text("Every demo here is drawn by Bloodcell from one Blood app, on Linux, Android, Windows, macOS and the web.", 13.0, k_muted(ui.theme.dark), false)
+    }
+    search_box(s, mut ui, k_card(ui.theme.dark), false)
+    let elements = false
+    for sec_name in SECTIONS {
+        let v = shown(sec_name, s.q)
+        if v.len() == 0 { continue }
+        if sec_name == "Apps" || !elements {
+            let n = if sec_name == "Apps" { v.len() } else { total() - shown("Apps", "").len() }
+            ui.row(cell.Layout { align: "center", cls: "px-[4] pt-[12]" }) { mut ui =>
+                ui.text(if sec_name == "Apps" { "Apps" } else { "Elements" }, 21.0, k_ink(ui.theme.dark), true)
+                ui.spacer()
+                ui.text("${n}", 13.0, k_muted(ui.theme.dark), false)
+            }
+            if sec_name != "Apps" { elements = true }
+        }
+        if sec_name != "Apps" { ui.col(cell.Layout { cls: "px-[4]" }) { mut ui => ui.text(sec_name, 13.0, k_muted(ui.theme.dark), false) } }
+        ui.col(cell.Layout { cls: card_cls(ui.theme.dark) }) { mut ui =>
+            for i in 0..v.len() { phone_row(mut ui, v[i], i + 1 == v.len()) }
+        }
+    }
+}
+
+/// Entries that animate ask for ticks (Linux and the web; Android has none and steps on each event).
+fn wants_ticks(s: Gallery) -> bool {
+    s.toast || s.sel == "Progress" || s.sel == "Spinner" || s.sel == "Stocks" || s.sel == "Skeleton" || s.xs.chat_shown >= 0
+    || (s.xs.work_t > 0) || (s.xs.up_t > 0) || s.xs.hold_on
+}
+
+/// The apps that fill the page themselves (no title, sections or code card).
+fn full_app(n: str) -> bool { n == "Stocks" || n == "AI Chat" || n == "Block editor" }
+
+/// System / light / dark: three small icon buttons, the chosen one on a raised pill.
+fn scheme_switch(s: Gallery, mut ui: cell.Ui) {
+    let d = ui.theme.dark
+    ui.row(cell.Layout { gap: 2.0, pad: 2.0, align: "center", cls: "rounded-[16] border border-[${k_card_line(d)}]" }) { mut ui =>
+        for i in 0..3i64 {
+            let on = s.scheme == i
+            let icon = if i == 0 { "cell:monitor" } else if i == 1 { "cell:sun" } else { "cell:moon" }
+            let name = if i == 0 { "Follow the system" } else if i == 1 { "Light" } else { "Dark" }
+            ui.tap_col("sch${i}", cell.Layout { width: 28.0, height: 24.0, align: "center", justify: "center",
+                                                cls: "rounded-[12] ${if on { "bg-[${k_sel(d)}]" } else { "" }}" }) { mut ui =>
+                tinted(mut ui, icon, 14.0, if on { k_ink(d) } else { k_muted(d) })
+                ui.text(name, 1.0, "#00000000", false)
+                ui.style("position", "absolute")
+            }
+        }
+    }
+}
+
+/// The bar over a page: a breadcrumb (wide) or Back and the title (phone).
+fn top_bar(s: Gallery, mut ui: cell.Ui, wide: bool) {
+    ui.row(cell.Layout { gap: 8.0, align: "center", height: 46.0, cls: "px-[24]" }) { mut ui =>
+        if wide {
+            ui.text(group_of(s.sel), 13.0, k_muted(ui.theme.dark), false)
+            tinted(mut ui, "cell:chevron-right", 12.0, k_faint(ui.theme.dark))
+            ui.text(s.sel, 13.0, k_ink(ui.theme.dark), true)
+        } else if s.depth == 0 {
+            ui.text("Gallery", 15.0, k_ink(ui.theme.dark), true)
+            ui.spacer()
+            scheme_switch(s, mut ui)
+        } else {
+            ui.tap_row("back", cell.Layout { gap: 4.0, align: "center", cls: "pr-[8]" }) { mut ui =>
+                tinted(mut ui, "cell:chevron-left", 14.0, k_ink(ui.theme.dark))
+                ui.text("Back", 13.0, k_ink(ui.theme.dark), false)
+            }
+            ui.text(s.sel, 15.0, k_ink(ui.theme.dark), true)
+        }
+    }
+    hline(mut ui, k_line(ui.theme.dark))
+}
+
+impl cell.App for Gallery {
+    fn view(s: Self, mut ui: cell.Ui) {
+        // Esc closes the open drop-downs and menus too (the Ui keeps which are open)
+        if (ui.memo.lookup("gal:esc") ?? "") != "${s.esc}" { ui.open = Vec.new<str>(); ui.memo.insert("gal:esc", "${s.esc}") }
+        ui.use_theme(gallery_theme(is_dark(s, ui)))
+        ui.shortcut("palette", "mod+k")
+        ui.shortcut("escape", "escape")
+        if wants_ticks(s) { ui.every(100) }
+        let wide = ui.w >= 700.0
+        // the menu bar demo is this window's own menu bar
+        if s.sel == "MenuBar" && (wide || s.depth > 0) { ui.menu_bar("mbar", MENUS, 0.0) }
+        if wide {
+            ui.row(cell.Layout { cls: "flex-1" }) { mut ui =>
+                sidebar(s, mut ui)
+                ui.col(cell.Layout { cls: "flex-1" }) { mut ui =>
+                    top_bar(s, mut ui, true)
+                    fresh_ids(mut ui, (s.gen % 2) * 3000)
+                    if full_app(s.sel) {
+                        ui.scroll(cell.Layout {}) { mut ui => let _ = app_demo(s, mut ui, s.sel.clone()) }
+                    } else {
+                    ui.scroll(cell.Layout { gap: 24.0, pad: 32.0 }) { mut ui =>
+                        ui.col(cell.Layout { gap: 4.0 }) { mut ui =>
+                            ui.text(s.sel, 22.0, k_ink(ui.theme.dark), true)
+                            ui.text(detail_of(s.sel), 13.5, k_muted(ui.theme.dark), false)
+                        }
+                        demo_columns(s, mut ui, ui.w - 233.0 >= 880.0)
+                        code_card(s, mut ui)
+                    }
+                    }
+                }
+            }
+        } else if s.depth == 0 {
+            top_bar(s, mut ui, false)
+            fresh_ids(mut ui, (s.qgen % 2) * 1000)
+            ui.scroll(cell.Layout { gap: 12.0, pad: 16.0 }) { mut ui => phone_list(s, mut ui) }
+        } else {
+            top_bar(s, mut ui, false)
+            fresh_ids(mut ui, (s.gen % 2) * 3000)
+            if full_app(s.sel) {
+                ui.scroll(cell.Layout {}) { mut ui => let _ = app_demo(s, mut ui, s.sel.clone()) }
+            } else {
+            ui.scroll(cell.Layout { gap: 20.0, pad: 16.0 }) { mut ui =>
+                ui.col(cell.Layout { cls: "px-[4]" }) { mut ui => ui.text(detail_of(s.sel), 15.0, k_muted(ui.theme.dark), false) }
+                demo_columns(s, mut ui, false)
+                code_card(s, mut ui)
+            }
+            }
+        }
+        overlays(s, mut ui)
+    }
+
+    fn on(mut s: Self, e: cell.Event) {
+        if e.ticked() {
+            s.ticks = s.ticks + 1
+            s.phase = s.phase + 1
+            if s.toast { s.toast_age = s.toast_age + 1; if s.toast_age > 25 { s.toast = false } }
+            tick_chat(mut s)
+            tick_extras(mut s)
+            return
+        }
+        // Android has no ticks: the busy bar steps and a toast goes on the next event
+        s.phase = s.phase + 1
+        if s.toast { s.toast_age = s.toast_age + 10; if s.toast_age > 25 { s.toast = false } }
+        if e.changed("q") { s.q = e.text.clone(); s.qgen = s.qgen + 1 }
+        if e.pressed("clear_q") { s.q = ""; s.qgen = s.qgen + 1 }
+        if e.kind == "press" && e.key.starts_with("e:") {
+            s.sel = e.key[2..e.key.len()].clone()
+            s.depth = 1
+            s.gen = s.gen + 1
+            s.said = ""
+        }
+        if e.pressed("back") { s.depth = 0; s.gen = s.gen + 1 }
+        if e.pressed("code_toggle") { s.code_open = !s.code_open }
+        if e.pressed("escape") { s.pal = false; s.dlg = false; s.rename = false; s.sheet = false; s.ctx = false; s.esc = s.esc + 1 }
+        if e.kind == "press" && e.key.starts_with("sch") { s.scheme = std.num.parse_i64(e.key[3..e.key.len()]) ?? 0 }
+        on_stocks(mut s, e)
+        on_chat(mut s, e)
+        on_blocks(mut s, e)
+        on_extras(mut s, e)
+        on_primitives(mut s, e)
+        on_components(mut s, e)
+        on_more(mut s, e)
+        on_apps(mut s, e)
+        on_host(mut s, e)
+        // a demo that swaps one scene for another is built fresh too (fresh_ids)
+        for k in ["ph0", "ph1", "ph2", "ph3", "ph4", "ph5", "ph_back", "n_edit", "n_save", "n_cancel", "note", "tab", "ns",
+                  "ns_list", "plot", "chart", "seg", "diff_mode", "step", "st_next", "st_back", "stock"] {
+            if e.key == k && (e.kind == "press" || e.kind == "choose") { s.gen = s.gen + 1 }
+        }
+    }
+}
+
+fn show_toast(mut s: Gallery, text: str) {
+    s.toast = true
+    s.toast_text = text.clone()
+    s.toast_age = 0
+}
+
+/// The selected entry's demo.
+fn demo(s: Gallery, mut ui: cell.Ui) {
+    let n = s.sel.clone()
+    if host_demo(s, mut ui, n) { return }
+    if primitive_demo(s, mut ui, n) { return }
+    if component_demo(s, mut ui, n) { return }
+    if more_demo(s, mut ui, n) { return }
+    if app_demo(s, mut ui, n) { return }
+    ui.empty_state("", "cell:info", n, "No demo yet.", "")
+}
+
+/// What floats over the whole screen: dialogs, sheets, the command palette, menus, toasts (written last).
+fn overlays(s: Gallery, mut ui: cell.Ui) {
+    let wide = ui.w >= 700.0
+    if s.dlg { ui.dialog("dlg", true, "Delete “Quarterly plan”?", "The file goes to the bin; you can bring it back for 30 days.", "Cancel\nDelete") }
+    if s.rename { ui.dialog("ren", true, "Rename", "The new name: ${s.new_name}", "Cancel\nRename") }
+    if s.sheet { ui.sheet("sheet", true, "Share “Lake weekend”", "Send the album to someone, or copy a link that anyone can open.", "Cancel\nCopy link\nSend") }
+    if s.pal { ui.command_palette("cmd", true, s.pq, COMMANDS) }
+    ui.context_menu("ctx", s.ctx, if wide { 320.0 } else { 24.0 }, 230.0, CTX)
+    if s.toast { ui.toast(s.toast_text, true) }
+}
+
+const COMMANDS: str = "New note\nOpen file…\nSave\nSave as…\nFind in files\nGo to line\nToggle the sidebar\nZoom in\nZoom out\nSettings\nKeyboard shortcuts\nQuit"
+const CTX: str = "Open\nOpen in a new window\nRename\tF2\nShare\n  Email\n  Messages\n  Copy link\n-\n~Locked\nDelete\tDel"
+const MENUS: str = "File\n  New\tCtrl+N\n  Open…\tCtrl+O\n  Recent\n    budget.ods\n    trip.md\n  -\n  ~Print\tCtrl+P\n  Quit\tCtrl+Q\nEdit\n  Undo\tCtrl+Z\n  Redo\tCtrl+Shift+Z\n  -\n  Cut\tCtrl+X\n  Copy\tCtrl+C\n  Paste\tCtrl+V\nView\n  Zoom in\tCtrl++\n  Zoom out\tCtrl+-\n  Full screen\tF11\nHelp\n  Documentation\n  About Gallery"
+
+pub fn main() -> u8 {
+    // light or dark as the desktop says (CELL_SCHEME=light|dark to choose); shaders drawn by cell.run_fx
+    provide { std.sys.Host } {
+        provide { std.sys.SystemFs } {
+            provide { ui.WindowHost, cell.FxGpu } { cell.run_fx("Gallery", 1100.0, 760.0, cell.Theme.system(), Gallery {}, 0) }
+        }
+    }
+}

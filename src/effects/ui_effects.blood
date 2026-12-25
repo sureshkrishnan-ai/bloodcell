@@ -1,0 +1,376 @@
+namespace cell
+
+// Effect building blocks for cell.Ui apps: pointer areas (where the pointer is, presses, pans with velocity and
+// flings, a pinch stand-in), boxes placed anywhere (for things that move), a pressed-point ripple, cards that
+// tilt toward the pointer in 3D, glass panels that blur what is behind them, and shaders (a WGSL fragment shader
+// drawn in a box). The GPU host draws them (effects/draw_effects.blood); each says what a host without it does.
+
+// ---------------------------------------------------------------------------------------------- the pointer
+
+/// Where the pointer is over a pointer area, and what it did. x / y are in the area's points (0,0 its top left),
+/// w / h its size; vx / vy its velocity (points per second, smoothed); dx / dy how far it moved since the press;
+/// `zoom` the factor of a pinch (Ctrl + wheel on a desktop) for phase "zoom".
+pub struct Pointer {
+    /// "move", "down", "up", "leave", "zoom" ("" never seen)
+    phase: str = ""
+    x: f32 = 0.0
+    y: f32 = 0.0
+    w: f32 = 0.0
+    h: f32 = 0.0
+    vx: f32 = 0.0
+    vy: f32 = 0.0
+    dx: f32 = 0.0
+    dy: f32 = 0.0
+    zoom: f32 = 1.0
+    /// the pointer is over the area (or holds it pressed)
+    inside: bool = false
+    /// a button is down on the area
+    held: bool = false
+    /// when (ms, the clock animated values use: Ui.now_ms)
+    t: f64 = 0.0
+    /// when, by the input event's own clock (ms; for velocities)
+    et: f64 = 0.0
+}
+
+/// x and y as fractions of the area (0..1; 0.5 the middle).
+pub fn Pointer.fx(p: Pointer) -> f32 { if p.w > 0.0 { p.x / p.w } else { 0.5 } }
+pub fn Pointer.fy(p: Pointer) -> f32 { if p.h > 0.0 { p.y / p.h } else { 0.5 } }
+
+/// How near the pointer is to (cx, cy): 1 on it, 0 at `radius` or farther, or when it is not over the area.
+pub fn Pointer.near(p: Pointer, cx: f32, cy: f32, radius: f32) -> f32 {
+    if !p.inside { return 0.0 }
+    let dx = p.x - cx
+    let dy = p.y - cy
+    falloff(std.f32.sqrt(dx * dx + dy * dy), radius)
+}
+
+pub fn Pointer.encode(p: Pointer) -> str {
+    "${p.phase} ${p.x} ${p.y} ${p.w} ${p.h} ${p.vx} ${p.vy} ${p.dx} ${p.dy} ${p.zoom} ${if p.inside { "1" } else { "0" }} ${if p.held { "1" } else { "0" }} ${p.t} ${p.et}"
+}
+
+pub fn Pointer.of(s: str) -> Pointer {
+    let f = s.trim().split(" ")
+    if f.len() < 14 { return Pointer {} }
+    Pointer {
+        phase: f[0].clone(), x: fnum(f[1]), y: fnum(f[2]), w: fnum(f[3]), h: fnum(f[4]), vx: fnum(f[5]), vy: fnum(f[6])
+        dx: fnum(f[7]), dy: fnum(f[8]), zoom: fnum(f[9]), inside: f[10] == "1", held: f[11] == "1", t: std.num.parse_f64(f[12]) ?? 0.0
+        et: std.num.parse_f64(f[13]) ?? 0.0
+    }
+}
+
+/// The pointer moved, pressed, let go, left or pinched over pointer area `key`: Pointer.of(e.text) says how.
+pub fn Event.pointed(e: Event, key: str) -> bool { e.kind == "pointer" && e.key == key }
+
+/// The last thing the pointer did over area `key` (what Event.pointed reported; the Ui keeps it).
+pub fn Ui.pointer(u: Ui, key: str) -> Pointer { Pointer.of(u.memo.lookup("ptr:${key}") ?? "") }
+
+/// An area that follows the pointer, holding what `body` writes, laid out by `l`. `mode`: "hover" (moves and
+/// leaving; presses go to the controls inside), "press" (also presses: down / up), "pan" (presses take the
+/// pointer until it is let go: drags with velocity, a fling on release). Event: pointed(key) for each.
+/// Hosts without pointer input (Android views) send nothing: the area is a plain box there.
+pub fn Ui.pointer_area(mut u: Ui, key: str, mode: str, l: Layout, body: |mut Ui| -> ()) {
+    let id = u.block(key, "fxptr")
+    u.layout(id, l, if l.cls.contains("flex-row") { "row" } else { "column" })
+    u.ops.prop(id, "$$ptr", if mode == "" { "hover" } else { mode.clone() })
+    // an all but clear fill: the area is hit by the pointer everywhere, not only where its children draw
+    if l.bg == "" { u.ops.style(id, "backgroundColor", "#00000001") }
+    let saved = u.parent
+    u.parent = id
+    body(mut u)
+    u.parent = saved
+    u.last = id
+}
+
+/// What a pointer report (the host's "m x y w h t" / "d ..." / "u ..." / "l" / "z f ...") means, with the
+/// velocity worked out from the reports before it.
+fn Ui.event_of_ptr(mut u: Ui, key: str, move text: str) -> Event {
+    let f = text.trim().split(" ")
+    let mk = "ptr:${key}"
+    let was = Pointer.of(u.memo.lookup(mk) ?? "")
+    let p = Pointer.of(u.memo.lookup(mk) ?? "")
+    let ph = if f.len() > 0 { f[0].clone() } else { "" }
+    if ph == "l" {
+        p.phase = "leave"
+        p.inside = p.held
+        p.vx = 0.0
+        p.vy = 0.0
+    } else if ph == "z" {
+        p.phase = "zoom"
+        p.zoom = if f.len() > 1 { fnum(f[1]) } else { 1.0 }
+    } else if f.len() >= 6 {
+        p.x = fnum(f[1])
+        p.y = fnum(f[2])
+        p.w = fnum(f[3])
+        p.h = fnum(f[4])
+        p.et = std.num.parse_f64(f[5]) ?? 0.0
+        let now = u.now_ms()
+        p.t = if now >= 0.0 { now } else { p.et }
+        p.inside = p.x >= 0.0 && p.y >= 0.0 && p.x <= p.w && p.y <= p.h
+        let dt = ((p.et - was.et) / 1000.0).to_f32()
+        if ph == "d" {
+            p.phase = "down"
+            p.held = true
+            p.vx = 0.0
+            p.vy = 0.0
+            p.dx = 0.0
+            p.dy = 0.0
+            u.memo.insert("ptrd:${key}", "${p.x} ${p.y}")
+        } else {
+            // a smoothed velocity: most of the newest step, some of the ones before
+            if dt > 0.0005 && was.phase != "" && was.phase != "leave" {
+                p.vx = 0.7 * (p.x - was.x) / dt + 0.3 * was.vx
+                p.vy = 0.7 * (p.y - was.y) / dt + 0.3 * was.vy
+            }
+            let d = (u.memo.lookup("ptrd:${key}") ?? "").split(" ")
+            if d.len() == 2 && p.held {
+                p.dx = p.x - fnum(d[0])
+                p.dy = p.y - fnum(d[1])
+            }
+            if ph == "u" {
+                p.phase = "up"
+                // the finger stopped before it let go: no fling
+                if dt > 0.08 { p.vx = 0.0; p.vy = 0.0 }
+                p.held = false
+            } else {
+                p.phase = "move"
+            }
+        }
+    }
+    u.memo.insert(mk, p.encode())
+    Event { kind: "pointer", key: key.clone(), text: p.encode() }
+}
+
+// ---------------------------------------------------------------------------------------------- boxes anywhere
+
+/// A box at (x, y) in its parent, `w` x `h` (-1: its natural size), laid out by `l`: for things that move (give
+/// it a spring's value). It lies over the parent's other children; the parent clips it when it has
+/// Layout.cls "overflow-hidden" (or Ui.clip).
+pub fn Ui.at(mut u: Ui, x: f32, y: f32, w: f32, h: f32, l: Layout, body: |mut Ui| -> ()) {
+    let id = u.block("", "col")
+    u.ops.create(id, "view")
+    u.ops.style(id, "position", "absolute")
+    u.ops.style(id, "left", "${x}")
+    u.ops.style(id, "top", "${y}")
+    if w >= 0.0 { u.ops.style(id, "width", "${w}") }
+    if h >= 0.0 { u.ops.style(id, "height", "${h}") }
+    u.ops.add(u.parent, id)
+    u.ops.style(id, "flexDirection", if l.cls.contains("flex-row") { "row" } else { "column" })
+    if l.gap > 0.0 { u.ops.style(id, "gap", "${l.gap}") }
+    if l.pad > 0.0 { u.ops.style(id, "padding", "${l.pad}") }
+    if l.align != "" { u.ops.style(id, "alignItems", if l.align == "start" { "flex-start" } else if l.align == "end" { "flex-end" } else { l.align }) }
+    if l.justify != "" { u.ops.style(id, "justifyContent", if l.justify == "between" { "space-between" } else if l.justify == "end" { "flex-end" } else { l.justify }) }
+    if l.bg != "" { u.ops.style(id, "backgroundColor", l.bg) }
+    if l.radius > 0.0 { u.ops.style(id, "borderRadius", "${l.radius}") }
+    if l.cls != "" { u.ops.style(id, "class", l.cls) }
+    let saved = u.parent
+    u.parent = id
+    body(mut u)
+    u.parent = saved
+    u.last = id
+}
+
+/// The box written last clips what lies outside it (its rounded corners too).
+pub fn Ui.clip(mut u: Ui) { if u.last != 0 { u.ops.prop(u.last, "$$clip", "1") } }
+
+/// A filled circle of `colour` ("#rrggbbaa" keeps its alpha over whatever is under it), centred on (cx, cy) in its
+/// parent, radius `r`.
+pub fn Ui.dot(mut u: Ui, cx: f32, cy: f32, r: f32, colour: str) {
+    let id = u.block("", "fxdot")
+    let rr = if r > 0.0 { r } else { 0.0 }
+    u.ops.create(id, "view")
+    u.ops.style(id, "position", "absolute")
+    u.ops.style(id, "left", "${cx - rr}")
+    u.ops.style(id, "top", "${cy - rr}")
+    u.ops.style(id, "width", "${2.0 * rr}")
+    u.ops.style(id, "height", "${2.0 * rr}")
+    u.ops.prop(id, "$$fill", colour)
+    u.ops.prop(id, "$$round", "1")
+    u.ops.add(u.parent, id)
+}
+
+/// A rounded rectangle of `colour` (alpha kept, as Ui.dot) at (x, y), `w` x `h`, corner radius `r`.
+pub fn Ui.blob(mut u: Ui, x: f32, y: f32, w: f32, h: f32, r: f32, colour: str) {
+    let id = u.block("", "fxdot")
+    u.ops.create(id, "view")
+    u.ops.style(id, "position", "absolute")
+    u.ops.style(id, "left", "${x}")
+    u.ops.style(id, "top", "${y}")
+    u.ops.style(id, "width", "${if w > 0.0 { w } else { 0.0 }}")
+    u.ops.style(id, "height", "${if h > 0.0 { h } else { 0.0 }}")
+    u.ops.style(id, "borderRadius", "${r}")
+    u.ops.prop(id, "$$fill", colour)
+    u.ops.add(u.parent, id)
+}
+
+/// A soft shadow under the box written last: `blur` points wide, moved down `dy`, `alpha` dark (0..1).
+pub fn Ui.shadow(mut u: Ui, blur: f32, dy: f32, alpha: f32) {
+    if u.last != 0 { u.ops.prop(u.last, "$$shadow", "${blur} ${dy} ${alpha}") }
+}
+
+/// A two-colour gradient fill on the box written last (top to bottom when `vertical`, else left to right).
+pub fn Ui.gradient(mut u: Ui, from: str, to: str, vertical: bool) {
+    if u.last != 0 { u.ops.prop(u.last, "$$grad", "${from} ${to} ${if vertical { "1" } else { "0" }}") }
+}
+
+// ---------------------------------------------------------------------------------------------- ripple
+
+/// A button that lights up from the point it was pressed: a circle of `glow` grows from under the pointer and
+/// fades (a spring on its size, a fade on its alpha). `body` writes its content; `l` its box (give it a bg and a
+/// radius). Event: pressed(key) when let go over it. Under reduced motion the light shows briefly without growing.
+pub fn Ui.ripple(mut u: Ui, key: str, glow: str, l: Layout, body: |mut Ui| -> ()) {
+    let p = u.pointer(key)
+    let rk = "rip:${key}"
+    let rip = (u.memo.lookup(rk) ?? "").split(" ")
+    u.memo.insert("@ripple:${key}", "1")
+    u.pointer_area(key, "press", l) { mut u =>
+        body(mut u)
+        if rip.len() == 4 {
+            let n = std.num.parse_u64(rip[3]) ?? 0
+            let rx = fnum(rip[0])
+            let ry = fnum(rip[1])
+            let far = std.f32.sqrt(p.w * p.w + p.h * p.h)
+            let size = u.play("${key}:r", Timeline.from(0.0).to(far, 520.0, Ease.OutCubic), n)
+            let held = p.held
+            let a = u.tween("${key}:a", if held { 0.32 } else { 0.0 }, if held { 90.0 } else { 420.0 }, Ease.OutSine)
+            if a > 0.004 { u.dot(rx, ry, size, with_alpha(glow, a)) }
+        }
+    }
+    u.clip()
+}
+
+/// Ripple bookkeeping: a press starts a new ripple at the press point, a release over the button presses it.
+fn Ui.ripple_event(mut u: Ui, key: str, e: Event) -> Event {
+    let p = Pointer.of(e.text)
+    if p.phase == "down" {
+        let rk = "rip:${key}"
+        let old = (u.memo.lookup(rk) ?? "").split(" ")
+        let n = if old.len() == 4 { (std.num.parse_u64(old[3]) ?? 0) + 1 } else { 1u64 }
+        u.memo.insert(rk, "${p.x} ${p.y} ${p.t} ${n}")
+    }
+    // the press carries the pointer report (Pointer.of(e.text).t: when)
+    if p.phase == "up" && p.inside { return Event { kind: "press", key: key.clone(), text: e.text.clone() } }
+    e.clone()
+}
+
+// ---------------------------------------------------------------------------------------------- 3D tilt
+
+/// A card that tilts toward the pointer in 3D: up to `max_deg` degrees about X and Y, its face drawn in
+/// perspective with light that follows the tilt and a glare under the pointer; what `body` writes moves with the
+/// face (parallax). `l` is its box (bg and radius are the face). Springs bring it back flat when the pointer
+/// leaves. Event: pointed(key) as a "hover" pointer area. Hosts without it draw a flat card.
+pub fn Ui.tilt(mut u: Ui, key: str, max_deg: f32, l: Layout, body: |mut Ui| -> ()) {
+    let p = u.pointer(key)
+    let on = p.inside
+    let ry = u.spring("${key}:ry", if on { (p.fx() - 0.5) * 2.0 * max_deg } else { 0.0 }, Spring.follow())
+    let rx = u.spring("${key}:rx", if on { -(p.fy() - 0.5) * 2.0 * max_deg } else { 0.0 }, Spring.follow())
+    let glare = u.fade("${key}:g", if on { 1.0 } else { 0.0 }, 200.0)
+    u.tilt_at(key, rx, ry, glare, p.fx(), p.fy(), l, body)
+}
+
+/// A tilted card with the angles given (degrees about X and Y), a glare of strength `glare` (0..1) at (gx, gy)
+/// (fractions of the card): for tilts the app drives itself (a card in the hand following a drag).
+pub fn Ui.tilt_at(mut u: Ui, key: str, rx: f32, ry: f32, glare: f32, gx: f32, gy: f32, l: Layout, body: |mut Ui| -> ()) {
+    let bg = l.bg.clone()
+    let flat = Layout { gap: l.gap, pad: l.pad, align: l.align.clone(), justify: l.justify.clone(), radius: l.radius, grow: l.grow
+                        width: l.width, height: l.height, cls: l.cls.clone() }
+    u.pointer_area(key, "hover", flat, body)
+    u.ops.prop(u.last, "$$tilt", "${rx} ${ry} ${glare} ${gx} ${gy} ${if bg == "" { u.theme.raised.clone() } else { bg }}")
+}
+
+// ---------------------------------------------------------------------------------------------- glass
+
+/// A picture other things lie over as glass: `src` (a file or "asset:/x.png") covering the box `l` gives it, with
+/// what `body` writes on top. Glass panels inside name it (Glass.backdrop = `key`) to blur it.
+pub fn Ui.backdrop(mut u: Ui, key: str, src: str, l: Layout, body: |mut Ui| -> ()) {
+    let id = u.block(key, "fxbackdrop")
+    u.layout(id, l, if l.cls.contains("flex-row") { "row" } else { "column" })
+    u.ops.prop(id, "src", src)
+    u.ops.prop(id, "$$backdrop", "1")
+    u.memo.insert("bd:${key}", "${id}\t${src}")
+    let saved = u.parent
+    u.parent = id
+    body(mut u)
+    u.parent = saved
+    u.last = id
+}
+
+/// How a glass panel looks.
+pub struct Glass {
+    /// the colour laid over the blur ("#rrggbbaa": its alpha is how much)
+    tint: str = "#ffffff2e"
+    /// how far the blur reaches (points)
+    blur: f32 = 24.0
+    radius: f32 = 24.0
+    /// the light on the rim: 0 none .. 1 bright
+    rim: f32 = 0.6
+    /// the soft shadow under it
+    shadow: f32 = 0.35
+    /// the backdrop it blurs (its Ui.backdrop key; "" none: the tint alone)
+    backdrop: str = ""
+    /// a pill (radius half the height)
+    pill: bool = false
+}
+
+/// A glass panel: what lies behind it (the backdrop picture it names) blurred and tinted, a lit rim and a soft
+/// shadow, holding what `body` writes laid out by `l`. Where blur is not available (no backdrop, a host without
+/// it) the tint is drawn alone, more opaque, so text on it stays readable.
+pub fn Ui.glass(mut u: Ui, key: str, g: Glass, l: Layout, body: |mut Ui| -> ()) {
+    let id = u.block(key, "fxglass")
+    let box = Layout { gap: l.gap, pad: l.pad, align: l.align.clone(), justify: l.justify.clone(), grow: l.grow, width: l.width
+                       height: l.height, cls: l.cls.clone(), radius: g.radius }
+    u.layout(id, box, if l.cls.contains("flex-row") { "row" } else { "column" })
+    let bd = (u.memo.lookup("bd:${g.backdrop}") ?? "").split("\t")
+    let bid = if bd.len() == 2 { bd[0].clone() } else { "" }
+    let bsrc = if bd.len() == 2 { bd[1].clone() } else { "" }
+    u.ops.prop(id, "$$glass", "${g.tint}\t${g.blur}\t${g.radius}\t${g.rim}\t${g.shadow}\t${if g.pill { "1" } else { "0" }}\t${bid}\t${bsrc}")
+    let saved = u.parent
+    u.parent = id
+    body(mut u)
+    u.parent = saved
+    u.last = id
+}
+
+/// The name a blurred copy of picture `src` goes by (hosts make it once and keep it).
+pub fn blurred_src(src: str, blur: f32) -> str { "${src}#blur=${(blur + 0.5).to_u64()}" }
+
+// ---------------------------------------------------------------------------------------------- shaders
+
+/// A fragment shader drawn in a box laid out by `l`. `wgsl` is a file ("asset:/shaders/waves.wgsl") or the WGSL
+/// itself; it defines
+///
+///   fn effect(p: vec2<f32>) -> vec4<f32>      // p: the point in the box, in points; returns straight RGBA
+///
+/// and reads `U.size` (the box, points), `U.time` (seconds), `U.pointer` (points; -1 away), `U.press` (1 while
+/// pressed) and `U.p0` .. `U.p3` (vec4: `params`, 16 numbers you pass: spring values, colours, a level...).
+/// `live`: it moves by itself (the host draws it every frame while it is on the screen); otherwise it is drawn
+/// again when its params or size change. `fallback` ("#rrggbb") fills the box on hosts without shaders.
+/// The box is a pointer area ("hover"): Event: pointed(key).
+pub fn Ui.shader(mut u: Ui, key: str, wgsl: str, params: Vec<f32>, live: bool, fallback: str, l: Layout) {
+    let p = u.pointer(key)
+    let id = u.block(key, "fxptr")
+    u.layout(id, l, "column")
+    u.ops.prop(id, "$$ptr", "press")
+    let ps = ""
+    for i in 0..16 { if i < params.len() { ps.push("${params[i]} ") } else { ps.push("0 ") } }
+    u.ops.prop(id, "$$shader", wgsl)
+    u.ops.prop(id, "$$params", ps.trim())
+    u.ops.prop(id, "$$pointer", if p.inside { "${p.x} ${p.y} ${if p.held { "1" } else { "0" }}" } else { "-1 -1 0" })
+    u.ops.prop(id, "$$fallback", fallback)
+    if live {
+        u.ops.prop(id, "$$live", "1")
+        u.animate()
+    }
+    u.last = id
+}
+
+/// The effect events a pointer area (and the components built on it) turns host reports into.
+pub fn fx_kind(kind: str) -> bool { kind == "fxptr" }
+
+pub fn Ui.event_of_fx(mut u: Ui, k: u64, key: str, kind: str, move text: str) -> Event {
+    let e = u.event_of_ptr(key, move text)
+    if u.memo.contains("rip:${key}") || (u.memo.lookup("@ripple:${key}") ?? "") == "1" { return u.ripple_event(key, e) }
+    e
+}
+
+/// About how wide `text` is at `size` points (bold a little wider): for laying out letters you move yourself.
+pub fn Ui.text_width(u: Ui, text: str, size: f32) -> f32 { u.ops.text_w(text, size) }

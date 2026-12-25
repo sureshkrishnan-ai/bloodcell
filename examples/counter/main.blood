@@ -1,0 +1,63 @@
+namespace counter
+
+// A Bloodcell app written by hand: state, a view of it, and what each event does.
+
+pub struct Counter {
+    count: i64 = 0
+    step: f64 = 1.0
+    name: str = ""
+    loud: bool = false
+    volume: f32 = 0.3
+    sound: bool = true
+    tab: i64 = 0
+    fruit: i64 = 1
+    pinned: bool = false
+}
+
+impl cell.App for Counter {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.col(cell.Layout { gap: 14.0, pad: 24.0 }) { mut ui =>
+            ui.tabs("tab", "Counter\nList", s.tab)
+            ui.caption(if s.name == "" { "Counter" } else { "${s.name}'s counter" })
+            ui.title(if s.loud { "${s.count}!" } else { "${s.count}" })
+            ui.row(cell.Layout { gap: 8.0 }) { mut ui =>
+                ui.button("minus", "−")
+                ui.primary("plus", "+")
+                ui.spacer()
+                ui.button("reset", "Reset")
+            }
+            ui.divider()
+            ui.text_box("name", s.name, "Your name")
+            ui.number("step", s.step, 1.0)
+            ui.switch("loud", "Loud", s.loud)
+            ui.check("sound", "Sound", s.sound)
+            ui.slider("volume", s.volume, 0.0, 1.0)
+            ui.progress(s.volume)
+            ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+                ui.toggle("pin", "Pinned", s.pinned)
+                ui.caption(if s.pinned { "stays on top" } else { "" })
+            }
+            ui.list("fruit", "Apple\nBanana\nCherry\nDate\nElderberry\nFig\nGrape\nHoneydew", s.fruit, 110.0)
+        }
+    }
+
+    fn on(mut s: Self, e: cell.Event) {
+        let by = s.step.to_i64()
+        if e.pressed("plus") { s.count = s.count + by }
+        if e.pressed("minus") { s.count = s.count - by }
+        if e.pressed("reset") { s.count = 0 }
+        if e.pressed("loud") { s.loud = !s.loud }
+        if e.changed("name") { s.name = e.text.clone() }
+        if e.changed("step") { s.step = std.num.parse_f64(e.text) ?? s.step }
+        if e.pressed("sound") { s.sound = !s.sound }
+        if e.chosen("tab") { s.tab = e.index }
+        if e.chosen("fruit") { s.fruit = e.index }
+        if e.pressed("pin") { s.pinned = !s.pinned }
+        if e.changed("volume") { s.volume = (std.num.parse_f64(e.text) ?? s.volume.to_f64()).to_f32() }
+    }
+
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs } { provide { ui.WindowHost } { cell.run("Counter", 360.0, 680.0, Counter {}) } }
+}

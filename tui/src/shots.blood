@@ -1,0 +1,133 @@
+namespace celltui.shots
+
+// The docs site's pictures of the terminal controls: forms of a few controls each, drawn into a buffer and
+// printed cell by cell (batatui's Buffer.dump: symbol, colours, modifiers). tools/site/tui-shots.py turns the
+// output into pictures.
+//   blood build celltui.shots.main -o shots && ./shots > shots.txt
+
+fn inputs() -> celltui.Form {
+    let f = celltui.Form.new("Inputs", 64, 18)
+    let _ = f.add(celltui.Control { name: "l1", kind: .Label, x: 2, y: 1, w: 12, text: "Name" })
+    let _ = f.add(celltui.Control { name: "name", kind: .Edit, x: 14, y: 1, w: 24, text: "Ada Lovelace" })
+    let _ = f.add(celltui.Control { name: "l2", kind: .Label, x: 2, y: 3, w: 12, text: "Password" })
+    let _ = f.add(celltui.Control { name: "pw", kind: .Edit, x: 14, y: 3, w: 24, text: "secret12", flags: celltui.F_PASSWORD })
+    let _ = f.add(celltui.Control { name: "l3", kind: .Label, x: 2, y: 5, w: 12, text: "Guests" })
+    let _ = f.add(celltui.Control { name: "n", kind: .NumberEdit, x: 14, y: 5, w: 12, values: [4.0, 1.0, 12.0, 1.0] })
+    let _ = f.add(celltui.Control { name: "l4", kind: .Label, x: 2, y: 7, w: 12, text: "Arrive" })
+    let _ = f.add(celltui.Control { name: "d", kind: .DateEdit, x: 14, y: 7, w: 14, text: "2027-01-08" })
+    let _ = f.add(celltui.Control { name: "l5", kind: .Label, x: 2, y: 9, w: 12, text: "Room" })
+    let _ = f.add(celltui.Control { name: "room", kind: .ComboBox, x: 14, y: 9, w: 20, items: ["Single", "Double", "Suite"], index: 1 })
+    let _ = f.add(celltui.Control { name: "vol", kind: .Slider, x: 2, y: 11, w: 36, value: 60, checked: true })
+    let _ = f.add(celltui.Control { name: "news", kind: .CheckBox, x: 2, y: 13, w: 22, text: "Send me news", checked: true })
+    let _ = f.add(celltui.Control { name: "dark", kind: .Switch, x: 26, y: 13, w: 16, text: "Dark" })
+    let _ = f.add(celltui.Control { name: "ship", kind: .RadioGroup, x: 42, y: 1, w: 20, h: 6, text: "Shipping", items: ["Standard", "Express", "Next day"], index: 1 })
+    let _ = f.add(celltui.Control { name: "ok", kind: .Button, x: 42, y: 15, w: 10, text: "Book", flags: celltui.F_DEFAULT })
+    let _ = f.add(celltui.Control { name: "no", kind: .Button, x: 53, y: 15, w: 10, text: "Cancel", flags: celltui.F_CANCEL })
+    f.set_focus("name")
+    f
+}
+
+fn lists() -> celltui.Form {
+    let f = celltui.Form.new("Lists", 64, 18)
+    let _ = f.add(celltui.Control { name: "fruit", kind: .ListBox, x: 0, y: 0, w: 18, h: 9, text: "Fruit", items: ["Apple", "Banana", "Cherry", "Grape", "Mango"], index: 2 })
+    let _ = f.add(celltui.Control { name: "tree", kind: .Tree, x: 0, y: 9, w: 18, h: 9, items: ["src", "  app", "    ui.blood", "  core", "docs", "  index.md"], index: 2 })
+    let _ = f.add(celltui.Control { name: "grid", kind: .DataGrid, x: 19, y: 0, w: 45, h: 18, text: "Stocks",
+        columns: ["Symbol:8", "Name:14", "Price:8", "Change:8"], value: 2, text2: "3",
+        items: ["ACME|Acme Tools|142.10|+1.8", "BOLT|Bolt Energy|38.62|-0.7", "CRUX|Crux Labs|9.84|+4.2",
+                "DUNE|Dune Freight|77.15|+0.3", "EMBR|Ember Foods|23.40|-1.9", "FERN|Fern Health|61.08|+0.9"], index: 1 })
+    f.set_focus("grid")
+    f
+}
+
+fn charts() -> celltui.Form {
+    let f = celltui.Form.new("Charts", 64, 18)
+    let _ = f.add(celltui.Control { name: "g", kind: .Gauge, x: 0, y: 0, w: 31, h: 3, value: 64, text2: "Upload" })
+    let _ = f.add(celltui.Control { name: "lg", kind: .LineGauge, x: 33, y: 0, w: 31, h: 3, value: 35, text2: "Disk" })
+    let _ = f.add(celltui.Control { name: "sp", kind: .Sparkline, x: 0, y: 3, w: 31, h: 5, text: "Requests",
+        values: [3.0, 5.0, 4.0, 8.0, 6.0, 9.0, 7.0, 11.0, 8.0, 12.0, 9.0, 7.0, 10.0, 13.0, 9.0, 11.0, 14.0, 12.0, 15.0, 13.0, 11.0, 16.0, 14.0, 17.0, 15.0, 18.0, 16.0, 19.0] })
+    let _ = f.add(celltui.Control { name: "bc", kind: .BarChart, x: 33, y: 3, w: 31, h: 8, text2: "Visits", value: 3, step: 1, max: 6,
+        items: ["Mon:3", "Tue:5", "Wed:2", "Thu:6", "Fri:4", "Sat:1", "Sun:2"] })
+    let _ = f.add(celltui.Control { name: "ch", kind: .Chart, x: 0, y: 8, w: 31, h: 10, text: "CPU",
+        items: ["CPU: 12 30 22 45 38 60 52 70 64 58", "GPU: 5 10 18 14 26 30 28 40 36 44"] })
+    let _ = f.add(celltui.Control { name: "pie", kind: .PieChart, x: 33, y: 11, w: 31, h: 7, flags: celltui.F_DONUT,
+        items: ["Rent:1200", "Food:450", "Travel:300", "Other:200"] })
+    f
+}
+
+fn layout() -> celltui.Form {
+    let f = celltui.Form.new("Layout", 64, 18)
+    let _ = f.add(celltui.Control { name: "menu", kind: .MenuBar, w: 64, anchors: 7, text: "&File: &New|&Open|-|&Quit; &Edit: &Copy|&Paste; &Help: &About" })
+    let tabs = f.add(celltui.Control { name: "tabs", kind: .Tabs, x: 0, y: 1, w: 40, h: 9, index: 0 })
+    let s1 = f.add(celltui.Control { name: "t1", kind: .TabSheet, parent: tabs, text: "Overview" })
+    let _ = f.add(celltui.Control { name: "t2", kind: .TabSheet, parent: tabs, text: "Activity" })
+    let _ = f.add(celltui.Control { name: "t3", kind: .TabSheet, parent: tabs, text: "Billing" })
+    let _ = f.add(celltui.Control { name: "big", kind: .BigText, parent: s1, x: 1, y: 1, w: 30, h: 3, text: "12" })
+    let _ = f.add(celltui.Control { name: "lbl", kind: .Label, parent: s1, x: 1, y: 5, w: 34, text: "projects in your workspace" })
+    let p = f.add(celltui.Control { name: "panel", kind: .Panel, x: 41, y: 1, w: 23, h: 9, text: "Status", style: "Rounded" })
+    let _ = f.add(celltui.Control { name: "d1", kind: .StatusDot, parent: p, x: 1, y: 1, w: 18, text: "API", style: "Ok" })
+    let _ = f.add(celltui.Control { name: "d2", kind: .StatusDot, parent: p, x: 1, y: 2, w: 18, text: "Queue", style: "Warn" })
+    let _ = f.add(celltui.Control { name: "d3", kind: .StatusDot, parent: p, x: 1, y: 3, w: 18, text: "Mail", style: "Error" })
+    let _ = f.add(celltui.Control { name: "spin", kind: .Spinner, parent: p, x: 1, y: 5, w: 18, text: "Syncing", checked: true })
+    let _ = f.add(celltui.Control { name: "col", kind: .Collapsible, x: 0, y: 10, w: 40, h: 3, text: "Advanced", checked: false })
+    let _ = f.add(celltui.Control { name: "alarm", kind: .AlarmBanner, x: 0, y: 13, w: 64, h: 1, text: "Disk almost full: 2 GB left", style: "Warning" })
+    let _ = f.add(celltui.Control { name: "keys", kind: .KeyHelp, x: 0, y: 15, w: 64, text: "Tab=next, Enter=open, F10=menu, Ctrl+Q=quit" })
+    let _ = f.add(celltui.Control { name: "status", kind: .StatusBar, y: 17, w: 64, anchors: 13, text: "Ready|3 jobs|Ln 1" })
+    f
+}
+
+fn text_views() -> celltui.Form {
+    let f = celltui.Form.new("Text", 64, 18)
+    let _ = f.add(celltui.Control { name: "md", kind: .Markdown, x: 0, y: 0, w: 32, h: 11, text2: "Release notes",
+        text: "# Gallery 0.1\nEvery control with a demo.\n\n## New\n- A sidebar with search\n- **Charts** in braille\n- `celltui` forms\n\n> Runs over SSH too." })
+    let _ = f.add(celltui.Control { name: "mail", kind: .MessageList, x: 33, y: 0, w: 31, h: 11, text: "Inbox", index: 0,
+        items: ["Grace|The compiler works!|09:12|u", "Alan|Lunch on Friday?|Yesterday|", "Linus|Re: patch v3|Mon|s"] })
+    let _ = f.add(celltui.Control { name: "log", kind: .Log, x: 0, y: 11, w: 32, h: 7, text: "Log",
+        items: ["INFO server started on :8080", "INFO 3 workers ready", "WARN slow query (812 ms)", "ERROR mail: connection refused", "INFO retry in 30 s"] })
+    let _ = f.add(celltui.Control { name: "qr", kind: .QrCode, x: 33, y: 11, w: 31, h: 7, text: "https://example.org" })
+    f
+}
+
+fn dates() -> celltui.Form {
+    let f = celltui.Form.new("Dates", 64, 18)
+    let _ = f.add(celltui.Control { name: "cal", kind: .Calendar, x: 0, y: 0, w: 26, h: 10, text: "2026-12-24", checked: true })
+    let _ = f.add(celltui.Control { name: "cv", kind: .Canvas, x: 28, y: 0, w: 36, h: 10, items: ["rect 5 5 40 30 cyan", "circle 70 25 14 yellow", "line 0 0 100 50 red", "label 10 45 canvas white"] })
+    let _ = f.add(celltui.Control { name: "term", kind: .Terminal, x: 0, y: 10, w: 64, h: 8, text: "ls",
+        items: ["$ ls", "Cargo.toml  docs  examples  src  tui", "$ blood test", "122 passed"] })
+    f
+}
+
+fn overlays() -> celltui.Form {
+    let f = layout()
+    let _ = f.add(celltui.Control { name: "ask", kind: .ConfirmDialog, text: "Delete \"Quarterly plan\"? It goes to the bin.", text2: "Delete", items: ["Delete", "Cancel"] })
+    f.show("ask")
+    f
+}
+
+fn palette() -> celltui.Form {
+    let f = lists()
+    let _ = f.add(celltui.Control { name: "pal", kind: .CommandPalette, text: "Commands",
+        items: ["new=New note|Ctrl+N", "open=Open file…|Ctrl+O", "save=Save|Ctrl+S", "find=Find in files|Ctrl+Shift+F", "theme=Toggle the theme|", "quit=Quit|Ctrl+Q"] })
+    f.show("pal")
+    f
+}
+
+fn print(name: str, mut f: celltui.Form, theme: str) needs { std.sys.Stdio } {
+    f.set_theme(theme)
+    let b = batatui.Buffer.new(batatui.rect(0, 0, f.w, f.h))
+    f.render(mut b)
+    std.sys.Stdio.write_out("=== ${name} ${f.w} ${f.h}\n${b.dump()}\n") ?? ()
+}
+
+pub fn main() {
+    provide { std.sys.Host } {
+        print("inputs", mut inputs(), "dark")
+        print("lists", mut lists(), "dark")
+        print("charts", mut charts(), "dark")
+        print("layout", mut layout(), "dark")
+        print("text", mut text_views(), "dark")
+        print("dates", mut dates(), "dark")
+        print("dialog", mut overlays(), "dark")
+        print("palette", mut palette(), "dark")
+        print("inputs-light", mut inputs(), "light")
+    }
+}

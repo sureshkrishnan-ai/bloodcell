@@ -1,0 +1,177 @@
+namespace cell_gallery
+
+// AI Chat: a chat screen with an offline reply simulator. Nothing goes over the network and there is no model:
+// the replies are canned, picked by words in the question, and "stream" in a few characters a tick. Replies can
+// hold Markdown and code blocks; each reply can be copied (the desktop clipboard) or written again.
+
+/// Messages one per entry: "u" (you) or "a" (the assistant), a tab, the text.
+const CHAT_SEP: str = "\u{1e}"
+
+const CHAT_FIRST: str = "u\tWhat can Bloodcell do?\u{1e}a\tBloodcell is a UI toolkit for **Blood**. One app, written once, runs as a Linux window, an Android app and a web page.\n\n- components from buttons to data tables\n- a designer in Bloodwork\n- a terminal version for SSH"
+
+/// Canned replies: words that pick it (comma separated), then the reply.
+const CHAT_REPLIES: [str; 5] = [
+    "button,click,press\tA button is one call:\n\n```blood\nui.primary(\"save\", \"Save\")\n```\n\nThen in `on`, `e.pressed(\"save\")` tells you it was pressed.",
+    "list,table,data\tFor rows of data use `ui.data_table`: columns, rows, and a `TableView` for sorting and checks. Long lists use `ui.virtual_list`, which makes only the rows on the screen.",
+    "theme,dark,light,colour,color\tThemes are plain values:\n\n```blood\nui.use_theme(cell.Theme.dark())\n```\n\n`cell.Theme.system()` follows the desktop's light or dark setting.",
+    "web,browser,wasm\tThe same app builds to WebAssembly. `tools/web/build-web.sh` makes `surface.wasm` and a page that draws it on a canvas.",
+    "hello,hi,hey\tHello! Ask me about buttons, lists, themes or the web build. I am a demo: my answers are written in advance and nothing leaves this page."]
+
+const CHAT_DEFAULT: str = "I am an offline demo, so I only know a few answers. Try asking about **buttons**, **lists**, **themes** or the **web** build."
+
+fn chat_msgs(log: str) -> Vec<str> { if log == "" { Vec.new<str>() } else { log.split(CHAT_SEP) } }
+
+/// The canned reply for a question (`n` picks among equally good ones when it is asked again).
+fn chat_reply(q: str, n: i64) -> str {
+    let ql = q.lower()
+    for r0 in CHAT_REPLIES {
+        let r = r0.clone()
+        let tab = r.find("\t") ?? 0
+        let words = r[0..tab].clone()
+        for w in words.split(",") { if ql.contains(w) { return r[tab + 1..r.len()].clone() } }
+    }
+    if n % 2 == 1 { "Good question. ${CHAT_DEFAULT}" } else { CHAT_DEFAULT.clone() }
+}
+
+fn chat_app(s: Gallery, mut ui: cell.Ui) {
+    let d = ui.theme.dark
+    let msgs = chat_msgs(s.xs.chat_log)
+    ui.col(cell.Layout { gap: 16.0, pad: 24.0 }) { mut ui =>
+        ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+            ui.col(cell.Layout { width: 34.0, height: 34.0, align: "center", justify: "center", cls: "rounded-[17] bg-[${k_sel(d)}]" }) { mut ui =>
+                tinted(mut ui, "cell:robot", 18.0, k_accent(d))
+            }
+            ui.col(cell.Layout { gap: 1.0 }) { mut ui =>
+                ui.text("Helper", 15.0, k_ink(d), true)
+                ui.text("Offline demo · canned answers, no network", 12.0, k_muted(d), false)
+            }
+            ui.spacer()
+            ui.button("chat_new", "New chat")
+        }
+        for i in 0..msgs.len() {
+            let m = msgs[i]
+            let mine = m.starts_with("u\t")
+            let text0 = if m.len() > 2 { m[2..m.len()].clone() } else { "" }
+            let last = i + 1 == msgs.len()
+            // the newest reply streams in
+            let text = if !mine && last && s.xs.chat_shown >= 0 && s.xs.chat_shown.to_u64() < text0.len() { chat_cut(text0, s.xs.chat_shown.to_u64()) } else { text0.clone() }
+            if mine {
+                ui.row(cell.Layout {}) { mut ui =>
+                    ui.spacer()
+                    ui.col(cell.Layout { pad: 12.0, cls: "rounded-[16] bg-[${k_accent(d)}] max-w-[520]" }) { mut ui =>
+                        ui.text(text, 14.5, if d { "#001a3a" } else { "#ffffff" }, false)
+                    }
+                }
+            } else {
+                ui.row(cell.Layout { gap: 10.0, align: "start" }) { mut ui =>
+                    ui.col(cell.Layout { width: 28.0, height: 28.0, align: "center", justify: "center", cls: "rounded-[14] bg-[${k_sel(d)}]" }) { mut ui =>
+                        tinted(mut ui, "cell:robot", 15.0, k_accent(d))
+                    }
+                    ui.col(cell.Layout { gap: 8.0, cls: "flex-1" }) { mut ui =>
+                        ui.col(cell.Layout { pad: 12.0, cls: "rounded-[14] border border-[${k_card_line(d)}] bg-[${k_card(d)}]" }) { mut ui =>
+                            ui.markdown(text, -1.0)
+                        }
+                        let streaming = last && s.xs.chat_shown >= 0
+                        if streaming {
+                            ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+                                ui.spinner()
+                                ui.text("Writing…", 12.5, k_muted(d), false)
+                                ui.button("chat_stop", "Stop")
+                            }
+                        } else {
+                            ui.row(cell.Layout { gap: 6.0, align: "center" }) { mut ui =>
+                                ui.tap_row("chat_copy${i}", cell.Layout { gap: 6.0, align: "center", cls: "px-[10] py-[5] rounded-[8] hover:bg-[${k_hover(d)}]" }) { mut ui =>
+                                    tinted(mut ui, "cell:copy", 14.0, k_muted(d))
+                                    ui.text(if s.xs.chat_copied == i.to_i64() { "Copied" } else { "Copy" }, 12.5, k_muted(d), false)
+                                }
+                                if last {
+                                    ui.tap_row("chat_again", cell.Layout { gap: 6.0, align: "center", cls: "px-[10] py-[5] rounded-[8] hover:bg-[${k_hover(d)}]" }) { mut ui =>
+                                        tinted(mut ui, "cell:refresh", 14.0, k_muted(d))
+                                        ui.text("Regenerate", 12.5, k_muted(d), false)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if msgs.len() == 0 {
+            ui.empty_state("", "cell:message", "Ask anything", "This helper answers from a few canned replies; nothing is sent anywhere.", "")
+        }
+        // suggestions and the composer
+        ui.row(cell.Layout { gap: 8.0 }) { mut ui =>
+            for q in ["How do I make a button?", "Show me a data table", "Dark theme?"] {
+                ui.chip("chat_q:${q}", q, false)
+            }
+        }
+        ui.row(cell.Layout { gap: 8.0, align: "center", pad: 6.0, cls: "rounded-[22] border border-[${k_card_line(d)}] bg-[${k_card(d)}] pl-[14]" }) { mut ui =>
+            let keep = ui.theme.line.clone()
+            ui.theme.line = ""
+            ui.col(cell.Layout { cls: "flex-1" }) { mut ui => ui.text_box("chat_draft", s.xs.chat_draft, "Message the helper (offline demo)") }
+            ui.theme.line = keep
+            ui.tap_col("chat_send", cell.Layout { width: 36.0, height: 36.0, align: "center", justify: "center", cls: "rounded-[18] bg-[${k_accent(d)}]" }) { mut ui =>
+                tinted(mut ui, "cell:send", 17.0, if d { "#001a3a" } else { "#ffffff" })
+            }
+        }
+    }
+}
+
+/// The first `n` bytes of `t`, cut on a character boundary; an open code block is closed so it still shows as one.
+fn chat_cut(t: str, n: u64) -> str {
+    let cut = n
+    while cut > 0 && !t.is_char_boundary(cut) { cut = cut - 1 }
+    let part = t[0..cut].clone()
+    if part.split("```").len() % 2 == 0 { "${part}\n```" } else { part }
+}
+
+fn chat_send(mut s: Gallery, q0: str) {
+    let q = q0.trim()
+    if q == "" { return }
+    let reply = chat_reply(q, s.xs.chat_n)
+    s.xs.chat_n = s.xs.chat_n + 1
+    let log = s.xs.chat_log.clone()
+    if log != "" { log.push(CHAT_SEP) }
+    log.push("u\t${q}${CHAT_SEP}a\t${reply}")
+    s.xs.chat_log = log
+    s.xs.chat_shown = 0
+    s.xs.chat_draft = ""
+    s.xs.chat_copied = -1
+}
+
+fn on_chat(mut s: Gallery, e: cell.Event) {
+    if e.changed("chat_draft") { s.xs.chat_draft = e.text.clone() }
+    if e.pressed("chat_send") { chat_send(mut s, s.xs.chat_draft.clone()) }
+    if e.kind == "press" && e.key.starts_with("chat_q:") { chat_send(mut s, e.key[7..e.key.len()].clone()) }
+    if e.pressed("chat_new") { s.xs.chat_log = ""; s.xs.chat_shown = -1; s.xs.chat_copied = -1 }
+    if e.pressed("chat_stop") { s.xs.chat_shown = -1 }
+    if e.pressed("chat_again") {
+        let msgs = chat_msgs(s.xs.chat_log)
+        if msgs.len() >= 2 {
+            let q = msgs[msgs.len() - 2]
+            let rest = Vec.new<str>()
+            for i in 0..msgs.len() - 2 { rest.push(msgs[i].clone()) }
+            s.xs.chat_log = std.text.join(rest, CHAT_SEP)
+            chat_send(mut s, if q.len() > 2 { q[2..q.len()].clone() } else { "" })
+        }
+    }
+    if e.kind == "press" && e.key.starts_with("chat_copy") {
+        let i = std.num.parse_i64(e.key[9..e.key.len()]) ?? -1
+        let msgs = chat_msgs(s.xs.chat_log)
+        if i >= 0 && i.to_u64() < msgs.len() {
+            s.xs.chat_copied = i
+            s.xs.copies = s.xs.copies + 1
+            s.xs.copy_text = msgs[i.to_u64()][2..msgs[i.to_u64()].len()].clone()
+        }
+    }
+}
+
+/// On each tick the reply shows a few more characters.
+fn tick_chat(mut s: Gallery) {
+    if s.xs.chat_shown < 0 { return }
+    let msgs = chat_msgs(s.xs.chat_log)
+    if msgs.len() == 0 { s.xs.chat_shown = -1; return }
+    let last = msgs[msgs.len() - 1]
+    s.xs.chat_shown = s.xs.chat_shown + 9
+    if s.xs.chat_shown.to_u64() + 2 >= last.len() { s.xs.chat_shown = -1 }
+}

@@ -1,0 +1,204 @@
+namespace cell_gallery
+
+// Block editor: a page of blocks (headings, text, bullets, numbers, to-dos, a quote, code). Press a block to
+// edit it in a field; type "/" at the start of an empty block for the menu of kinds; drag a block's handle up or
+// down to move it; Enter in the field adds a block under it.
+
+/// Blocks one a line: kind, a tab, the text (to-dos: "todo" or "done").
+const BLOCKS_START: str = "h1\tLaunch plan\np\tWhat we ship on Friday, and who does what.\nh2\tBefore Friday\ntodo\tFreeze the API\ndone\tWrite the release notes\ntodo\tRecord the demo video\nh2\tOn the day\nnum\tTag the release\nnum\tPublish the site\nnum\tPost the announcement\nquote\tShip small, ship often.\ncode\tblood build --release"
+
+const BLOCK_KINDS: [str; 9] = ["p", "h1", "h2", "bullet", "num", "todo", "quote", "code", "divider"]
+const BLOCK_NAMES: [str; 9] = ["Text", "Heading 1", "Heading 2", "Bulleted list", "Numbered list", "To-do", "Quote", "Code", "Divider"]
+const BLOCK_ICONS: [str; 9] = ["cell:type", "cell:heading", "cell:heading", "cell:list", "cell:list-num", "cell:square-check", "cell:quote", "cell:code", "cell:lines"]
+
+fn blocks_of(t: str) -> Vec<str> { if t == "" { Vec.new<str>() } else { t.split("\n") } }
+fn bkind(b: str) -> str { field(b, 0) }
+fn btext(b: str) -> str { field(b, 1) }
+
+fn blocks_app(s: Gallery, mut ui: cell.Ui) {
+    let d = ui.theme.dark
+    let bs = blocks_of(s.xs.blk)
+    ui.col(cell.Layout { gap: 2.0, pad: 32.0, cls: "max-w-[760]" }) { mut ui =>
+        ui.row(cell.Layout { gap: 8.0, align: "center", cls: "pb-[12]" }) { mut ui =>
+            ui.text("Press a block to edit it · / for the menu · drag ⋮⋮ to move", 12.5, k_muted(d), false)
+            ui.spacer()
+            ui.button("blk_reset", "Start over")
+        }
+        let num = 0i64
+        for i in 0..bs.len() {
+            let b = bs[i]
+            let k = bkind(b)
+            num = if k == "num" { num + 1 } else { 0 }
+            let editing = s.xs.blk_sel == i.to_i64()
+            let moving = s.xs.blk_drag == i.to_i64()
+            let bg = if editing { "bg-[${k_sel(d)}]" } else if moving { "bg-[${k_hover(d)}]" } else { "hover:bg-[${k_hover(d)}]" }
+            ui.row(cell.Layout { gap: 6.0, align: if k == "h1" || k == "h2" { "center" } else { "start" }, cls: "rounded-[8] px-[4] py-[3] ${bg}" }) { mut ui =>
+                // the handle: drag it up or down
+                ui.pointer_area("blk_grip${i}", "pan", cell.Layout { width: 22.0, height: 26.0, align: "center", justify: "center" }) { mut ui =>
+                    tinted(mut ui, "cell:grip", 14.0, k_faint(d))
+                }
+                ui.col(cell.Layout { cls: "flex-1" }) { mut ui =>
+                    if editing { block_field(s, mut ui, i, b) } else { block_view(mut ui, i, k, btext(b), num, d) }
+                }
+            }
+            if editing && s.xs.blk_menu { block_menu(mut ui, d) }
+        }
+        ui.tap_row("blk_add", cell.Layout { gap: 8.0, align: "center", cls: "px-[30] py-[8] rounded-[8] hover:bg-[${k_hover(d)}]" }) { mut ui =>
+            tinted(mut ui, "cell:plus", 14.0, k_faint(d))
+            ui.text("Add a block", 13.5, k_faint(d), false)
+        }
+    }
+}
+
+/// A block as it reads.
+fn block_view(mut ui: cell.Ui, i: u64, k: str, t: str, num: i64, d: bool) {
+    ui.tap_col("blk_pick${i}", cell.Layout { gap: 0.0, cls: "py-[2]" }) { mut ui =>
+        if k == "h1" { ui.text(t, 28.0, k_ink(d), true) }
+        else if k == "h2" { ui.text(t, 20.0, k_ink(d), true) }
+        else if k == "bullet" || k == "num" {
+            ui.row(cell.Layout { gap: 8.0 }) { mut ui =>
+                ui.text(if k == "num" { "${num}." } else { "•" }, 15.0, k_muted(d), false)
+                ui.text(t, 15.0, k_ink(d), false)
+            }
+        } else if k == "todo" || k == "done" {
+            ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+                ui.check("blk_tick${i}", "", k == "done")
+                ui.text(t, 15.0, if k == "done" { k_faint(d) } else { k_ink(d) }, false)
+                if k == "done" { ui.style("textDecorationLine", "line-through") }
+            }
+        } else if k == "quote" {
+            ui.row(cell.Layout { gap: 10.0 }) { mut ui =>
+                ui.col(cell.Layout { width: 3.0, cls: "rounded-[2] bg-[${k_accent(d)}]" }) { mut ui => ui.spacer() }
+                ui.text(t, 16.0, k_ink2(d), false)
+                ui.style("fontStyle", "italic")
+            }
+        } else if k == "code" {
+            ui.col(cell.Layout { pad: 12.0, cls: "rounded-[8] bg-[${k_panel(d)}] border border-[${k_card_line(d)}]" }) { mut ui =>
+                ui.text(t, 13.0, k_code(d), false)
+                ui.style("fontFamily", "monospace")
+            }
+        } else if k == "divider" {
+            ui.col(cell.Layout { cls: "py-[10]" }) { mut ui => hline(mut ui, k_line(d)) }
+        } else {
+            ui.text(if t == "" { " " } else { t.clone() }, 15.0, k_ink(d), false)
+        }
+    }
+}
+
+/// The block being edited: its kind and a field.
+fn block_field(s: Gallery, mut ui: cell.Ui, i: u64, b: str) {
+    let k = bkind(b)
+    let kn = 0u64
+    for j in 0..9u64 { if BLOCK_KINDS[j] == k || (k == "done" && BLOCK_KINDS[j] == "todo") { kn = j } }
+    ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+        ui.col(cell.Layout { cls: "flex-1" }) { mut ui => ui.text_box("blk_text", btext(b), "Type, or / for the menu") }
+        ui.text(BLOCK_NAMES[kn], 12.0, k_muted(ui.theme.dark), false)
+        ui.button("blk_done", "Done")
+        ui.button("blk_del", "Delete")
+    }
+}
+
+/// The slash menu: the kinds a block can turn into.
+fn block_menu(mut ui: cell.Ui, d: bool) {
+    ui.col(cell.Layout { gap: 1.0, pad: 6.0, width: 260.0, cls: "rounded-[12] border border-[${k_card_line(d)}] bg-[${k_card(d)}] ml-[30]" }) { mut ui =>
+        ui.text("Turn into", 12.0, k_muted(d), false)
+        ui.style("paddingLeft", "8")
+        for j in 0..9u64 {
+            ui.tap_row("blk_kind${j}", cell.Layout { gap: 10.0, align: "center", cls: "px-[8] py-[6] rounded-[8] hover:bg-[${k_hover(d)}]" }) { mut ui =>
+                tinted(mut ui, BLOCK_ICONS[j], 15.0, k_ink2(d))
+                ui.text(BLOCK_NAMES[j], 14.0, k_ink(d), false)
+            }
+        }
+    }
+}
+
+fn blocks_set(mut s: Gallery, bs: Vec<str>) { s.xs.blk = std.text.join(bs, "\n") }
+
+fn on_blocks(mut s: Gallery, e: cell.Event) {
+    let bs = blocks_of(s.xs.blk)
+    let sel = s.xs.blk_sel
+    if e.pressed("blk_reset") { s.xs.blk = BLOCKS_START.clone(); s.xs.blk_sel = -1; s.xs.blk_menu = false; return }
+    if e.kind == "press" && e.key.starts_with("blk_pick") {
+        s.xs.blk_sel = std.num.parse_i64(e.key[8..e.key.len()]) ?? -1
+        s.xs.blk_menu = false
+        return
+    }
+    if e.kind == "press" && e.key.starts_with("blk_tick") {
+        let i = (std.num.parse_i64(e.key[8..e.key.len()]) ?? 0).to_u64()
+        if i < bs.len() {
+            let k = bkind(bs[i])
+            bs[i] = "${if k == "done" { "todo" } else { "done" }}\t${btext(bs[i])}"
+            blocks_set(mut s, bs)
+        }
+        return
+    }
+    if e.pressed("blk_add") {
+        bs.push("p\t")
+        s.xs.blk_sel = (bs.len() - 1).to_i64()
+        blocks_set(mut s, bs)
+        return
+    }
+    if e.pressed("blk_done") { s.xs.blk_sel = -1; s.xs.blk_menu = false; return }
+    if sel >= 0 && sel.to_u64() < bs.len() {
+        let i = sel.to_u64()
+        if e.changed("blk_text") {
+            let t = e.text.clone()
+            if t.ends_with("\n") {
+                // Enter: a new text block under this one
+                bs[i] = "${bkind(bs[i])}\t${t.trim()}"
+                let out = Vec.new<str>()
+                for j in 0..bs.len() { out.push(bs[j].clone()); if j == i { out.push("p\t") } }
+                s.xs.blk_sel = sel + 1
+                s.xs.blk_menu = false
+                blocks_set(mut s, out)
+                return
+            }
+            s.xs.blk_menu = t.starts_with("/")
+            bs[i] = "${bkind(bs[i])}\t${t}"
+            blocks_set(mut s, bs)
+            return
+        }
+        if e.pressed("blk_del") {
+            let out = Vec.new<str>()
+            for j in 0..bs.len() { if j != i { out.push(bs[j].clone()) } }
+            s.xs.blk_sel = -1
+            s.xs.blk_menu = false
+            blocks_set(mut s, out)
+            return
+        }
+        if e.kind == "press" && e.key.starts_with("blk_kind") {
+            let j = (std.num.parse_i64(e.key[8..e.key.len()]) ?? 0).to_u64() % 9
+            let t = btext(bs[i])
+            let rest = if t.starts_with("/") { "" } else { t.clone() }
+            bs[i] = "${BLOCK_KINDS[j]}\t${rest}"
+            s.xs.blk_menu = false
+            blocks_set(mut s, bs)
+            return
+        }
+    }
+    // a drag on a handle: on letting go, the block moves by the rows it was dragged (about 30 points a row)
+    if e.kind == "pointer" && e.key.starts_with("blk_grip") {
+        let i = (std.num.parse_i64(e.key[8..e.key.len()]) ?? 0)
+        let p = cell.Pointer.of(e.text)
+        if p.phase == "down" { s.xs.blk_drag = i }
+        if p.phase == "up" && s.xs.blk_drag == i {
+            s.xs.blk_drag = -1
+            let rows = (p.dy / 30.0).to_i64()
+            let to0 = i + rows
+            let to = if to0 < 0 { 0 } else if to0 >= bs.len().to_i64() { bs.len().to_i64() - 1 } else { to0 }
+            if to != i && i >= 0 && i.to_u64() < bs.len() {
+                let moved = bs[i.to_u64()].clone()
+                let rest = Vec.new<str>()
+                for j in 0..bs.len() { if j != i.to_u64() { rest.push(bs[j].clone()) } }
+                let out = Vec.new<str>()
+                for j in 0..rest.len() {
+                    if j.to_i64() == to { out.push(moved.clone()) }
+                    out.push(rest[j].clone())
+                }
+                if to >= rest.len().to_i64() { out.push(moved.clone()) }
+                s.xs.blk_sel = -1
+                blocks_set(mut s, out)
+            }
+        }
+    }
+}

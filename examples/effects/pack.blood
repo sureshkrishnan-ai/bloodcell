@@ -1,0 +1,158 @@
+namespace effects
+
+// Card pack: a foil pack on a desk mat (the foil is a shader that catches the light where the pointer is,
+// assets/shaders/foil.wgsl). Drag along its top strip to tear it open: the strip follows the finger, and let go it
+// either springs back or, past the middle or flung, flies off with the speed it had. Then the cards are dealt
+// one after another (a timeline each, staggered). Tap a card to take it in the hand: it comes forward and tilts
+// toward the pointer in 3D; tap it again to put it back. Players, clubs and numbers are made up; the card art is
+// drawn here (no photos).
+
+pub struct Player { name: str = "", club: str = "", pos: str = "", season: str = "", rating: i64 = 0, hue: str = "" }
+
+pub struct Pack {
+    torn: bool = false
+    /// packs opened (each one a new deal)
+    opened: u64 = 0
+    strip_to: f32 = 0.0
+    strip_v: f32 = 0.0
+    held: i64 = -1
+}
+
+const PACK_X: f32 = 110.0
+const PACK_Y: f32 = 130.0
+const PACK_W: f32 = 200.0
+const PACK_H: f32 = 290.0
+const STRIP: f32 = 44.0
+
+fn players() -> Vec<Player> {
+    let out = Vec.new<Player>()
+    out.push(Player { name: "Ines Varga", club: "Harbour City", pos: "FW", season: "25/26", rating: 88, hue: "#0a84ff" })
+    out.push(Player { name: "Tomás Lind", club: "North Vale", pos: "MF", season: "25/26", rating: 84, hue: "#30d158" })
+    out.push(Player { name: "Kofi Arden", club: "Riverside", pos: "DF", season: "25/26", rating: 81, hue: "#ff9f0a" })
+    out.push(Player { name: "Mara Sol", club: "Old Quarry", pos: "GK", season: "25/26", rating: 86, hue: "#bf5af2" })
+    out.push(Player { name: "Jun Okafor", club: "Eastgate", pos: "MF", season: "25/26", rating: 79, hue: "#64d2ff" })
+    out
+}
+
+fn initials(n: str) -> str {
+    let parts = n.split(" ")
+    let out = ""
+    for p in parts { if p.len() > 0 { out.push(p[0..1]) } }
+    out
+}
+
+/// One card's face.
+fn card_face(mut ui: cell.Ui, pl: Player, big: bool) {
+    let k = if big { 1.6 } else { 1.0 }
+    ui.row(cell.Layout { justify: "between", align: "center" }) { mut ui =>
+        ui.text("${pl.rating}", 22.0 * k, "#ffffff", true)
+        ui.text(pl.pos, 12.0 * k, "#ffffffcc", true)
+    }
+    ui.col(cell.Layout { align: "center", pad: 6.0 * k }) { mut ui =>
+        ui.col(cell.Layout { width: 54.0 * k, height: 54.0 * k, radius: 27.0 * k, bg: "#ffffff33", align: "center", justify: "center" }) { mut ui =>
+            ui.text(initials(pl.name), 20.0 * k, "#ffffff", true)
+        }
+    }
+    ui.text(pl.name, 13.0 * k, "#ffffff", true)
+    ui.text("${pl.club} · ${pl.season}", 10.0 * k, "#ffffffb3", false)
+}
+
+pub fn pack_view(s: Pack, p: Pal, mut ui: cell.Ui) {
+    let ptr = ui.pointer("strip")
+    let team = players()
+    // the strip: follows the finger while held, then springs back or flies off
+    let pull = if ptr.held && !s.torn { clampf(ptr.dx, 0.0, PACK_W) } else { -1.0 }
+    let sx = if pull >= 0.0 { ui.snap("strip", pull); pull } else { ui.spring_v("strip", s.strip_to, if s.strip_to > 0.0 { cell.Spring.gentle() } else { cell.Spring.bouncy() }, s.strip_v) }
+    ui.col(cell.Layout { grow: true, bg: if p.dark { "#14161a" } else { "#e9ebef" } }) { mut ui =>
+        ui.col(cell.Layout { pad: 20.0, gap: 4.0 }) { mut ui =>
+            ui.text("Card pack", 26.0, p.fg, true)
+            ui.text(if s.torn { "Tap a card to take it in your hand" } else { "Drag along the top strip to tear it open" }, 13.0, p.muted, false)
+        }
+    }
+    // the pack (it sinks away once the cards are out)
+    let sink = ui.spring("pack:sink", if s.torn { 1.0 } else { 0.0 }, cell.Spring.gentle())
+    let pack_y = PACK_Y + sink * 380.0
+    let fparams = Vec.new<f32>()
+    for x in [0.62f32, 0.66, 0.74, STRIP, 0.95, 0.97, 1.0, 0.9] { fparams.push(x) }
+    ui.at(PACK_X, pack_y, PACK_W, PACK_H, cell.Layout {}) { mut ui =>
+        // drawn first: what shows where the host has no shaders (a plain foil gradient)
+        ui.blob(0.0, 0.0, PACK_W, PACK_H, 10.0, "#c3cad6")
+        ui.gradient("#e9edf3", "#9aa3b2", true)
+        ui.shadow(24.0, 10.0, 0.3)
+        ui.at(0.0, 0.0, PACK_W, PACK_H, cell.Layout {}) { mut ui =>
+            ui.shader("foil", "asset:/shaders/foil.wgsl", fparams, false, "#00000000", cell.Layout { width: PACK_W, height: PACK_H, radius: 10.0 })
+        }
+        ui.at(20.0, 120.0, PACK_W - 40.0, 60.0, cell.Layout { align: "center" }) { mut ui =>
+            ui.text("FIVE CARDS", 18.0, "#1c1c1e", true)
+            ui.text("Season 25/26", 11.0, "#1c1c1ecc", false)
+        }
+    }
+    // the strip on top: dragged to the right, it comes away
+    if sx < PACK_W * 1.8 {
+        ui.pointer_area("strip", "pan", cell.Layout { width: PACK_W + 40.0, height: STRIP + 20.0 }) { mut ui =>
+            ui.blob(20.0 + sx, 10.0 - sx * 0.12, PACK_W, STRIP, 6.0, if p.dark { "#8f97a6" } else { "#9aa3b2" })
+            ui.at(20.0 + sx, 10.0 - sx * 0.12, PACK_W, STRIP, cell.Layout { align: "center", justify: "center" }) { mut ui =>
+                ui.text(if sx > 4.0 { "" } else { "⟶  tear here" }, 12.0, "#1c1c1e", true)
+            }
+        }
+        ui.style("position", "absolute")
+        ui.style("left", "${PACK_X - 20.0}")
+        ui.style("top", "${pack_y - 10.0}")
+    }
+    // the cards, dealt one after another into a fan
+    if s.torn {
+        for i in 0..team.len() {
+            let pl = team[i].clone()
+            let held = s.held == i.to_i64()
+            let fx = 14.0 + i.to_f32() * 78.0
+            let fy = 470.0 + std.f32.abs(i.to_f32() - 2.0) * 14.0
+            let deal = ui.play("deal:${i}", cell.Timeline.from(0.0).spring_to(1.0, cell.Spring.bouncy()).delayed(cell.stagger(i, 130.0) + 150.0), s.opened)
+            let tx = if held { 70.0 } else { cell.mix(PACK_X + 45.0, fx, deal) }
+            let ty = if held { 170.0 } else { cell.mix(PACK_Y + 60.0, fy, deal) }
+            let x = ui.spring("card:x:${i}", tx, cell.Spring.smooth())
+            let y = ui.spring("card:y:${i}", ty, cell.Spring.smooth())
+            let grow = ui.spring("card:k:${i}", if held { 1.0 } else { 0.0 }, cell.Spring.smooth())
+            let w = cell.mix(110.0, 280.0, grow)
+            let h = cell.mix(156.0, 396.0, grow)
+            if held { continue }
+            ui.at(x, y, w, h, cell.Layout {}) { mut ui =>
+                ui.tap_col("card:${i}", cell.Layout { width: w, height: h, radius: 12.0, bg: pl.hue.clone(), pad: 10.0, gap: 4.0 }) { mut ui => card_face(mut ui, pl, false) }
+                ui.shadow(14.0, 6.0, 0.25)
+            }
+        }
+        // the card in the hand last, over the others
+        if s.held >= 0 {
+            let i = s.held.to_u64()
+            let pl = team[i % team.len()].clone()
+            let x = ui.spring("card:x:${i}", 70.0, cell.Spring.smooth())
+            let y = ui.spring("card:y:${i}", 170.0, cell.Spring.smooth())
+            let grow = ui.spring("card:k:${i}", 1.0, cell.Spring.smooth())
+            let w = cell.mix(110.0, 280.0, grow)
+            let h = cell.mix(156.0, 396.0, grow)
+            ui.at(x, y, w, h, cell.Layout {}) { mut ui =>
+                ui.tilt("hand", 16.0, cell.Layout { width: w, height: h, radius: 18.0, bg: pl.hue.clone(), pad: 18.0, gap: 8.0 }) { mut ui =>
+                    card_face(mut ui, pl, true)
+                }
+            }
+            ui.at(150.0, 600.0, 120.0, 44.0, cell.Layout {}) { mut ui => ui.button("putback", "Put back") }
+        }
+        ui.at(140.0, 680.0, 140.0, 44.0, cell.Layout {}) { mut ui => ui.button("newpack", "Another pack") }
+    }
+}
+
+pub fn pack_on(mut s: Pack, e: cell.Event) {
+    if e.pointed("strip") && !s.torn {
+        let p = cell.Pointer.of(e.text)
+        if p.phase == "down" { s.strip_to = 0.0; s.strip_v = 0.0 }
+        if p.phase == "up" {
+            let x = clampf(p.dx, 0.0, PACK_W)
+            let off = x > PACK_W * 0.5 || (p.vx > 700.0 && x > 30.0)
+            s.strip_v = p.vx
+            s.strip_to = if off { PACK_W * 2.5 } else { 0.0 }
+            if off { s.torn = true; s.opened = s.opened + 1 }
+        }
+    }
+    for i in 0..5 { if e.pressed("card:${i}") { s.held = i.to_i64() } }
+    if e.pressed("putback") { s.held = -1 }
+    if e.pressed("newpack") { s.torn = false; s.held = -1; s.strip_to = 0.0; s.strip_v = 0.0 }
+}

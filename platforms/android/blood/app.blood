@@ -1,0 +1,79 @@
+namespace cell_android
+
+// The app, in plain Blood: its state, how it looks (a list of views by id) and what a press does.
+// First proof: a counter with a label and two buttons.
+
+pub struct Counter {
+    count: i64 = 0
+}
+
+/// State <-> bytes, so Java can hold it between calls.
+pub fn Counter.save(c: Counter) -> str { "${c.count}" }
+pub fn Counter.load(s: str) -> Counter { Counter { count: std.num.parse_i64(s.trim()) ?? 0 } }
+
+/// The screen as operations, one per line, tab-separated:
+///   v id parent kind      a view: col | row | text | button  (parent 0 = the window)
+///   t id text             its text
+///   s id key value        a style key: bg, color, size, weight, pad, gap, radius, align, height, grow
+pub fn Counter.view(c: Counter) -> str {
+    let o = Ops {}
+    o.view(1, 0, "col")
+    o.style(1, "bg", "#1c1c1e")
+    o.style(1, "pad", "32")
+    o.style(1, "gap", "24")
+    o.style(1, "align", "center")
+    o.view(2, 1, "text")
+    o.text(2, "Bloodcell on Android")
+    o.style(2, "color", "#9aa0a8")
+    o.style(2, "size", "18")
+    o.view(3, 1, "text")
+    o.text(3, "${c.count}")
+    o.style(3, "color", "#ffffff")
+    o.style(3, "size", "96")
+    o.style(3, "weight", "300")
+    o.view(4, 1, "row")
+    o.style(4, "gap", "16")
+    o.view(5, 4, "button")
+    o.text(5, "−")
+    o.style(5, "bg", "#3a3a3c")
+    o.view(6, 4, "button")
+    o.text(6, "+")
+    o.style(6, "bg", "#ff9f0a")
+    for id in [5u64, 6u64] {
+        o.style(id, "color", "#ffffff")
+        o.style(id, "size", "40")
+        o.style(id, "radius", "48")
+        o.style(id, "width", "96")
+        o.style(id, "height", "96")
+    }
+    o.text_out()
+}
+
+/// A press on view `id`.
+pub fn Counter.press(mut c: Counter, id: u64) {
+    if id == 5 { c.count -= 1 }
+    if id == 6 { c.count += 1 }
+}
+
+pub struct Ops { out: str = "" }
+fn Ops.line(mut o: Ops, s: str) { o.out.push(s); o.out.push("\n") }
+pub fn Ops.view(mut o: Ops, id: u64, parent: u64, kind: str) { o.line("v\t${id}\t${parent}\t${kind}") }
+pub fn Ops.text(mut o: Ops, id: u64, text: str) { o.line("t\t${id}\t${text.replace("\t", " ").replace("\n", " ")}") }
+pub fn Ops.style(mut o: Ops, id: u64, key: str, value: str) { o.line("s\t${id}\t${key}\t${value}") }
+pub fn Ops.text_out(o: Ops) -> str { o.out.clone() }
+
+/// One step: `input` is "STATE\nEVENT" (EVENT: "open" or "press ID"); the answer is "STATE\nOPS...".
+pub fn step(input: str) -> str {
+    let nl = input.find("\n") ?? input.len()
+    let state = input[0..nl].clone()
+    let event = if nl < input.len() { input[nl + 1..input.len()].clone() } else { "open" }
+    let c = Counter.load(state)
+    if event.starts_with("press ") { c.press(std.num.parse_u64(event[6..event.len()].trim()) ?? 0) }
+    "${c.save()}\n${c.view()}"
+}
+
+test "a press on + counts up and the screen shows it" {
+    let out = step("41\npress 6")
+    assert out.starts_with("42\n")
+    assert out.contains("t\t3\t42")
+}

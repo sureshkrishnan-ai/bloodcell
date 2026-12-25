@@ -1,0 +1,26 @@
+namespace cell_android
+
+// The JNI entry Java calls: `static native byte[] step(byte[] input)` in dev.bloodcell.Native.
+// Bytes in, bytes out (UTF-8), through Blood's own `jni` package: no C.
+
+@export("Java_dev_bloodcell_Native_step")
+pub fn jni_step(env_raw: u64, cls_raw: u64, input_raw: u64) -> u64 {
+    provide { std.Unsafe } {
+        provide { jni.JniCall } {
+            let env = jni.JniEnv.from_raw(env_raw)
+            let arr = jni.JByteArray.from_raw(input_raw)
+            let answer = try {
+                let n = jni.get_array_length(env, arr)?
+                let buf = Vec.new<u8>()
+                for _ in 0..n.to_u64() { buf.push(0u8) }
+                jni.get_byte_array_region(env, arr, 0, mut buf)?
+                let input = std.text.from_utf8(buf) ?? ""
+                let out = std.bytes.of_str(step(input))
+                let res = jni.new_byte_array(env, out.len().to_i32())?
+                jni.set_byte_array_region(env, res, 0, out)?
+                res.raw()
+            } catch { _ => 0u64 }
+            answer
+        }
+    }
+}

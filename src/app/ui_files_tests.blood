@@ -1,0 +1,53 @@
+namespace cell
+
+// Tests for what the showcase apps added to cell.Ui: files kept and watched (Ui.save / Ui.forget / Ui.watch), rows
+// pressed as one (Ui.tap_row), and arrow keys as shortcuts.
+
+test "save, forget and watch record what the desktop host does with files" {
+    let u = Ui {}
+    u.begin()
+    u.save("/tmp/notes/a.md", "# A")
+    u.save("", "ignored")
+    u.forget("/tmp/notes/old.md")
+    u.watch("procs", "/proc/*/stat")
+    assert (u.saves.lookup("/tmp/notes/a.md") ?? "") == "# A" && u.saves.len() == 1
+    assert u.gone.len() == 1 && u.gone[0] == "/tmp/notes/old.md"
+    assert (u.watches.lookup("procs") ?? "") == "/proc/*/stat"
+    let r = watch_records("1\t1 (init) S\u{1e}42\t42 (sh) R")
+    assert r.len() == 2
+    let (name, text) = r[1].clone()
+    assert name == "42" && text == "42 (sh) R" && watch_records("").len() == 0
+    assert Event { kind: "file", key: "procs" }.file("procs") && Event { kind: "clock", text: "100" }.clock()
+}
+
+test "a tap_row is one pressable box with its children inside" {
+    let u = Ui {}
+    u.begin()
+    u.tap_row("row1", Layout { gap: 4.0 }) { mut u =>
+        u.label("Title")
+        u.caption("Detail")
+    }
+    assert u.event_of_press(2000).pressed("row1")
+    assert u.ops.ops().contains("$$press")
+}
+
+test "arrow keys, Space and Home / End can be shortcuts" {
+    for k in ["up", "alt+down", "left", "mod+right", "space", "home", "end", "pageup", "pagedown", "mod+plus"] {
+        assert key_in(k) is .Some(_)
+    }
+    assert key_in("mod+nothing") is .None
+}
+
+test "a label's text styles and classes go to its text; an icon's colour is its tint" {
+    let u = Ui {}
+    u.begin()
+    u.label("Hi")
+    u.style("color", "#ff0000")
+    u.class("font-bold")
+    u.style("backgroundColor", "#111111")
+    u.icon("cell:sun", 16.0)
+    u.style("color", "#00ff00")
+    let ops = u.ops.ops()
+    assert ops.contains("y\t2001\ts\tcolor\t#ff0000") && ops.contains("y\t2001\ts\tclass\tfont-bold")
+    assert ops.contains("y\t2000\ts\tbackgroundColor\t#111111") && ops.contains("y\t3000\ts\ttintColor\t#00ff00")
+}

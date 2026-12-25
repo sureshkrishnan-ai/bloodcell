@@ -1,0 +1,471 @@
+namespace cell
+
+// Bloodcell for developers: write a screen as code, with rows and columns, the same components the form
+// designer places (src/forms/form.blood) and the same hosts (Linux GPU, Android views).
+//
+//   fn view(s: Counter, mut ui: cell.Ui) {
+//       ui.col(cell.Layout { gap: 12.0, pad: 24.0 }) { mut ui =>
+//           ui.title("${s.count}")
+//           ui.row(cell.Layout { gap: 8.0 }) { mut ui =>
+//               ui.button("minus", "−")
+//               ui.button("plus", "+")
+//           }
+//       }
+//   }
+//   fn on(mut s: Counter, e: cell.Event) {
+//       if e.pressed("plus") { s.count = s.count + 1 }
+//   }
+//   impl cell.App for Counter { fn view(...) { ... } fn on(...) { ... } }
+//   pub fn main() -> u8 {
+//       provide { std.sys.SystemFs } { provide { ui.WindowHost } { cell.run("Counter", 320.0, 240.0, Counter {}) } }
+//   }
+//
+// Every component takes a key (a name you choose); events name it back (Event.pressed("plus")). Values you show
+// come from your state, and your `on` changes the state: the screen is drawn again from it.
+
+/// An app: its state, how it looks, and what each event does.
+pub trait App {
+    fn view(s: Self, mut ui: cell.Ui)
+    fn on(mut s: Self, e: cell.Event)
+}
+
+/// How a row or column lays out its children.
+pub struct Layout {
+    gap: f32 = 0.0
+    pad: f32 = 0.0
+    /// cross axis: "" (stretch), "start", "center", "end"
+    align: str = ""
+    /// main axis: "" (start), "center", "end", "between"
+    justify: str = ""
+    /// fill colour ("" none) and corner radius: a card
+    bg: str = ""
+    radius: f32 = 0.0
+    /// take the space left in the parent
+    grow: bool = false
+    width: f32 = -1.0
+    height: f32 = -1.0
+    /// utility classes ("p-4 gap-2 bg-[#1c1c1e] rounded-lg"), applied after the fields above
+    cls: str = ""
+}
+
+/// The colours components use. Theme.dark() is the default struct; Theme.light() the light one; Theme.system() (desktop
+/// `main`) picks one as the system asks (scheme.blood). Both have a blue accent with text on it at least 4.5:1.
+pub struct Theme {
+    bg: str = "#0a0a0a"
+    fg: str = "#f2f2f2"
+    muted: str = "#a2a2a2"
+    field: str = "#1c1c1e"
+    raised: str = "#2c2c2e"
+    accent: str = "#3b9bff"
+    on_accent: str = "#001a3a"
+    dark: bool = true
+    /// A light look's outline: when set, fields, buttons, drop-downs and menus are white boxes with a 1 pt line of
+    /// this colour (and segmented controls a grey track with the chosen one white); "" keeps the filled look.
+    line: str = ""
+    /// Buttons as pills (fully round ends) instead of 8 pt corners.
+    pill: bool = false
+    /// The height of buttons, fields and drop-downs, and the size of their text.
+    control_h: f32 = 36.0
+    control_font: f32 = 14.0
+    /// "" the plain look; "smooth": glass islands over a soft wallpaper, translucent controls, springy hover and
+    /// press (effects/smooth.blood: Theme.smooth(), ui.use_look("smooth"), or CELL_LOOK=smooth with Theme.system()).
+    look: str = ""
+}
+
+/// The outline of a field or button in a theme with `line` (see Theme.line).
+fn Ui.edge(mut u: Ui, id: u64) {
+    if u.theme.line == "" { return }
+    u.ops.style(id, "borderWidth", "1")
+    u.ops.style(id, "borderColor", u.theme.line)
+}
+
+/// A button's face: the raised colour, or with an outline (Theme.line) the field's white.
+fn Ui.face(u: Ui) -> str { if u.theme.line != "" { u.theme.field.clone() } else { u.theme.raised.clone() } }
+
+fn Ui.corner(u: Ui) -> f32 { if u.theme.pill { u.theme.control_h / 2.0 } else { 8.0 } }
+
+pub fn Theme.dark() -> Theme { Theme {} }
+pub fn Theme.light() -> Theme {
+    Theme { bg: "#f7f7f8", fg: "#1c1c1e", muted: "#6e6e73", field: "#ffffff", raised: "#e8e8ea",
+            accent: "#0066cc", on_accent: "#ffffff", dark: false }
+}
+
+/// What the user did: a press, typed text, or a choice. `key` is the component's key.
+pub struct Event {
+    kind: str = ""
+    key: str = ""
+    text: str = ""
+    index: i64 = -1
+    /// a program's standard error (Event.exec)
+    err: str = ""
+}
+
+pub fn Event.pressed(e: Event, key: str) -> bool { e.kind == "press" && e.key == key }
+pub fn Event.changed(e: Event, key: str) -> bool { e.kind == "change" && e.key == key }
+pub fn Event.chosen(e: Event, key: str) -> bool { e.kind == "choose" && e.key == key }
+/// The timer asked for with Ui.every fired.
+pub fn Event.ticked(e: Event) -> bool { e.kind == "tick" }
+
+/// The screen being written: components go into the current row or column.
+pub struct Ui {
+    ops: FormOps = FormOps {}
+    theme: Theme = Theme {}
+    w: f32 = 400.0
+    h: f32 = 300.0
+    next: u64 = 2
+    parent: u64 = 1
+    /// block id (k * 1000) -> (key, kind) of every component on this screen
+    keys: Map<u64, str> = Map.new<u64, str>()
+    kinds: Map<u64, str> = Map.new<u64, str>()
+    /// a number field's value (for − and +)
+    numbers: Map<u64, f64> = Map.new<u64, f64>()
+    /// drop-downs the user opened (the host keeps it between screens)
+    open: Vec<str> = Vec.new<str>()
+    /// what components remember between screens by key (a calendar's month, a tree's open rows); the host keeps it
+    memo: Map<str, str> = Map.new<str, str>()
+    /// a component's value on this screen (a time field's time, pagination's page), for its presses
+    values: Map<u64, str> = Map.new<u64, str>()
+    /// keyboard shortcuts: combination ("mod+s") -> the name events carry
+    shortcuts: Map<str, str> = Map.new<str, str>()
+    /// a tick every this many milliseconds (0: none)
+    tick_ms: u64 = 0
+    /// the component written last (its block id): Ui.style and Ui.class change it
+    last: u64 = 0
+    /// files the app keeps (Ui.save: path -> text) and files it reads on each tick (Ui.watch: key -> path); the
+    /// desktop host does the file work (ui_more4)
+    saves: Map<str, str> = Map.new<str, str>()
+    watches: Map<str, str> = Map.new<str, str>()
+    /// files the app no longer keeps (Ui.forget): the desktop host deletes them
+    gone: Vec<str> = Vec.new<str>()
+    /// programs the app runs (Ui.exec: key -> arguments split by EXEC_SEP): cell.run_sys runs them (exec.blood)
+    execs: Map<str, str> = Map.new<str, str>()
+    /// text the app puts on the clipboard (Ui.copy_text): the desktop host writes it when `clip_stamp` changes
+    clip: str = ""
+    clip_stamp: i64 = 0
+}
+
+fn Ui.block(mut u: Ui, key: str, kind: str) -> u64 {
+    let k = u.next * 1000
+    u.next = u.next + 1
+    u.keys.insert(k, key.clone())
+    u.kinds.insert(k, kind.clone())
+    u.last = k
+    k
+}
+
+/// Sets one style key (React Native's names: "color", "fontSize", "borderWidth", "margin", ...) on the component
+/// written last; after a col, row, card or scroll, on that container.
+/// On a label (Ui.label, caption, title) the text keys ("color", "fontSize", "fontWeight", ...) go to its text; on an
+/// icon "color" is its tint.
+pub fn Ui.style(mut u: Ui, key: str, value: str) {
+    if u.last == 0 { return }
+    let kind = u.kinds.lookup(u.last) ?? ""
+    if kind == "label" && text_key(key) { u.ops.style(u.last + 1, key, value); return }
+    if kind == "icon" && key == "color" { u.ops.style(u.last, "tintColor", value); return }
+    u.ops.style(u.last, key, value)
+}
+
+/// Style keys that belong to a label's text rather than its box.
+fn text_key(key: str) -> bool {
+    key == "color" || key == "fontSize" || key == "fontWeight" || key == "fontFamily" || key == "fontStyle" || key == "textAlign"
+    || key == "lineHeight" || key == "letterSpacing" || key == "textDecorationLine"
+}
+
+/// Utility classes ("text-lg font-bold text-[#0a84ff]", "hover:bg-[#2c2c2e]") on the component written last, as
+/// Ui.style does.
+/// On a label the classes go to its text ("text-lg font-bold text-[#30d158]").
+pub fn Ui.class(mut u: Ui, cls: str) {
+    if u.last == 0 || cls == "" { return }
+    let kind = u.kinds.lookup(u.last) ?? ""
+    u.ops.style(if kind == "label" { u.last + 1 } else { u.last }, "class", cls)
+}
+
+fn Ui.begin(mut u: Ui) {
+    let _ = u.memo.remove("@anim")        // animated values ask again for frames while they move (effects/ui_motion)
+    if u.theme.look != "" { u.memo.insert("@look", u.theme.look.clone()) }   // kept: views may replace ui.theme
+    u.ops.form(u.w, u.h, u.theme.bg, u.theme.dark)
+    u.ops.style(1, "flexDirection", "column")
+    if (u.memo.lookup("@look") ?? "") == "smooth" { u.ops.prop(1, "$$look", "smooth") }
+}
+
+fn Ui.layout(mut u: Ui, id: u64, l: Layout, dir: str) {
+    u.ops.place(u.parent, id, "view", FLOW, FLOW, l.width, l.height)
+    u.ops.style(id, "flexDirection", dir)
+    if l.gap > 0.0 { u.ops.style(id, "gap", "${l.gap}") }
+    if l.pad > 0.0 { u.ops.style(id, "padding", "${l.pad}") }
+    if l.align != "" { u.ops.style(id, "alignItems", if l.align == "start" { "flex-start" } else if l.align == "end" { "flex-end" } else { l.align }) }
+    if l.justify != "" { u.ops.style(id, "justifyContent", if l.justify == "between" { "space-between" } else if l.justify == "end" { "flex-end" } else { l.justify }) }
+    if l.bg != "" { u.ops.style(id, "backgroundColor", l.bg) }
+    if l.radius > 0.0 { u.ops.style(id, "borderRadius", "${l.radius}") }
+    if l.grow { u.ops.style(id, "flexGrow", "1") }
+    if l.cls != "" { u.ops.style(id, "class", l.cls) }
+}
+
+/// A column: its children one under the other.
+pub fn Ui.col(mut u: Ui, l: Layout, body: |mut Ui| -> ()) {
+    let id = u.block("", "col")
+    u.layout(id, l, "column")
+    let saved = u.parent
+    u.parent = id
+    body(mut u)
+    u.parent = saved
+    u.last = id
+}
+
+/// A row: its children side by side.
+pub fn Ui.row(mut u: Ui, l: Layout, body: |mut Ui| -> ()) {
+    let id = u.block("", "row")
+    u.layout(id, l, "row")
+    let saved = u.parent
+    u.parent = id
+    body(mut u)
+    u.parent = saved
+    u.last = id
+}
+
+/// A card: a raised, rounded column.
+pub fn Ui.card(mut u: Ui, body: |mut Ui| -> ()) {
+    let bg = u.theme.raised.clone()
+    u.col(Layout { gap: 8.0, pad: 14.0, bg, radius: 12.0 }, body)
+}
+
+/// Switches this screen to theme `t` (write it first in your view): the colours components take from now on, the
+/// window's background and the light / dark scheme the host draws its own parts in.
+pub fn Ui.use_theme(mut u: Ui, t: Theme) {
+    u.ops.line(if t.dark { "M\tdark" } else { "M\tlight" })
+    u.ops.style(1, "backgroundColor", t.bg)
+    u.theme = t.clone()
+}
+
+/// A row you can press as one button: its children side by side. Event: pressed(key). Layout.cls can give it a
+/// hover colour ("hover:bg-[#e8ebe9]").
+pub fn Ui.tap_row(mut u: Ui, key: str, l: Layout, body: |mut Ui| -> ()) {
+    let id = u.block(key, "button")
+    u.layout(id, l, "row")
+    u.ops.prop(id, "$$press", "1")
+    let saved = u.parent
+    u.parent = id
+    body(mut u)
+    u.parent = saved
+    u.last = id
+}
+
+/// Text in a size and colour of your own ("" colour: the theme's text colour), bold or not.
+pub fn Ui.text(mut u: Ui, text: str, size: f32, color: str, bold: bool) {
+    let id = u.block("", "label")
+    let c = if color == "" { u.theme.fg.clone() } else { color.clone() }
+    u.ops.label(u.parent, id, FLOW, FLOW, -1.0, -1.0, text, c, size, bold, "left")
+}
+
+/// Space that pushes what follows to the end of the row / column.
+pub fn Ui.spacer(mut u: Ui) {
+    let id = u.block("", "spacer")
+    u.ops.place(u.parent, id, "view", FLOW, FLOW, -1.0, -1.0)
+    u.ops.style(id, "flexGrow", "1")
+}
+
+// ---------------------------------------------------------------------------------------------- Basic
+
+/// Text.
+pub fn Ui.label(mut u: Ui, text: str) {
+    let id = u.block("", "label")
+    u.ops.label(u.parent, id, FLOW, FLOW, -1.0, -1.0, text, u.theme.fg, 14.0, false, "left")
+}
+
+/// Grey secondary text.
+pub fn Ui.caption(mut u: Ui, text: str) {
+    let id = u.block("", "label")
+    u.ops.label(u.parent, id, FLOW, FLOW, -1.0, -1.0, text, u.theme.muted, 12.0, false, "left")
+}
+
+/// Large text (a heading or a value to read at a glance).
+pub fn Ui.title(mut u: Ui, text: str) {
+    let id = u.block("", "label")
+    u.ops.label(u.parent, id, FLOW, FLOW, -1.0, -1.0, text, u.theme.fg, 22.0, true, "left")
+}
+
+/// A push button. Event: pressed(key).
+pub fn Ui.button(mut u: Ui, key: str, caption: str) {
+    let id = u.block(key, "button")
+    u.ops.button(u.parent, id, FLOW, FLOW, -1.0, u.theme.control_h, caption, u.face(), u.theme.fg, u.theme.control_font, false, u.corner())
+    u.ops.style(id, "paddingLeft", "16")
+    u.ops.style(id, "paddingRight", "16")
+    u.edge(id)
+}
+
+/// The main button of a screen, in the accent colour. Event: pressed(key).
+pub fn Ui.primary(mut u: Ui, key: str, caption: str) {
+    let id = u.block(key, "button")
+    u.ops.button(u.parent, id, FLOW, FLOW, -1.0, u.theme.control_h, caption, u.theme.accent, u.theme.on_accent, u.theme.control_font, true, u.corner())
+    u.ops.style(id, "paddingLeft", "16")
+    u.ops.style(id, "paddingRight", "16")
+}
+
+/// A thin line.
+pub fn Ui.divider(mut u: Ui) {
+    let id = u.block("", "divider")
+    u.ops.divider(u.parent, id, FLOW, FLOW, -1.0, 1.0, u.theme.raised)
+}
+
+/// A small pill with a count or a word.
+pub fn Ui.badge(mut u: Ui, text: str) {
+    let id = u.block("", "badge")
+    u.ops.badge(u.parent, id, FLOW, FLOW, -1.0, 20.0, text, u.theme.accent, u.theme.on_accent)
+    u.ops.style(id, "paddingLeft", "8")
+    u.ops.style(id, "paddingRight", "8")
+    u.ops.style(id, "minWidth", "20")
+}
+
+// ---------------------------------------------------------------------------------------------- Inputs
+
+/// A one-line text field showing `value`. Event: changed(key), with the text in Event.text.
+pub fn Ui.text_box(mut u: Ui, key: str, value: str, placeholder: str) {
+    let id = u.block(key, "text")
+    u.ops.input(u.parent, id, FLOW, FLOW, -1.0, u.theme.control_h, value, placeholder, u.theme.field, u.theme.fg, 14.0)
+    u.edge(id)
+}
+
+/// A number with − and +, stepping by `step`. Event: changed(key), the new number in Event.text.
+pub fn Ui.number(mut u: Ui, key: str, value: f64, step: f64) {
+    let id = u.block(key, "number:${step}")
+    let i = value.to_i64()
+    let shown = if i.to_f64() == value { "${i}" } else { "${value}" }
+    u.ops.number_input(u.parent, id, FLOW, FLOW, -1.0, 36.0, shown, u.theme.field, u.theme.fg, 14.0)
+    u.edge(id)
+    u.numbers.insert(id, value)
+}
+
+/// A check box. Event: pressed(key) (flip your bool).
+pub fn Ui.check(mut u: Ui, key: str, caption: str, on: bool) {
+    let id = u.block(key, "button")
+    u.ops.check(u.parent, id, FLOW, FLOW, -1.0, 28.0, caption, on, false, u.theme.accent, u.theme.fg, 14.0)
+}
+
+/// A switch. Event: pressed(key) (flip your bool).
+pub fn Ui.switch(mut u: Ui, key: str, caption: str, on: bool) {
+    let id = u.block(key, "button")
+    u.ops.check(u.parent, id, FLOW, FLOW, -1.0, 32.0, caption, on, true, u.theme.accent, u.theme.fg, 14.0)
+}
+
+/// A radio button. Event: pressed(key) (choose it; your state keeps which of a group is on).
+pub fn Ui.radio(mut u: Ui, key: str, caption: str, on: bool) {
+    let id = u.block(key, "button")
+    u.ops.radio(u.parent, id, FLOW, FLOW, -1.0, 28.0, caption, on, u.theme.accent, u.theme.fg, 14.0)
+}
+
+/// Tabs (items one a line). Event: chosen(key), the index in Event.index.
+pub fn Ui.tabs(mut u: Ui, key: str, items: str, selected: i64) {
+    let id = u.block(key, "choice")
+    u.ops.tabs(u.parent, id, FLOW, FLOW, -1.0, 38.0, items, selected, u.theme.accent, u.theme.fg, u.theme.muted, u.theme.raised, 14.0)
+}
+
+/// A list box (items one a line) of `height` points; rows scroll. Event: chosen(key), the index in Event.index.
+pub fn Ui.list(mut u: Ui, key: str, items: str, selected: i64, height: f32) {
+    let id = u.block(key, "list")
+    u.ops.list(u.parent, id, FLOW, FLOW, -1.0, height, items, selected, u.theme.field, u.theme.accent, u.theme.fg, 14.0)
+}
+
+/// A toggle button: stays down while `on`. Event: pressed(key) (flip your bool).
+pub fn Ui.toggle(mut u: Ui, key: str, caption: str, on: bool) {
+    let id = u.block(key, "button")
+    u.ops.toggle(u.parent, id, FLOW, FLOW, -1.0, u.theme.control_h, caption, on, u.face(), u.theme.accent, u.theme.fg, u.theme.on_accent, u.theme.control_font, u.corner())
+    if !on { u.edge(id) }
+    u.ops.style(id, "paddingLeft", "16")
+    u.ops.style(id, "paddingRight", "16")
+}
+
+/// One choice of a few, side by side (items one a line). Event: chosen(key), the index in Event.index.
+pub fn Ui.segmented(mut u: Ui, key: str, items: str, selected: i64) {
+    let id = u.block(key, "choice")
+    if u.theme.line != "" {
+        // a grey track, the chosen one a white raised pill
+        u.ops.segmented(u.parent, id, FLOW, FLOW, -1.0, 32.0, items, selected, u.theme.raised, u.theme.field, u.theme.fg, 13.0)
+        if selected >= 0 { u.ops.style(id + 10 + selected.to_u64() * 10, "boxShadow", "0 1px 2px rgba(0,0,0,0.14)") }
+    } else {
+        u.ops.segmented(u.parent, id, FLOW, FLOW, -1.0, 32.0, items, selected, u.theme.field, u.theme.raised, u.theme.fg, 14.0)
+    }
+}
+
+/// A drop-down list (items one a line). Event: chosen(key), the index in Event.index.
+pub fn Ui.select(mut u: Ui, key: str, items: str, selected: i64) {
+    let id = u.block(key, "select")
+    let open = has(u.open, key)
+    u.ops.select(u.parent, id, FLOW, FLOW, -1.0, u.theme.control_h, items, selected, open, u.theme.field, u.theme.fg, 14.0)
+    // the theme's colours for the border and the chosen item (later styles win)
+    u.ops.style(id, "borderColor", if u.theme.line != "" { u.theme.line.clone() } else { u.theme.raised.clone() })
+    if open {
+        u.ops.style(id + 5, "borderColor", if u.theme.line != "" { u.theme.line.clone() } else { u.theme.raised.clone() })
+        if selected >= 0 { u.ops.style(id + 10 + selected.to_u64() * 10, "backgroundColor", u.theme.accent) }
+    }
+}
+
+/// A slider from `lo` to `hi`. Event: changed(key), the value in Event.text.
+pub fn Ui.slider(mut u: Ui, key: str, value: f32, lo: f32, hi: f32) {
+    let id = u.block(key, "text")
+    u.ops.slider(u.parent, id, FLOW, FLOW, -1.0, 28.0, value, lo, hi, u.theme.accent)
+}
+
+// ---------------------------------------------------------------------------------------------- Feedback
+
+/// A bar filled `value` (0..1).
+pub fn Ui.progress(mut u: Ui, value: f32) {
+    let id = u.block("", "progress")
+    u.ops.progress(u.parent, id, FLOW, FLOW, -1.0, 6.0, value, u.theme.accent, u.theme.raised)
+}
+
+// ---------------------------------------------------------------------------------------------- events
+
+/// What a press on element `id` means on this screen (a component's part ids lie in its block).
+pub fn Ui.event_of_press(mut u: Ui, id: u64) -> Event {
+    let k = id / 1000 * 1000
+    u.press_closes(k)                     // a sidebar drawer closes when something in it is pressed (ui_more3)
+    let part = id % 1000
+    let key = u.keys.lookup(k) ?? ""
+    let kind = u.kinds.lookup(k) ?? ""
+    if kind == "choice" && part >= 10 { return Event { kind: "choose", key, index: ((part - 10) / 10).to_i64() } }
+    if kind == "list" && part >= 10 { return Event { kind: "choose", key, index: ((part - 10) / 4).to_i64() } }
+    if kind == "select" {
+        let was_open = has(u.open, key)
+        u.open = without(u.open, key)
+        if part >= 10 { return Event { kind: "choose", key, index: ((part - 10) / 10).to_i64() } }
+        if !was_open { u.open.push(key.clone()) }
+        return Event {}
+    }
+    if kind.starts_with("number:") && (part == 1 || part == 3) {
+        let step = std.num.parse_f64(kind[7..kind.len()]) ?? 1.0
+        let now = u.numbers.lookup(k) ?? 0.0
+        let next = if part == 1 { now - step } else { now + step }
+        return Event { kind: "change", key, text: "${next}" }
+    }
+    // a menu button opens on a press on the button itself (part 0) as well as on its caption or arrow
+    if kind != "" && (part != 0 || kind == "menu") {
+        let more = u.event_of_part(k, part, key, kind)
+        if more.kind != "" || kind != "button" { return more }
+    }
+    if key == "" { return Event { kind: "part", index: id.to_i64() } }
+    Event { kind: "press", key }
+}
+
+/// What typed text in element `id` means on this screen.
+pub fn Ui.event_of_edit(mut u: Ui, id: u64, move text: str) -> Event {
+    if id == 0 && text == "@frame" { return Event { kind: "frame", index: u.now_ms().to_i64() } }   // effects/ui_motion
+    let k = id / 1000 * 1000
+    let key = u.keys.lookup(k) ?? ""
+    if key == "" { return Event { kind: "edit", index: id.to_i64(), text } }
+    let kind = u.kinds.lookup(k) ?? ""
+    if fx_kind(kind) { return u.event_of_fx(k, key, kind, move text) }
+    if edit3_kind(kind) { return u.event_of_edit3(k, id % 1000, key, kind, move text) }
+    if edit4_kind(kind) { return u.event_of_edit4(k, id % 1000, key, kind, move text) }
+    Event { kind: "change", key, text }
+}
+
+fn has(v: Vec<str>, s: str) -> bool {
+    for x in v { if x == s { return true } }
+    false
+}
+
+fn without(v: Vec<str>, s: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    for x in v { if x != s { out.push(x.clone()) } }
+    out
+}

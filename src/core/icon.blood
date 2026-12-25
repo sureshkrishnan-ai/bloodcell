@@ -1,0 +1,212 @@
+namespace cell
+
+// SVG icons parsed into path commands (pure Blood, pkg/svg); hosts draw them (GPU: hosts/gpu/icons.blood).
+
+// Icons: small stroked SVGs (`<path d>`, `<circle>`, `<rect>`, `<line>`, `<polyline>`, ...) in a 24 x 24 box.
+// Each is read once into path commands with Blood's `svg` package and drawn as vector strokes on a ui canvas,
+// scaled to the image's size and tinted with its `tintColor`, so icons stay sharp on the GPU at any size.
+
+pub struct Icon {
+    cmds: Vec<svg.PathCmd> = []
+    view_w: f32 = 24.0
+    view_h: f32 = 24.0
+    stroke: f32 = 2.0
+}
+
+/// The value of attribute `name` in the tag text `tag` ("" when absent).
+fn attr(tag: str, name: str) -> str {
+    let key = " ${name}=\""
+    let at = tag.find(key) ?? tag.len()
+    if at >= tag.len() { return "" }
+    let rest = tag[at + key.len()..tag.len()].clone()
+    let end = rest.find("\"") ?? rest.len()
+    rest[0..end].clone()
+}
+
+fn f64_of(s: str, none: f64) -> f64 { std.num.parse_f64(s.trim()) ?? none }
+
+/// Path commands of one SVG element (into `tmp`, then appended to `icon`).
+fn add_element(mut icon: Icon, name: str, tag: str) {
+    let tmp = svg.path_buf_new(32)
+    if name == "path" {
+        let d = std.bytes.of_str(attr(tag, "d"))
+        svg.parse_path_d(d, svg.Span { start: 0, end: d.len() }, mut tmp)
+    } else if name == "circle" {
+        let r = f64_of(attr(tag, "r"), 0.0)
+        svg.build_ellipse_path(mut tmp, f64_of(attr(tag, "cx"), 0.0), f64_of(attr(tag, "cy"), 0.0), r, r)
+    } else if name == "ellipse" {
+        svg.build_ellipse_path(mut tmp, f64_of(attr(tag, "cx"), 0.0), f64_of(attr(tag, "cy"), 0.0),
+            f64_of(attr(tag, "rx"), 0.0), f64_of(attr(tag, "ry"), 0.0))
+    } else if name == "rect" {
+        let rx = f64_of(attr(tag, "rx"), 0.0)
+        svg.build_rect_path(mut tmp, f64_of(attr(tag, "x"), 0.0), f64_of(attr(tag, "y"), 0.0),
+            f64_of(attr(tag, "width"), 0.0), f64_of(attr(tag, "height"), 0.0), rx, f64_of(attr(tag, "ry"), rx))
+    } else if name == "line" {
+        tmp.move_to(f64_of(attr(tag, "x1"), 0.0), f64_of(attr(tag, "y1"), 0.0))
+        tmp.line_to(f64_of(attr(tag, "x2"), 0.0), f64_of(attr(tag, "y2"), 0.0))
+    } else if name == "polyline" || name == "polygon" {
+        let pts = std.bytes.of_str(attr(tag, "points"))
+        svg.build_points_path(pts, svg.Span { start: 0, end: pts.len() }, name == "polygon", mut tmp)
+    }
+    for c in tmp.cmds { icon.cmds.push(c) }
+}
+
+/// An icon from its SVG text.
+pub fn parse_icon(text: str) -> Icon {
+    let icon = Icon {}
+    let at = 0u64
+    while at < text.len() {
+        let rest = text[at..text.len()].clone()
+        let open = rest.find("<") ?? rest.len()
+        if open >= rest.len() { break }
+        let after = rest[open..rest.len()].clone()
+        let close = after.find(">") ?? after.len()
+        let tag = after[0..close].clone()
+        let space = tag.find(" ") ?? tag.len()
+        let name = tag[1..space].clone()
+        if name == "svg" {
+            let vb = attr(tag, "viewBox").replace(",", " ")
+            let nums = Vec.new<f32>()
+            for p in vb.split(" ") { if p != "" { nums.push(f64_of(p, 0.0).to_f32()) } }
+            if nums.len() == 4 { icon.view_w = nums[2]; icon.view_h = nums[3] }
+            let sw = attr(tag, "stroke-width")
+            if sw != "" { icon.stroke = f64_of(sw, 2.0).to_f32() }
+        } else {
+            add_element(mut icon, name, tag)
+        }
+        at = at + open + close + 1
+    }
+    icon
+}
+
+
+/// Bloodcell's built-in icons (src "cell:<name>"): 24 x 24 outline paths, drawn the same on every host.
+pub fn builtin_icon(src: str) -> str {
+    let path = if src == "cell:chevron-down" { "M6 9l6 6 6-6" }
+        else if src == "cell:chevron-up" { "M6 15l6-6 6 6" }
+        else if src == "cell:chevron-right" { "M9 6l6 6-6 6" }
+        else if src == "cell:chevron-left" { "M15 6l-6 6 6 6" }
+        else if src == "cell:check" { "M5 12l5 5 9-10" }
+        else if src == "cell:close" { "M6 6l12 12M18 6L6 18" }
+        else if src == "cell:search" { "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M16 16l4 4" }
+        else if src == "cell:plus" { "M12 5v14M5 12h14" }
+        else if src == "cell:minus" { "M5 12h14" }
+        else if src == "cell:star" { "M12 3L14.8 8.7L21 9.6L16.5 14L17.6 20.2L12 17.3L6.4 20.2L7.5 14L3 9.6L9.2 8.7Z" }
+        else if src == "cell:calendar" { "M4 6H20V20H4ZM4 10H20M8 3V7M16 3V7" }
+        else if src == "cell:clock" { "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 7v5l3 3" }
+        else if src == "cell:menu" { "M4 6h16M4 12h16M4 18h16" }
+        else if src == "cell:more" { "M5 12h2M11 12h2M17 12h2" }
+        else if src == "cell:info" { "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v6M12 7v1" }
+        else if src == "cell:alert" { "M12 3L22 20H2ZM12 10v4M12 17v1" }
+        else if src == "cell:user" { "M12 4a4 4 0 1 0 0 8a4 4 0 1 0 0-8M4 21L7 15H17L20 21" }
+        else if src == "cell:folder" { "M3 6H10L12 8H21V19H3Z" }
+        else if src == "cell:file" { "M6 3H14L19 8V21H6ZM14 3V8H19" }
+        else if src == "cell:maximize" { "M5 5H19V19H5V5" }
+        else if src == "cell:grid" { "M4 4H10V10H4ZM14 4H20V10H14ZM4 14H10V20H4ZM14 14H20V20H14Z" }
+        else if src == "cell:type" { "M5 7V5h14v2M12 5v14M9 19h6" }
+        else if src == "cell:image" { "M4 5h16v14H4ZM4 16l5-5 4 4 2-2 5 5M15.5 8a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3" }
+        else if src == "cell:scroll" { "M7 3h10v18H7ZM12 7v7M9.5 11.5L12 14l2.5-2.5" }
+        else if src == "cell:list" { "M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1" }
+        else if src == "cell:pen" { "M4 20l1-4L16 5l3 3L8 19ZM14 7l3 3" }
+        else if src == "cell:sparkle" { "M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2Z" }
+        else if src == "cell:globe" { "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M3.5 9h17M3.5 15h17M12 3c-3 3-3 15 0 18M12 3c3 3 3 15 0 18" }
+        else if src == "cell:play" { "M4 5h16v14H4ZM10 9v6l5-3Z" }
+        else if src == "cell:move" { "M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3" }
+        else if src == "cell:button" { "M3 8h18v8H3ZM8 12h8" }
+        else if src == "cell:link" { "M10 14l4-4M8 11l-2 2a3 3 0 0 0 4.2 4.2l2-2M16 13l2-2a3 3 0 0 0-4.2-4.2l-2 2" }
+        else if src == "cell:toggle" { "M7 7h10a5 5 0 0 1 0 10H7a5 5 0 0 1 0-10M16 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5" }
+        else if src == "cell:sliders" { "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4" }
+        else if src == "cell:chart" { "M4 4v16h16M8 15l3-4 3 2 5-6" }
+        else if src == "cell:bars" { "M6 20v-7M12 20V5M18 20v-10M4 20h16" }
+        else if src == "cell:message" { "M4 5h16v11H9l-5 4Z" }
+        else if src == "cell:bell" { "M6 16v-5a6 6 0 0 1 12 0v5l2 2H4ZM10 21h4" }
+        else if src == "cell:layers" { "M12 3l9 5-9 5-9-5ZM3 13l9 5 9-5" }
+        else if src == "cell:columns" { "M4 4h16v16H4ZM12 4v16" }
+        else if src == "cell:sidebar" { "M4 4h16v16H4ZM9 4v16" }
+        else if src == "cell:terminal" { "M4 4h16v16H4ZM8 9l3 3-3 3M13 15h3" }
+        else if src == "cell:code" { "M9 7l-5 5 5 5M15 7l5 5-5 5" }
+        else if src == "cell:table" { "M4 5h16v14H4ZM4 10h16M4 15h16M10 5v14" }
+        else if src == "cell:palette" { "M12 3a9 9 0 1 0 0 18c1.5 0 2-1 2-2s-1-2 0-3h3a4 4 0 0 0 4-4c0-5-4-9-9-9M8 8.3a.7.7 0 1 0 0 1.4a.7.7 0 1 0 0-1.4M12 6.3a.7.7 0 1 0 0 1.4a.7.7 0 1 0 0-1.4M16 8.3a.7.7 0 1 0 0 1.4a.7.7 0 1 0 0-1.4M7.5 12.3a.7.7 0 1 0 0 1.4a.7.7 0 1 0 0-1.4" }
+        else if src == "cell:smile" { "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M8 14c1.5 2 6.5 2 8 0M9 8.8a.7.7 0 1 0 0 1.4a.7.7 0 1 0 0-1.4M15 8.8a.7.7 0 1 0 0 1.4a.7.7 0 1 0 0-1.4" }
+        else if src == "cell:keyboard" { "M3 6h18v12H3ZM7 9.3a.7.7 0 1 0 0 1.4a.7.7 0 1 0 0-1.4M11 9.3a.7.7 0 1 0 0 1.4a.7.7 0 1 0 0-1.4M15 9.3a.7.7 0 1 0 0 1.4a.7.7 0 1 0 0-1.4M8 14h8" }
+        else if src == "cell:lock" { "M6 11h12v9H6ZM8 11V8a4 4 0 0 1 8 0v3" }
+        else if src == "cell:hash" { "M5 9h14M5 15h14M10 4L8 20M16 4l-2 16" }
+        else if src == "cell:radio" { "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 10a2 2 0 1 0 0 4a2 2 0 1 0 0-4" }
+        else if src == "cell:checkbox" { "M4 4h16v16H4ZM8 12l3 3 5-6" }
+        else if src == "cell:tag" { "M3 12V3h9l9 9-9 9ZM7.5 6.8a.7.7 0 1 0 0 1.4a.7.7 0 1 0 0-1.4" }
+        else if src == "cell:window" { "M4 5h16v14H4ZM4 9h16" }
+        else if src == "cell:pointer" { "M5 3l14 7-6 2-2 6Z" }
+        else if src == "cell:home" { "M4 11l8-7 8 7v9H4Z" }
+        else if src == "cell:gear" { "M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" }
+        else if src == "cell:loader" { "M12 3a9 9 0 1 0 9 9" }
+        else if src == "cell:arrow-left" { "M19 12H5M11 6l-6 6 6 6" }
+        else if src == "cell:arrow-right" { "M5 12h14M13 6l6 6-6 6" }
+        else if src == "cell:arrow-up" { "M12 19V5M6 11l6-6 6 6" }
+        else if src == "cell:external" { "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" }
+        else if src == "cell:heart" { "M12 20l-7-7a4.5 4.5 0 0 1 7-5.5a4.5 4.5 0 0 1 7 5.5Z" }
+        else if src == "cell:trash" { "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" }
+        else if src == "cell:copy" { "M8 8h12v12H8ZM4 16V4h12" }
+        else if src == "cell:monitor" { "M3 5h18v11H3ZM8 20h8M12 16v4" }
+        else if src == "cell:refresh" { "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" }
+        else if src == "cell:send" { "M4 12l16-8-6 16-3-7ZM11 13l9-9" }
+        else if src == "cell:grip" { "M9 5v2M15 5v2M9 11v2M15 11v2M9 17v2M15 17v2" }
+        else if src == "cell:square" { "M5 5h14v14H5Z" }
+        else if src == "cell:square-check" { "M5 5h14v14H5ZM8.5 12l2.5 2.5 4.5-5" }
+        else if src == "cell:quote" { "M5 17c3 0 4-2 4-5V7H5v5h4M15 17c3 0 4-2 4-5V7h-4v5h4" }
+        else if src == "cell:arrow-down" { "M12 5v14M6 13l6 6 6-6" }
+        else if src == "cell:heading" { "M6 5v14M18 5v14M6 12h12" }
+        else if src == "cell:list-num" { "M10 6h10M10 12h10M10 18h10M4 5h2v4M4 13h2.5L4 17h3" }
+        else if src == "cell:robot" { "M6 9h12v10H6ZM12 9V5M9 12v2M15 12v2M9 16h6M3 13v3M21 13v3" }
+        else if src == "cell:download" { "M12 4v12M7 11l5 5 5-5M4 20h16" }
+        else if src == "cell:upload" { "M12 20V8M7 13l5-5 5 5M4 4h16" }
+        else if src == "cell:share" { "M12 3v12M8 7l4-4 4 4M5 11v9h14v-9" }
+        else if src == "cell:panel" { "M4 4h16v16H4ZM4 14h16" }
+        else if src == "cell:command" { "M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3Z" }
+        else if src == "cell:flag" { "M5 21V4M5 4h12l-2 4 2 4H5" }
+        else if src == "cell:moon" { "M20 14A8 8 0 1 1 10 4a6 6 0 0 0 10 10Z" }
+        else if src == "cell:sun" { "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5" }
+        else if src == "cell:drop" { "M12 3c4 5 6 8 6 11a6 6 0 0 1-12 0c0-3 2-6 6-11Z" }
+        else if src == "cell:book" { "M3 5h6a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H3ZM21 5h-6a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h7Z" }
+        else if src == "cell:tree" { "M6 3v14h5M6 8h5M14 6h6v4h-6ZM14 15h6v4h-6Z" }
+        else if src == "cell:bold" { "M7 4h7a4 4 0 0 1 0 8H7ZM7 12h8a4 4 0 0 1 0 8H7Z" }
+        else if src == "cell:lines" { "M4 6h16M4 12h12M4 18h8" }
+        else if src == "cell:inbox" { "M3 13h5l1 3h6l1-3h5M6 5h12l3 8v6H3v-6Z" }
+        else if src == "cell:crumbs" { "M3 8l4 4-4 4M10 8l4 4-4 4M17 8l4 4-4 4" }
+        else if src == "cell:users" { "M9 4a4 4 0 1 0 0 8a4 4 0 1 0 0-8M2 21l3-6h8l3 6M16 4a4 4 0 0 1 0 8M18 15l3 6" }
+        else if src == "cell:pages" { "M4 4h7v16H4ZM13 4h7v16h-7Z" }
+        else if src == "cell:carousel" { "M7 5h10v14H7ZM3 7v10M21 7v10" }
+        else if src == "cell:rows" { "M4 4h16v4H4ZM4 10h16v4H4ZM4 16h16v4H4Z" }
+        else if src == "cell:chevrons" { "M7 9l5-5 5 5M7 15l5 5 5-5" }
+        else if src == "cell:tabs" { "M3 9h18v11H3ZM3 9V4h7v5" }
+        else if src == "cell:progress" { "M3 9h18v6H3ZM3 12h10" }
+        else if src == "cell:segmented" { "M3 7h18v10H3ZM9 7v10M15 7v10" }
+        else if src == "cell:input" { "M3 7h18v10H3ZM7 10v4" }
+        else if src == "cell:select" { "M3 7h18v10H3ZM13 11l2 2 2-2" }
+        else if src == "cell:popover" { "M4 4h16v11h-6l-2 3-2-3H4Z" }
+        else if src == "cell:otp" { "M3 8h4v8H3ZM10 8h4v8h-4ZM17 8h4v8h-4Z" }
+        else if src == "cell:cloud" { "M7 18a4 4 0 0 1-.5-8a5.5 5.5 0 0 1 10.6-1.5A4.5 4.5 0 0 1 17 18Z" }
+        else if src == "cell:rain" { "M7 14a4 4 0 0 1-.5-8a5.5 5.5 0 0 1 10.6-1.5A4.5 4.5 0 0 1 17 14ZM8 17l-1 3M12 17l-1 3M16 17l-1 3" }
+        else if src == "cell:snow" { "M7 14a4 4 0 0 1-.5-8a5.5 5.5 0 0 1 10.6-1.5A4.5 4.5 0 0 1 17 14ZM8 18h.01M12 18h.01M16 18h.01M10 21h.01M14 21h.01" }
+        else if src == "cell:storm" { "M7 14a4 4 0 0 1-.5-8a5.5 5.5 0 0 1 10.6-1.5A4.5 4.5 0 0 1 17 14ZM12 14l-2 4h4l-2 4" }
+        else if src == "cell:wind" { "M3 8h10a3 3 0 1 0-3-3M3 12h15a3 3 0 1 1-3 3M3 16h7" }
+        else if src == "cell:cpu" { "M7 7h10v10H7ZM10 10h4v4h-4ZM9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4" }
+        else if src == "cell:disk" { "M3 13l3-8h12l3 8v6H3ZM3 13h18M17 16h.01" }
+        else if src == "cell:network" { "M12 3v6M6 15v-3h12v3M4 15h4v5H4ZM16 15h4v5h-4ZM10 3h4v6h-4Z" }
+        else if src == "cell:activity" { "M3 12h4l3-8 4 16 3-8h4" }
+        else if src == "cell:trend-up" { "M3 17l6-6 4 4 8-8M15 7h6v6" }
+        else if src == "cell:trend-down" { "M3 7l6 6 4-4 8 8M15 17h6v-6" }
+        else if src == "cell:newspaper" { "M4 5h13v14H6a2 2 0 0 1-2-2ZM17 9h3v8a2 2 0 0 1-2 2M7 9h7M7 13h7M7 16h4" }
+        else if src == "cell:markdown" { "M3 6h18v12H3ZM6 15V9l3 3 3-3v6M17 9v6M15 13l2 2 2-2" }
+        else if src == "cell:note" { "M5 3h14v18H5ZM9 7h6M9 11h6M9 15h4" }
+        else if src == "cell:camera" { "M3 7h4l2-3h6l2 3h4v13H3ZM12 10a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7" }
+        else if src == "cell:split" { "M4 4h16v16H4ZM10 4v16M10 12h10" }
+        else if src == "cell:card" { "M4 5h16v14H4ZM4 13h16M8 16h5" }
+        else if src == "cell:bolt" { "M13 3L5 14h6l-1 7 8-11h-6Z" }
+        else if src == "cell:stack" { "M15 4H5v12M9 8h10v12H9Z" }
+        // your own outline path in the same 24 x 24 box: "path:M4 4h16v16H4Z"
+        else if src.starts_with("path:") { src[5..src.len()].clone() }
+        else { "" }
+    if path == "" { "" } else {
+        "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"${path}\"/></svg>"
+    }
+}

@@ -1,0 +1,612 @@
+namespace docsnippets
+
+// The examples of the component pages (site/content/c-*.md) that cover the wave-A and wave-B components: one
+// small app per page, with the same code the page shows.
+
+// ---------------------------------------------------------------------------------------------- c-data-table
+pub struct CDataTable {
+    rows: str = "ACME\tAcme Tools\t142.10\nBOLT\tBolt Energy\t38.62\nCRUX\tCrux Labs\t9.84"
+    sort: i64 = -1
+    desc: bool = false
+    sel: i64 = -1
+    checked: str = ""
+}
+
+impl cell.App for CDataTable {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.col(cell.Layout { gap: 8.0, pad: 16.0 }) { mut ui =>
+            ui.data_table("stocks", "Symbol:1\tName:2\tPrice:1", s.rows,
+                          cell.TableView { sort: s.sort, desc: s.desc, selected: s.sel, checks: true, checked: s.checked.clone() })
+            ui.caption("${cell.count_marked(s.checked)} checked")
+        }
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.sorted("stocks") {
+            s.sort = e.index
+            s.desc = e.text == "desc"
+            s.rows = cell.sort_rows(s.rows, e.index, s.desc)
+        }
+        if e.chosen("stocks") { s.sel = e.index }
+        if e.changed("stocks") { s.checked = e.text.clone() }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-tree-table
+const FILES: str = "src\t\tfolder\n  main.blood\t4 KB\tBlood\n  ui.blood\t12 KB\tBlood\nassets\t\tfolder\n  logo.png\t20 KB\tPNG\nREADME.md\t2 KB\tMarkdown"
+
+pub struct CTreeTable {
+    sel: i64 = -1
+}
+
+impl cell.App for CTreeTable {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.tree_table("files", "Name:3\tSize:1\tKind:1", FILES, s.sel, 260.0)
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.chosen("files") { s.sel = e.index }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-list-view
+const CONTACTS: str = "#Friends\n@Ada Lovelace\tAda Lovelace\tMathematician\t\n@Grace Hopper\tGrace Hopper\tAdmiral\t\n#Settings\ncell:user\tAccount\t\t\ncell:info\tNotifications\t\t3 new"
+
+pub struct CListView {
+    sel: i64 = -1
+}
+
+impl cell.App for CListView {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.list_view("contacts", CONTACTS, s.sel, -1.0)
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.chosen("contacts") { s.sel = e.index }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-charts-more
+pub struct CChartsMore {}
+
+impl cell.App for CChartsMore {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.col(cell.Layout { gap: 16.0, pad: 16.0 }) { mut ui =>
+            ui.area_chart("3,5,4,8,7,9\n1,2,2,3,5,4", "Mon\nTue\nWed\nThu\nFri\nSat", 160.0)
+            ui.scatter_chart("1,2 2,3 3,5 4,4\n1,5 2,4 3,2 4,1", "North\nSouth", 160.0)
+            ui.pie_chart("45,30,25", "Rent\nFood\nOther", 140.0)
+            ui.multi_bar_chart("4,6,5\n2,3,4", "Q1\nQ2\nQ3", "Online\nShop", true, 160.0)
+            ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+                ui.label("ACME")
+                ui.sparkline("140,141,139,143,142,145", 80.0, 24.0)
+            }
+        }
+    }
+    fn on(mut s: Self, e: cell.Event) {}
+}
+
+// ---------------------------------------------------------------------------------------------- c-date-range
+pub struct CDateRange {
+    trip: str = "2027-01-04..2027-01-09"
+}
+
+impl cell.App for CDateRange {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.col(cell.Layout { gap: 8.0, pad: 16.0 }) { mut ui =>
+            ui.date_range("trip", s.trip)
+            ui.caption("From ${cell.range_start(s.trip)} to ${cell.range_end(s.trip)}")
+        }
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.changed("trip") { s.trip = e.text.clone() }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-emoji-picker
+pub struct CEmojiPicker {
+    cat: i64 = 0
+    query: str = ""
+    message: str = ""
+}
+
+impl cell.App for CEmojiPicker {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.col(cell.Layout { gap: 8.0, pad: 16.0 }) { mut ui =>
+            ui.label(if s.message == "" { "Pick an emoji" } else { s.message })
+            ui.emoji_picker("emoji", s.cat, s.query, 280.0)
+        }
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.chosen("emoji") { s.cat = e.index; s.query = "" }
+        if e.searched("emoji") { s.query = e.text.clone() }
+        if e.changed("emoji") { s.message.push(e.text) }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-range-slider
+pub struct CRangeSlider {
+    lo: f32 = 20.0
+    hi: f32 = 80.0
+}
+
+impl cell.App for CRangeSlider {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.col(cell.Layout { gap: 8.0, pad: 16.0 }) { mut ui =>
+            ui.range_slider("price", s.lo, s.hi, 0.0, 200.0)
+            ui.caption("$$${s.lo} to $$${s.hi}")
+        }
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.changed("price") { s.lo = cell.range_lo(e.text); s.hi = cell.range_hi(e.text) }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-tag-input
+pub struct CTagInput {
+    tags: str = "design\nblood"
+    draft: str = ""
+}
+
+impl cell.App for CTagInput {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.tag_input("tags", s.tags, s.draft, "Add a tag, end it with a comma")
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.changed("tags") {
+            if e.text.ends_with(",") { s.tags = cell.tag_add(s.tags, e.text); s.draft = "" } else { s.draft = e.text.clone() }
+        }
+        if e.pressed("tags") { s.tags = cell.tag_add(s.tags, s.draft); s.draft = "" }
+        if e.chosen("tags") { s.tags = cell.tag_remove(s.tags, e.index.to_u64()) }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-check3
+pub struct CCheck3 {
+    cheese: bool = true
+    olives: bool = false
+}
+
+fn all_state(s: CCheck3) -> i64 { if s.cheese && s.olives { 1 } else if s.cheese || s.olives { 2 } else { 0 } }
+
+impl cell.App for CCheck3 {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.col(cell.Layout { gap: 6.0, pad: 16.0 }) { mut ui =>
+            ui.check3("all", "All toppings", all_state(s))
+            ui.check("cheese", "Cheese", s.cheese)
+            ui.check("olives", "Olives", s.olives)
+        }
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.pressed("all") { let on = cell.check3_next(all_state(s)) == 1; s.cheese = on; s.olives = on }
+        if e.pressed("cheese") { s.cheese = !s.cheese }
+        if e.pressed("olives") { s.olives = !s.olives }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-busy-bar
+pub struct CBusyBar {
+    phase: i64 = 0
+    busy: bool = true
+}
+
+impl cell.App for CBusyBar {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.col(cell.Layout { gap: 8.0, pad: 16.0 }) { mut ui =>
+            ui.caption(if s.busy { "Syncing…" } else { "Up to date" })
+            if s.busy {
+                ui.busy_bar(s.phase)
+                ui.every(50)
+            }
+            ui.button("toggle", if s.busy { "Stop" } else { "Sync" })
+        }
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.ticked() { s.phase = s.phase + 1 }
+        if e.pressed("toggle") { s.busy = !s.busy }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-status-badge
+pub struct CStatusBadge {}
+
+impl cell.App for CStatusBadge {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.row(cell.Layout { gap: 8.0, pad: 16.0, align: "center" }) { mut ui =>
+            ui.status_badge("Paid", "success", "solid")
+            ui.status_badge("Pending", "warning", "soft")
+            ui.status_badge("Failed", "error", "outline")
+            ui.status_badge("Online", "success", "dot")
+            ui.status_badge("Draft", "neutral", "soft")
+        }
+    }
+    fn on(mut s: Self, e: cell.Event) {}
+}
+
+// ---------------------------------------------------------------------------------------------- c-title-bar
+pub struct CTitleBar {
+    said: str = ""
+}
+
+impl cell.App for CTitleBar {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.title_bar("win", "cell:file", "trip.md — Notes")
+        ui.col(cell.Layout { pad: 16.0 }) { mut ui => ui.caption(s.said) }
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.chosen("win") {
+            if e.index == 2 { s.said = "Closing" } else { s.said = if e.index == 0 { "Minimise" } else { "Maximise" } }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-menu-bar
+const MENUS: str = "File\n  New\tCtrl+N\n  Open…\tCtrl+O\n  Recent\n    notes.txt\n    plan.md\n  -\n  Quit\tCtrl+Q\nEdit\n  Undo\tCtrl+Z\n  ~Redo\n  -\n  Copy\tCtrl+C\n  Paste\tCtrl+V\nHelp\n  About"
+
+pub struct CMenuBar {
+    said: str = ""
+}
+
+impl cell.App for CMenuBar {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.menu_bar("menu", MENUS, 0.0)
+        ui.col(cell.Layout { pad: 16.0 }) { mut ui => ui.caption(s.said) }
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.chosen("menu") { s.said = e.text.clone() }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-context-menu
+pub struct CContextMenu {
+    open: bool = false
+    said: str = ""
+}
+
+impl cell.App for CContextMenu {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.col(cell.Layout { gap: 8.0, pad: 16.0 }) { mut ui =>
+            ui.button("more", "⋯")
+            ui.caption(s.said)
+        }
+        ui.context_menu("ctx", s.open, 24.0, 64.0, "Open\nShare\n  Mail\n  Messages\n-\nDelete")   // last
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.pressed("more") { s.open = true }
+        if e.chosen("ctx") {
+            s.open = false
+            if e.index >= 0 { s.said = e.text.clone() }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-split-button
+pub struct CSplitButton {
+    said: str = ""
+}
+
+impl cell.App for CSplitButton {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.col(cell.Layout { gap: 8.0, pad: 16.0, align: "start" }) { mut ui =>
+            ui.split_button("save", "Save", "Save as…\nSave a copy\nExport as PDF")
+            ui.caption(s.said)
+        }
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.pressed("save") { s.said = "Saved" }
+        if e.chosen("save") { s.said = "Menu item ${e.index}" }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-nav-stack
+pub struct CNavStack {
+    depth: i64 = 0
+    item: str = ""
+}
+
+impl cell.App for CNavStack {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.nav_stack("nav", "Settings\n${s.item}", s.depth)
+        ui.col(cell.Layout { gap: 8.0, pad: 16.0 }) { mut ui =>
+            if s.depth == 0 {
+                ui.list_view("pages", "cell:user\tAccount\t\t\ncell:info\tNotifications\t\t", -1, -1.0)
+            } else {
+                ui.label("The ${s.item} page")
+            }
+        }
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.chosen("pages") { s.item = if e.index == 0 { "Account" } else { "Notifications" }; s.depth = 1 }
+        if e.chosen("nav") { s.depth = e.index }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-sidebar-layout
+pub struct CSidebarLayout {
+    sel: i64 = 0
+}
+
+impl cell.App for CSidebarLayout {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.sidebar_layout("side", 240.0, { mut ui =>
+            ui.list("folders", "Inbox\nStarred\nSent", s.sel, -1.0)
+        }, { mut ui =>
+            ui.col(cell.Layout { pad: 20.0 }) { mut ui => ui.title(if s.sel == 0 { "Inbox" } else if s.sel == 1 { "Starred" } else { "Sent" }) }
+        })
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.chosen("folders") { s.sel = e.index }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-grid
+pub struct CGrid {}
+
+impl cell.App for CGrid {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.grid(if ui.w >= 900.0 { 3 } else { 2 }, 10.0) { mut ui =>
+            for name in "Mon\nTue\nWed\nThu\nFri".split("\n") {
+                ui.card { mut ui => ui.label(name) }
+            }
+        }
+    }
+    fn on(mut s: Self, e: cell.Event) {}
+}
+
+// ---------------------------------------------------------------------------------------------- c-content-card
+pub struct CContentCard {
+    said: str = ""
+}
+
+impl cell.App for CContentCard {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.col(cell.Layout { gap: 12.0, pad: 16.0 }) { mut ui =>
+            ui.hero("hero", "Winter at the lake", "Cabins, trails and hot drinks.", "See cabins", "asset:/night.png")
+            ui.grid(2, 10.0) { mut ui =>
+                ui.content_card("pine", "Pine cabin", "Sleeps 4", "asset:/picture.png", "By the water.", "Details\nBook")
+                ui.content_card("hill", "Hill house", "Sleeps 6", "", "Views over the valley.", "Book")
+            }
+            ui.caption(s.said)
+        }
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.pressed("hero") { s.said = "See cabins" }
+        if e.chosen("pine") { s.said = if e.index == 1 { "Booked the pine cabin" } else { "Pine cabin details" } }
+        if e.chosen("hill") { s.said = "Booked the hill house" }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-dragger
+pub struct CDragger {
+    x: f32 = 0.0
+    y: f32 = 0.0
+    held_x: f32 = 0.0
+    held_y: f32 = 0.0
+}
+
+fn clamp(v: f32, lo: f32, hi: f32) -> f32 { if v < lo { lo } else if v > hi { hi } else { v } }
+
+impl cell.App for CDragger {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.col(cell.Layout { height: 160.0, bg: "#1c1c1e", radius: 10.0 }) { mut ui =>
+            ui.col(cell.Layout { height: s.y + 1.0 }) { mut ui => ui.label("") }
+            ui.row(cell.Layout {}) { mut ui =>
+                ui.col(cell.Layout { width: s.x + 1.0, height: 1.0 }) { mut ui => ui.label("") }
+                ui.dragger("box", 110.0, 40.0) { mut ui => ui.label("Drag me") }
+            }
+        }
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.dragged("box") {
+            let d = cell.drag_of(e.text)
+            if d.phase == "s" { s.held_x = s.x; s.held_y = s.y }
+            s.x = clamp(s.held_x + d.dx, 0.0, 300.0)
+            s.y = clamp(s.held_y + d.dy, 0.0, 110.0)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-resizable
+pub struct CResizable {
+    ratio: f32 = 0.35
+}
+
+impl cell.App for CResizable {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.resizable("panes", s.ratio, { mut ui =>
+            ui.list("folders", "Inbox\nSent\nArchive", 0, -1.0)
+        }, { mut ui =>
+            ui.col(cell.Layout { pad: 16.0 }) { mut ui => ui.label("The open message") }
+        })
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.changed("panes") { s.ratio = (std.num.parse_f64(e.text) ?? 0.35).to_f32() }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-drag-list
+pub struct CDragList {
+    tasks: str = "Write the brief\nBook the room\nSend invites\nOrder lunch"
+    done: str = ""
+}
+
+impl cell.App for CDragList {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.col(cell.Layout { gap: 8.0, pad: 16.0 }) { mut ui =>
+            ui.drag_list("tasks", s.tasks, "Drop here when it is done")
+            if s.done != "" { ui.caption("Done: ${s.done}") }
+        }
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.dropped("tasks") {
+            if e.text == "target" {
+                let rows = s.tasks.split("\n")
+                if e.index >= 0 && e.index.to_u64() < rows.len() { s.done = rows[e.index.to_u64()].clone() }
+                s.tasks = cell.list_remove(s.tasks, e.index)
+            } else {
+                s.tasks = cell.list_move(s.tasks, e.index, std.num.parse_i64(e.text) ?? 0)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-canvas
+pub struct CCanvas {
+    dots: str = ""
+}
+
+impl cell.App for CCanvas {
+    fn view(s: Self, mut ui: cell.Ui) {
+        let p = cell.Paint.new(320.0, 200.0)
+        p.fill_rect(0.0, 0.0, 320.0, 200.0, "#1d2a44")
+        p.fill_circle(250.0, 50.0, 24.0, "#ffd60a")
+        p.fill_poly([0.0, 200.0, 110.0, 110.0, 220.0, 200.0], "#2f5d3a")
+        p.polyline([0.0, 180.0, 80.0, 170.0, 160.0, 185.0, 320.0, 172.0], "#8e8e93", 2.0)
+        p.text(12.0, 12.0, "Tap to paint", "#ffffff", 14.0)
+        for d in s.dots.split(";") {
+            let f = d.split(",")
+            if f.len() == 2 { p.fill_circle((std.num.parse_f64(f[0]) ?? 0.0).to_f32(), (std.num.parse_f64(f[1]) ?? 0.0).to_f32(), 5.0, "#ff453a") }
+        }
+        ui.canvas("paint", 320.0, 200.0, p)
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.tapped("paint") {
+            let d = "${cell.tap_x(e.text)},${cell.tap_y(e.text)}"
+            s.dots = if s.dots == "" { d } else { "${s.dots};${d}" }
+        }
+    }
+}
+
+/// Every Paint call, for the canvas page's table.
+pub fn paint_all() -> cell.Paint {
+    let p = cell.Paint.new(200.0, 120.0)
+    p.line(0.0, 0.0, 200.0, 120.0, "#ffffff", 1.0)
+    p.polyline([0.0, 60.0, 50.0, 40.0, 100.0, 70.0], "#0a84ff", 2.0)
+    p.rect(10.0, 10.0, 60.0, 40.0, "#30d158", 1.0)
+    p.fill_rect(80.0, 10.0, 40.0, 40.0, "rgba(255,69,58,0.5)")
+    p.fill_poly([130.0, 50.0, 150.0, 10.0, 170.0, 50.0], "#ffd60a")
+    p.arc(100.0, 90.0, 20.0, 180.0, 360.0, "#bf5af2", 2.0)
+    p.circle(40.0, 90.0, 16.0, "#64d2ff", 1.5)
+    p.fill_circle(160.0, 90.0, 12.0, "#ff9f0a")
+    p.pie(100.0, 90.0, 14.0, 0.0, 90.0, "#ff375f")
+    p.text(4.0, 104.0, "Label", "#f2f2f2", 12.0)
+    p
+}
+
+// ---------------------------------------------------------------------------------------------- c-hover-card
+pub struct CHoverCard {}
+
+impl cell.App for CHoverCard {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.row(cell.Layout { gap: 8.0, pad: 16.0, align: "center" }) { mut ui =>
+            ui.label("Reviewed by")
+            ui.hover_card("who", { mut ui => ui.link("ada", "@ada") }, { mut ui =>
+                ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+                    ui.avatar("Ada Lovelace", 36.0)
+                    ui.col(cell.Layout { gap: 2.0 }) { mut ui =>
+                        ui.label("Ada Lovelace")
+                        ui.caption("Joined in 1843")
+                    }
+                }
+            })
+            ui.hover_tip("tip", "Moves it to the bin", { mut ui => ui.button("delete", "Delete") })
+        }
+    }
+    fn on(mut s: Self, e: cell.Event) {}
+}
+
+// ---------------------------------------------------------------------------------------------- c-shortcut-input
+pub struct CShortcutInput {
+    combo: str = "mod+shift+k"
+}
+
+impl cell.App for CShortcutInput {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.col(cell.Layout { gap: 8.0, pad: 16.0, width: 240.0 }) { mut ui =>
+            ui.caption("Command palette")
+            ui.shortcut_input("combo", s.combo, "Press keys")
+        }
+        if s.combo != "" { ui.shortcut("palette", s.combo) }
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.changed("combo") { s.combo = e.text.clone() }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-virtual-list
+pub struct CVirtualList {}
+
+impl cell.App for CVirtualList {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.virtual_list("orders", 10000, 36.0, 300.0, |i, mut ui| {
+            ui.label("Order #${100000 + i}")
+            ui.spacer()
+            ui.caption("$$${(i * 37 % 900) + 10}.00")
+        })
+    }
+    fn on(mut s: Self, e: cell.Event) {}
+}
+
+// ---------------------------------------------------------------------------------------------- c-terminal
+pub struct CTerminal {
+    out: str = "Type help."
+    cmd: str = ""
+}
+
+fn answer(cmd: str) -> str {
+    if cmd == "help" { "\u{1b}[32mdate\u{1b}[0m, \u{1b}[32mclear\u{1b}[0m" } else if cmd == "date" { "2026-12-24" } else { "\u{1b}[31mnot found:\u{1b}[0m ${cmd}" }
+}
+
+impl cell.App for CTerminal {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.terminal("term", s.out, s.cmd, 320.0)
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.changed("term") { s.cmd = e.text.clone() }
+        if e.submitted("term") {
+            let c = e.text.trim()
+            s.out = if c == "clear" { "" } else { "${s.out}\n$$ ${c}\n${answer(c)}" }
+            s.cmd = ""
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-code-editor
+pub struct CCodeEditor {
+    code: str = "fn main() -> u8 {\n    let n = 42 // the answer\n    0\n}"
+}
+
+impl cell.App for CCodeEditor {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.code_editor("code", s.code, "blood", 320.0)
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.changed("code") { s.code = e.text.clone() }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-rich-editor
+pub struct CRichEditor {
+    notes: str = "# Meeting\n- budget\n- **dates**"
+}
+
+impl cell.App for CRichEditor {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.rich_editor("notes", s.notes, 260.0)
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.changed("notes") { s.notes = e.text.clone() }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- c-dock
+pub struct CDock {
+    layout: str = "*Files,Search|*Editor,Preview"
+}
+
+impl cell.App for CDock {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.dock("dock", s.layout, 380.0, |tab, mut ui| {
+            ui.col(cell.Layout { pad: 12.0 }) { mut ui => ui.label("The ${tab} panel") }
+        })
+    }
+    fn on(mut s: Self, e: cell.Event) {
+        if e.changed("dock") { s.layout = e.text.clone() }
+    }
+}

@@ -1,0 +1,185 @@
+namespace cell_gallery
+
+// The Primitives: text, pictures, scrolling and lists; what Bloodcell does not draw yet shows a "Coming soon"
+// card that says what it will do. Each demo is in sections (sec in main.blood): a title, a line, a card.
+
+/// A card for an entry Bloodcell is still building: what it will do, and what to use meanwhile.
+fn soon(mut ui: cell.Ui, what: str, meanwhile: str) {
+    sec(mut ui, "Coming soon", "Bloodcell is still building this one", { mut ui =>
+        ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+            tinted(mut ui, "cell:clock", 18.0, k_muted(ui.theme.dark))
+            ui.text("In progress", 14.0, k_ink(ui.theme.dark), true)
+            ui.spacer()
+            ui.status_badge("Planned", "warning", "soft")
+        }
+        ui.text(what, 14.0, k_ink2(ui.theme.dark), false)
+        if meanwhile != "" { ui.caption(meanwhile) }
+        ui.skeleton(3)
+    })
+}
+
+fn primitive_demo(s: Gallery, mut ui: cell.Ui, n: str) -> bool {
+    if n == "Text" { text_demo(mut ui) }
+    else if n == "Image" { image_demo(mut ui) }
+    else if n == "Scroll" { scroll_demo(mut ui) }
+    else if n == "List" { list_demo(s, mut ui) }
+    else if n == "Shader" {
+        sec(mut ui, "Aurora", "Your WGSL, drawn live in a box (U.time moves it)", { mut ui =>
+            let ps = Vec.new<f32>()
+            for x in [0.6f32, 0.2, 0.9, 0.6] { ps.push(x) }
+            ui.shader("sh_aurora", "asset:/shaders/aurora.wgsl", ps, true, "#0b1020", cell.Layout { height: 220.0, radius: 12.0 })
+            ui.caption("Linux (cell.run_fx) and browsers with WebGPU run the shader; elsewhere the box keeps its fallback colour.")
+        })
+        sec(mut ui, "Follows the pointer", "Drawn again only when the pointer moves or presses", { mut ui =>
+            let ps = Vec.new<f32>()
+            let d = ui.theme.dark
+            let g = if d { 0.04 } else { 0.93 }
+            ps.push(g)
+            ps.push(g + 0.01)
+            ps.push(g + 0.01)
+            ui.shader("sh_spot", "asset:/shaders/spot.wgsl", ps, false, k_panel(d), cell.Layout { height: 220.0, radius: 12.0 })
+        })
+    }
+    else if n == "WebView" {
+        sec(mut ui, "A page in the app", "Android's web view; an embedded page in the browser", { mut ui =>
+            ui.web_view("https://example.org", 260.0)
+        })
+        sec(mut ui, "Where it runs", "Android and the web show the page", { mut ui =>
+            ui.alert("info", "Linux shows the address", "Android uses the system web view and the web build lays a frame over the box. The Linux host has no web engine yet and shows the address.")
+        })
+    }
+    else if n == "Video" {
+        sec(mut ui, "A clip", "The system player on Android, the page's player on the web", { mut ui =>
+            ui.video("asset:/clip.mp4", 220.0)
+        })
+        sec(mut ui, "Where it runs", "Android and the web play it", { mut ui =>
+            ui.alert("info", "Linux shows the name", "Android plays it with the system player and the web build puts the browser's player over the box, with its controls. The Linux host has no video player yet and shows the file's name.")
+        })
+    }
+    else { return false }
+    true
+}
+
+fn text_demo(mut ui: cell.Ui) {
+    sec(mut ui, "Sizes", "A title, body text and a caption", { mut ui =>
+        ui.title("The quick brown fox")
+        ui.label("Body text in the regular size, as most of an app reads.")
+        ui.caption("A caption: grey, smaller, for what matters less.")
+    })
+    sec(mut ui, "Your own size and colour", "ui.text with a size, a colour and a weight", { mut ui =>
+        ui.text("Sunrise 07:58", 28.0, k_ink(ui.theme.dark), true)
+        ui.text("Clear skies until the evening", 15.0, k_accent(ui.theme.dark), false)
+        ui.text("Updated a minute ago", 12.0, k_faint(ui.theme.dark), false)
+    })
+    sec(mut ui, "A paragraph", "Lines break between words at the edge of the box", { mut ui =>
+        ui.label("Text wraps at the edge of its box. This paragraph is long on purpose: it shows how lines break between words, how the box grows to hold them, and how the text stays readable on a phone as well as in a wide window.")
+    })
+    sec(mut ui, "Languages", "Accents, other scripts and numbers", { mut ui =>
+        ui.label("English · Français · Deutsch · Español · Italiano")
+        ui.label("Ελληνικά · Русский · Čeština · Polski")
+        ui.label("Numbers: 1,284 · 3.14159 · −42 · 12 %")
+    })
+    sec(mut ui, "Inline pieces", "Keys and a link inside a sentence", { mut ui =>
+        ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+            ui.label("Press")
+            ui.kbd("Ctrl")
+            ui.kbd("K")
+            ui.label("to search, or")
+            ui.link("text_link", "read the guide")
+        }
+    })
+}
+
+fn image_demo(mut ui: cell.Ui) {
+    sec(mut ui, "Contain and cover", "All of the picture, or the box filled", { mut ui =>
+        ui.row(cell.Layout { gap: 12.0 }) { mut ui =>
+            ui.col(cell.Layout { gap: 6.0, cls: "flex-1" }) { mut ui =>
+                ui.picture("asset:/picture.png", 200.0, 140.0, "contain")
+                ui.caption("contain: all of the picture")
+            }
+            ui.col(cell.Layout { gap: 6.0, cls: "flex-1" }) { mut ui =>
+                ui.picture("asset:/picture.png", 200.0, 140.0, "cover")
+                ui.caption("cover: fills the box")
+            }
+        }
+    })
+    sec(mut ui, "Thumbnails", "Square crops in a row", { mut ui =>
+        ui.row(cell.Layout { gap: 8.0 }) { mut ui =>
+            ui.picture("asset:/night.png", 64.0, 64.0, "cover")
+            ui.picture("asset:/picture.png", 64.0, 64.0, "cover")
+            ui.picture("asset:/night.png", 64.0, 64.0, "cover")
+            ui.picture("asset:/picture.png", 64.0, 64.0, "cover")
+        }
+        ui.caption("Pictures come from the app's assets (asset:/name.png) or from files: png, jpeg, webp, gif and bmp.")
+    })
+    sec(mut ui, "Icons", "Built-in vector icons, any size and colour", { mut ui =>
+        ui.row(cell.Layout { gap: 14.0, align: "center", cls: "flex-wrap" }) { mut ui =>
+            for i in ["cell:star", "cell:heart", "cell:calendar", "cell:clock", "cell:user", "cell:folder", "cell:image", "cell:search", "cell:bell", "cell:gear", "cell:chart", "cell:globe"] {
+                tinted(mut ui, i, 20.0, k_ink2(ui.theme.dark))
+            }
+        }
+        ui.row(cell.Layout { gap: 14.0, align: "center" }) { mut ui =>
+            tinted(mut ui, "cell:heart", 28.0, k_accent(ui.theme.dark))
+            tinted(mut ui, "cell:star", 28.0, "#e0a100")
+            tinted(mut ui, "cell:drop", 28.0, k_accent(ui.theme.dark))
+            tinted(mut ui, "cell:bolt", 28.0, "#2f7dd8")
+        }
+    })
+}
+
+fn scroll_demo(mut ui: cell.Ui) {
+    sec(mut ui, "A box 220 points tall", "Thirty rows scroll inside it", { mut ui =>
+        ui.scroll(cell.Layout { gap: 8.0, pad: 10.0, height: 220.0, bg: k_panel(ui.theme.dark), radius: 10.0 }) { mut ui =>
+            for i in 1..31u64 {
+                ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+                    ui.badge("${i}")
+                    ui.label("Row ${i} of 30")
+                    ui.spacer()
+                    ui.caption(if i % 3 == 0 { "starred" } else { "" })
+                }
+            }
+        }
+    })
+    sec(mut ui, "A feed", "Cards in a scroll view", { mut ui =>
+        ui.scroll(cell.Layout { gap: 10.0, pad: 10.0, height: 300.0, bg: k_panel(ui.theme.dark), radius: 10.0 }) { mut ui =>
+            for t in ["Morning run: 5.2 km", "Lunch with Sam", "Read: The Old Man and the Sea", "Fixed the garden gate", "Evening: lake walk"] {
+                ui.col(cell.Layout { gap: 8.0, pad: 12.0, cls: card_cls(ui.theme.dark) }) { mut ui =>
+                    ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+                        ui.avatar("Ada Lovelace", 30.0)
+                        ui.label(t)
+                    }
+                    ui.skeleton(1)
+                }
+            }
+        }
+    })
+}
+
+const CONTACTS: str = "#Favourites\n@Ada Lovelace\tAda Lovelace\tMathematician\tMobile\n@Grace Hopper\tGrace Hopper\tAdmiral\tWork\n#Everyone\n@Alan Turing\tAlan Turing\tComputer scientist\t\n@Katherine Johnson\tKatherine Johnson\tMathematician\t\n@Linus Torvalds\tLinus Torvalds\tEngineer\t\n@Margaret Hamilton\tMargaret Hamilton\tEngineer\t"
+
+fn list_demo(s: Gallery, mut ui: cell.Ui) {
+    sec(mut ui, "A list box", "One row chosen at a time", { mut ui =>
+        ui.list("plain", "Inbox\nStarred\nSent\nDrafts\nArchive\nSpam\nBin", s.list_sel, 180.0)
+    })
+    sec(mut ui, "Phone-style rows", "Sections, avatars and values", { mut ui =>
+        ui.list_view("contacts", CONTACTS, s.contact, -1.0)
+        if s.said != "" { ui.caption(s.said) }
+    })
+    sec(mut ui, "10,000 rows", "Only the rows on the screen are made", { mut ui =>
+        ui.virtual_list("long", 10000, 36.0, 260.0, |i, mut ui| {
+            ui.label("Order #${100000 + i}")
+            ui.spacer()
+            ui.caption("$$${(i * 37 % 900) + 10}.00")
+        })
+    })
+}
+
+fn on_primitives(mut s: Gallery, e: cell.Event) {
+    if e.pressed("text_link") { show_toast(mut s, "The guide would open here") }
+    if e.chosen("plain") { s.list_sel = e.index }
+    if e.chosen("contacts") {
+        s.contact = e.index
+        let l = CONTACTS.split("\n")
+        if e.index >= 0 && e.index.to_u64() < l.len() { s.said = "Chose ${field(l[e.index.to_u64()], 1)}" }
+    }
+}

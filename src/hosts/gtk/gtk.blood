@@ -1,0 +1,227 @@
+namespace cell
+
+/// The native host (Linux: GTK 4, native/gtk/cell_gtk.c). Blood pulls events; C never calls back into Blood.
+pub shareable extern service Gtk {
+    @target(os = "linux")
+    priv fn app_open(title: [u8], w: i32, h: i32) -> i32 = "blood_cell_app_open";
+    @target(os = "linux")
+    priv fn widget_new(kind: i32, parent: i32, after: i32, text: [u8]) -> i32 = "blood_cell_widget_new";
+    @target(os = "linux")
+    priv fn widget_place(id: i32, after: i32) -> i32 = "blood_cell_widget_place";
+    @target(os = "linux")
+    priv fn widget_set_text(id: i32, text: [u8]) -> i32 = "blood_cell_widget_set_text";
+    @target(os = "linux")
+    priv fn widget_set_style(id: i32, style: [u8]) -> i32 = "blood_cell_widget_set_style";
+    @target(os = "linux")
+    priv fn field_set_placeholder(id: i32, text: [u8]) -> i32 = "blood_cell_field_set_placeholder";
+    @target(os = "linux")
+    priv fn widget_remove(id: i32) -> i32 = "blood_cell_widget_remove";
+    @target(os = "linux")
+    priv fn next_event(mut out_id: i32) -> i32 = "blood_cell_next_event";
+    @target(os = "linux")
+    priv fn event_text_len() -> i32 = "blood_cell_event_text_len";
+    @target(os = "linux")
+    priv fn event_text_copy(mut out: [u8]) -> i32 = "blood_cell_event_text_copy";
+    @target(os = "linux")
+    priv fn app_close() -> () = "blood_cell_app_close";
+}
+
+const EV_CLICK: i32 = 1
+const EV_CLOSED: i32 = 2
+const EV_TEXT: i32 = 3
+
+pub const KIND_BUTTON: i32 = 1
+pub const KIND_TEXT: i32 = 2
+pub const KIND_FIELD: i32 = 3
+pub const KIND_COLUMN: i32 = 4
+pub const KIND_ROW: i32 = 5
+pub const KIND_PRESSABLE: i32 = 6
+
+/// What the app wants on screen this time: one entry per component, in order, by key. A container's children
+/// follow it and name it as their parent ("" = the window).
+pub struct View<Msg> {
+    keys: Vec<str>
+    kinds: Vec<i32>
+    parents: Vec<str>
+    texts: Vec<str>
+    hints: Vec<str>
+    /// "name:value;..." with the TSX style names (gap, flex, padding, backgroundColor, fontSize, ...).
+    styles: Vec<str>
+    msgs: Vec<Option<Msg>>
+    /// While the shell replays a user edit: the edited field's key and its new text.
+    edit_key: str
+    edit_text: str
+    /// The message the edited field's `send` produced.
+    reply: Option<Msg>
+}
+
+pub fn View.new<Msg>() -> View<Msg> {
+    View<Msg> {
+        keys: Vec.new<str>(), kinds: Vec.new<i32>(), parents: Vec.new<str>(), texts: Vec.new<str>()
+        hints: Vec.new<str>(), styles: Vec.new<str>(), msgs: Vec.new<Option<Msg>>(), edit_key: "", edit_text: "", reply: .None
+    }
+}
+
+/// Any component: `kind` is one of the KIND_ constants, `parent` the key of its container ("" = the window).
+pub fn View.node<Msg>(mut v: View<Msg>, key: str, kind: i32, parent: str, text: str, hint: str, style: str, move msg: Option<Msg>) {
+    v.keys.push(key.clone())
+    v.kinds.push(kind)
+    v.parents.push(parent.clone())
+    v.texts.push(text.clone())
+    v.hints.push(hint.clone())
+    v.styles.push(style.clone())
+    v.msgs.push(move msg)
+}
+
+/// A native push button. Clicking it sends `msg` to the app's `on`.
+pub fn View.button<Msg>(mut v: View<Msg>, key: str, label: str, move msg: Msg) {
+    v.node(key, KIND_BUTTON, "", label, "", "", .Some(move msg))
+}
+
+/// Native text (a label). Wraps when the window is narrower than the text.
+pub fn View.text<Msg>(mut v: View<Msg>, key: str, text: str) {
+    v.node(key, KIND_TEXT, "", text, "", "", .None)
+}
+
+/// A native single-line text field showing `value`. When the user types, `send` turns the new text into a
+/// message; keep it in your state and pass it back as `value` (a controlled field).
+pub fn View.text_field<Msg>(mut v: View<Msg>, key: str, value: str, placeholder: str, send: |move str| -> Msg) {
+    v.node(key, KIND_FIELD, "", value, placeholder, "", .None)
+    if v.edit_key != "" && v.edit_key == key {
+        v.reply = .Some(send(v.edit_text.clone()))
+    }
+}
+
+/// Keeps the native widgets in step with a View: creates a widget the first time its key appears (or when its
+/// kind or container changes), puts it in order, sets only changed text, removes widgets whose key is gone.
+pub struct Engine {
+    ids: Map<str, i32>
+    key_of: Map<i32, str>
+    shown: Map<i32, str>
+    styled: Map<i32, str>
+    kind_of: Map<i32, i32>
+    parent_of: Map<i32, i32>
+    after_of: Map<i32, i32>
+}
+
+pub fn Engine.new() -> Engine {
+    Engine {
+        ids: Map.new<str, i32>(), key_of: Map.new<i32, str>(), shown: Map.new<i32, str>(), styled: Map.new<i32, str>()
+        kind_of: Map.new<i32, i32>(), parent_of: Map.new<i32, i32>(), after_of: Map.new<i32, i32>()
+    }
+}
+
+fn Engine.drop(mut e: Engine, id: i32) needs { Gtk } {
+    let key = e.key_of.lookup(id) ?? ""
+    let _ = Gtk.widget_remove(id)
+    let _ = e.ids.remove(key)
+    let _ = e.key_of.remove(id)
+    let _ = e.shown.remove(id)
+    let _ = e.styled.remove(id)
+    let _ = e.kind_of.remove(id)
+    let _ = e.parent_of.remove(id)
+    let _ = e.after_of.remove(id)
+}
+
+/// Applies `v`; returns the widget id of each entry, in the View's order.
+pub fn Engine.sync<Msg>(mut e: Engine, v: View<Msg>) -> Vec<i32> needs { Gtk } {
+    let live = Vec.new<i32>()
+    let last = Map.new<i32, i32>()           // container -> its child placed last in this pass
+    for i in 0..v.keys.len() {
+        let key = v.keys[i].clone()
+        let kind = v.kinds[i]
+        let text = v.texts[i].clone()
+        let parent: i32 = if v.parents[i] == "" { 0 } else { e.ids.lookup(v.parents[i].clone()) ?? 0 }
+        let after = last.lookup(parent) ?? 0
+        let id: i32 = match e.ids.lookup(key.clone()) {
+            .Some(found) => found
+            .None => 0
+        }
+        if id != 0 && ((e.kind_of.lookup(id) ?? 0) != kind || (e.parent_of.lookup(id) ?? -1) != parent) {
+            e.drop(id)
+            id = 0
+        }
+        if id == 0 {
+            id = Gtk.widget_new(kind, parent, after, std.bytes.of_str(text))
+            if v.hints[i] != "" { let _ = Gtk.field_set_placeholder(id, std.bytes.of_str(v.hints[i])) }
+            if v.styles[i] != "" { let _ = Gtk.widget_set_style(id, std.bytes.of_str(v.styles[i])) }
+            e.styled.insert(id, v.styles[i].clone())
+            e.ids.insert(key.clone(), id)
+            e.key_of.insert(id, key.clone())
+            e.shown.insert(id, text.clone())
+            e.kind_of.insert(id, kind)
+            e.parent_of.insert(id, parent)
+            e.after_of.insert(id, after)
+        } else {
+            if (e.after_of.lookup(id) ?? -1) != after {
+                let _ = Gtk.widget_place(id, after)
+                e.after_of.insert(id, after)
+            }
+            if (e.styled.lookup(id) ?? "") != v.styles[i] {
+                let _ = Gtk.widget_set_style(id, std.bytes.of_str(v.styles[i]))
+                e.styled.insert(id, v.styles[i].clone())
+            }
+            if (e.shown.lookup(id) ?? "") != text {
+                let _ = Gtk.widget_set_text(id, std.bytes.of_str(text))
+                e.shown.insert(id, text.clone())
+            }
+        }
+        last.insert(parent, id)
+        live.push(id)
+    }
+    let gone = Vec.new<i32>()
+    for id in e.key_of.keys_view() { if !live.contains(id) { gone.push(id) } }
+    for id in gone { e.drop(id) }
+    live
+}
+
+/// The text of the last text event (what the user typed).
+fn event_text() -> str needs { Gtk } {
+    let n = Gtk.event_text_len()
+    let buf = Vec.new<u8>()
+    for _ in 0..n.to_u64() { buf.push(0u8) }
+    let got = Gtk.event_text_copy(mut buf)
+    std.text.from_utf8(buf.slice(0, got.to_u64())) ?? ""
+}
+
+/// Opens a native window and runs a Blood app: `view` describes the UI from the state, `on` changes the state.
+/// Returns 0 when the window closes, 2 if no window could be opened.
+pub fn run_gtk<S, Msg: std.Clone + std.Storable>(
+    title: str,
+    w: i32,
+    h: i32,
+    move state: S,
+    view: |S, mut View<Msg>| -> () from { view },
+    on: |mut S, move Msg| -> () from { on },
+) -> u8 needs { Gtk } {
+    if Gtk.app_open(std.bytes.of_str(title), w, h) != 0 { return 2 }
+    let s = move state
+    let e = Engine.new()
+    while true {
+        let v = View.new<Msg>()
+        view(s, mut v)
+        let live = e.sync(v)
+        let target: i32 = 0
+        let kind = Gtk.next_event(mut target)
+        if kind == EV_CLOSED { break }
+        if kind == EV_CLICK {
+            for j in 0..live.len() {
+                if live[j] == target {
+                    if v.msgs[j] is .Some(m) { on(mut s, m.clone()) }
+                }
+            }
+        }
+        if kind == EV_TEXT {
+            let typed = event_text()
+            // what the user typed is on screen already: remember it, so the next pass does not set it again
+            e.shown.insert(target, typed.clone())
+            let replay = View.new<Msg>()
+            replay.edit_key = e.key_of.lookup(target) ?? ""
+            replay.edit_text = typed.clone()
+            view(s, mut replay)
+            if replay.reply is .Some(m) { on(mut s, m.clone()) }
+        }
+    }
+    Gtk.app_close()
+    0
+}

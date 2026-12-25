@@ -1,0 +1,8 @@
+/// Builds the docs site: site/content/*.md -> site/out/*.html (Blood's own Markdown renderer, pkg/md).
+Package {
+    name: "cell_site"
+    version: "0.1.0"
+    entry: "cell_site.main"
+    caps: [.Fs, .Stdio, .Env, .Process, .Clock, .Net, .Tty, .Random]
+    deps: [ Dep { name: "md", source: .Blood } ]
+}

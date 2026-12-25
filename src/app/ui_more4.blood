@@ -1,0 +1,447 @@
+namespace cell
+
+// cell.Ui calls for the components in src/forms/more4.blood (the ones that need drags, hover, key recording,
+// scroll offsets and canvas taps from the host), and what their events mean.
+
+/// A drag on a Ui.dragger: Event.text is the report (cell.drag_of(e.text): phase, position, distance moved).
+pub fn Event.dragged(e: Event, key: str) -> bool { e.kind == "drag" && e.key == key }
+/// A row of a drag list was dropped: Event.index the row, Event.text where ("3": before row 3; "target": on
+/// the drop target). cell.list_move(items, e.index, to) moves it.
+pub fn Event.dropped(e: Event, key: str) -> bool { e.kind == "drop" && e.key == key }
+/// A canvas was tapped: Event.text "X Y" (cell.tap_x / cell.tap_y).
+pub fn Event.tapped(e: Event, key: str) -> bool { e.kind == "tap" && e.key == key }
+/// Enter in a terminal's input line: the command in Event.text.
+pub fn Event.submitted(e: Event, key: str) -> bool { e.kind == "submit" && e.key == key }
+/// The pointer came onto (Event.text "1 X Y W H": the box in window points; "L ..." a long press on a phone) or
+/// left ("0") a hover card or tooltip (the Ui shows and hides the card itself; you need not).
+pub fn Event.hovered(e: Event, key: str) -> bool { e.kind == "hover" && e.key == key }
+/// A virtual list scrolled: its offset in Event.text (the Ui keeps it; you need not).
+pub fn Event.scrolled(e: Event, key: str) -> bool { e.kind == "scroll" && e.key == key }
+
+fn memo_f32(u: Ui, k: str) -> f32 { (std.num.parse_f64(u.memo.lookup(k) ?? "") ?? 0.0).to_f32() }
+
+// ---------------------------------------------------------------------------------------------- drags
+
+/// A box you can drag, `w` x `h` points (-1: its natural size), holding what `body` writes. Event:
+/// dragged(key), cell.drag_of(e.text) the drag (measured in the box of the dragger's parent).
+pub fn Ui.dragger(mut u: Ui, key: str, w: f32, h: f32, body: |mut Ui| -> ()) {
+    let id = u.block(key, "dragger")
+    u.ops.dragger(u.parent, id, FLOW, FLOW, w, h, u.theme.raised, 10.0, 1)
+    u.ops.style(id, "justifyContent", "center")
+    u.ops.style(id, "alignItems", "center")
+    let saved = u.parent
+    u.parent = id
+    body(mut u)
+    u.parent = saved
+}
+
+/// Two panes side by side with a handle between them you drag: the first takes `ratio` (0..1). Event:
+/// changed(key), the new ratio in Event.text (store it and pass it back).
+pub fn Ui.resizable(mut u: Ui, key: str, ratio: f32, first: |mut Ui| -> (), second: |mut Ui| -> ()) {
+    u.resizable_dir(key, ratio, false, first, second)
+}
+
+/// Ui.resizable with the panes one over the other.
+pub fn Ui.resizable_rows(mut u: Ui, key: str, ratio: f32, first: |mut Ui| -> (), second: |mut Ui| -> ()) {
+    u.resizable_dir(key, ratio, true, first, second)
+}
+
+fn Ui.resizable_dir(mut u: Ui, key: str, ratio: f32, vertical: bool, first: |mut Ui| -> (), second: |mut Ui| -> ()) {
+    let id = u.block(key, if vertical { "resizable_v" } else { "resizable" })
+    let dragging = (u.memo.lookup("split:${key}") ?? "") != ""
+    u.values.insert(id, "${ratio}")
+    u.ops.resizable(u.parent, id, FLOW, FLOW, -1.0, -1.0, ratio, vertical, "", "", u.theme.raised, dragging, u.theme.accent)
+    u.ops.style(id, "flex", "1")
+    for p in [id + 1, id + 4] { u.ops.style(p, "gap", "8"); u.ops.style(p, "padding", "8") }
+    let saved = u.parent
+    u.parent = id + 1
+    first(mut u)
+    u.parent = id + 4
+    second(mut u)
+    u.parent = saved
+}
+
+/// A list whose rows (`items`, one a line) you drag into another order, or onto a drop target under it
+/// (`target`: its caption, "" none). Events: dropped(key) (Event.index the row; Event.text "N" to put it before
+/// row N, or "target"), chosen(key) for a tap on a row.
+pub fn Ui.drag_list(mut u: Ui, key: str, items: str, target: str) {
+    let id = u.block(key, "dnd")
+    let d = (u.memo.lookup("dnd:${key}") ?? "").split(" ")
+    let dragging = if d.len() >= 2 { std.num.parse_i64(d[0]) ?? -1 } else { -1 }
+    let over = if d.len() >= 2 { std.num.parse_i64(d[1]) ?? -1 } else { -1 }
+    // where the pointer is (in the list's box): the dragged row's ghost follows it
+    let ghost_y = if d.len() >= 3 { (std.num.parse_f64(d[2]) ?? -1.0).to_f32() } else { -1.0 }
+    let n = if items == "" { 0u64 } else { items.split("\n").len() }
+    u.values.insert(id, "${n}\t${target}")
+    u.ops.drag_list(u.parent, id, FLOW, FLOW, -1.0, -1.0, items, dragging, over, target, u.theme.raised, u.theme.accent,
+                    u.theme.fg, u.theme.muted, 14.0)
+    if dragging >= 0 && ghost_y >= 0.0 { u.ops.drag_ghost(id, items, dragging, over, ghost_y, u.theme.raised, u.theme.accent, u.theme.fg, 14.0) }
+}
+
+// ---------------------------------------------------------------------------------------------- canvas
+
+/// A canvas `w` x `h` points showing what `p` draws (cell.Paint.new(w, h), then p.line / rect / fill_circle /
+/// text ...). Event: tapped(key), where in Event.text ("X Y": cell.tap_x, cell.tap_y).
+pub fn Ui.canvas(mut u: Ui, key: str, w: f32, h: f32, p: Paint) {
+    let id = u.block(key, "canvas")
+    u.ops.canvas(u.parent, id, FLOW, FLOW, w, h, p.ops(), u.theme.field, 8.0, key != "")
+}
+
+// ---------------------------------------------------------------------------------------------- hover
+
+/// What `trigger` writes, and while the pointer is over it, a card with what `card` writes under it (on a
+/// phone: a long press opens it, a press anywhere closes it). The Ui keeps it open or closed; no events.
+pub fn Ui.hover_card(mut u: Ui, key: str, trigger: |mut Ui| -> (), card: |mut Ui| -> ()) {
+    let id = u.block(key, "hover")
+    u.ops.place(u.parent, id, "view", FLOW, FLOW, -1.0, -1.0)
+    u.ops.prop(id, "$$hover", "1")
+    u.ops.style(id, "alignSelf", "flex-start")
+    let saved = u.parent
+    u.parent = id
+    trigger(mut u)
+    let h = hover_of(u.memo.lookup("hover:${key}") ?? "")
+    u.ops.prop(id, "hovered", if h.on { "1" } else { "0" })
+    if h.on {
+        if h.held {
+            // a long press opened it: a press anywhere closes it
+            u.ops.create(id + 9, "view")
+            for s in ["left", "top", "right", "bottom"] { u.ops.style(id + 9, s, "0") }
+            u.ops.style(id + 9, "position", "absolute")
+            u.ops.prop(id + 9, "$$press", "1")
+            u.ops.add(1, id + 9)
+        }
+        let (cx, cy) = hover_spot(h, 260.0, u.w)
+        u.ops.hover_box(id + 5, cx, cy, 260.0, u.theme.raised, mix_colour(u.theme.muted, u.theme.raised, 0.35))
+        u.parent = id + 5
+        card(mut u)
+    }
+    u.parent = saved
+}
+
+/// A tooltip: `text` in a small card while the pointer is over what `trigger` writes (a long press on a phone).
+pub fn Ui.hover_tip(mut u: Ui, key: str, text: str, trigger: |mut Ui| -> ()) {
+    let id = u.block(key, "hover")
+    u.ops.place(u.parent, id, "view", FLOW, FLOW, -1.0, -1.0)
+    u.ops.prop(id, "$$hover", "1")
+    u.ops.style(id, "alignSelf", "flex-start")
+    let saved = u.parent
+    u.parent = id
+    trigger(mut u)
+    u.parent = saved
+    let h = hover_of(u.memo.lookup("hover:${key}") ?? "")
+    u.ops.prop(id, "hovered", if h.on { "1" } else { "0" })
+    if !h.on { return }
+    if h.held {
+        u.ops.create(id + 9, "view")
+        for s in ["left", "top", "right", "bottom"] { u.ops.style(id + 9, s, "0") }
+        u.ops.style(id + 9, "position", "absolute")
+        u.ops.prop(id + 9, "$$press", "1")
+        u.ops.add(1, id + 9)
+    }
+    let tw = u.ops.text_w(text, 12.0) + 20.0
+    let (cx, cy) = hover_spot(h, tw, u.w)
+    u.ops.create(id + 5, "view")
+    u.ops.style(id + 5, "position", "absolute")
+    u.ops.style(id + 5, "left", "${cx}")
+    u.ops.style(id + 5, "top", "${cy - 2.0}")
+    u.ops.style(id + 5, "paddingLeft", "10")
+    u.ops.style(id + 5, "paddingRight", "10")
+    u.ops.style(id + 5, "paddingTop", "5")
+    u.ops.style(id + 5, "paddingBottom", "5")
+    u.ops.style(id + 5, "borderRadius", "6")
+    u.ops.style(id + 5, "backgroundColor", if u.theme.dark { "#3a3a3c" } else { "#1c1c1e" })
+    u.ops.add(1, id + 5)
+    u.ops.text(id + 5, id + 6, text, "#ffffff", 12.0, false)
+}
+
+/// About how wide `text` is at `size` points (Blood ui's font).
+pub fn FormOps.text_w(o: FormOps, text: str, size: f32) -> f32 {
+    let m = Metrics {}
+    m.width(text, size, false)
+}
+
+// ---------------------------------------------------------------------------------------------- inputs
+
+/// A field that records a key combination: click it and press the keys (on a phone: a hardware keyboard, or
+/// one character of the screen keyboard). `value` is the combination ("mod+shift+k", as Ui.shortcut takes
+/// it). Event: changed(key), the new combination in Event.text ("" when Backspace cleared it).
+pub fn Ui.shortcut_input(mut u: Ui, key: str, value: str, placeholder: str) {
+    let id = u.block(key, "keys")
+    let recording = (u.memo.lookup("keys:${key}") ?? "") == "1"
+    u.ops.shortcut_input(u.parent, id, FLOW, FLOW, -1.0, 36.0, value, recording, placeholder, u.theme.field, u.theme.fg,
+                         u.theme.muted, u.theme.accent, 14.0)
+}
+
+// ---------------------------------------------------------------------------------------------- long lists
+
+/// A list of `count` rows, each `row_height` points, in a scroll `height` points tall (-1: the room left) that
+/// only makes the rows on the screen (and a few around them): `row(i, mut ui)` writes row i into a row box.
+/// The Ui follows the scroll offset itself (Event: scrolled(key), if you want it).
+pub fn Ui.virtual_list(mut u: Ui, key: str, count: u64, row_height: f32, height: f32, row: |u64, mut Ui| -> ()) {
+    let id = u.block(key, "vlist")
+    let off = memo_f32(u, "vscroll:${key}")
+    let (first, last) = vlist_range(count, row_height, if height > 0.0 { height } else { u.h }, off)
+    u.ops.vlist_frame(u.parent, id, FLOW, FLOW, -1.0, height, count, first, row_height, u.theme.field)
+    u.ops.prop(id, "$$off", "${off}")
+    if height < 0.0 { u.ops.style(id, "flex", "1") }
+    let saved = u.parent
+    for i in first..last {
+        let r = u.block("", "row")
+        u.ops.place(id + 1, r, "view", FLOW, FLOW, -1.0, row_height)
+        u.ops.style(r, "flexDirection", "row")
+        u.ops.style(r, "alignItems", "center")
+        u.ops.style(r, "gap", "8")
+        u.ops.style(r, "paddingLeft", "12")
+        u.ops.style(r, "paddingRight", "12")
+        if i % 2 == 1 { u.ops.style(r, "backgroundColor", mix_colour(u.theme.raised, u.theme.field, 0.35)) }
+        u.parent = r
+        row(i, mut u)
+    }
+    u.parent = saved
+}
+
+// ---------------------------------------------------------------------------------------------- terminal, code
+
+/// A terminal-style view: `output` (lines; ANSI colour codes are shown as colours) in monospace, following the
+/// end, and an input line showing `input`. Events: changed(key) as you type (keep it as `input`), submitted(key)
+/// on Enter (the command in Event.text). It runs nothing itself: your `on` answers the command.
+pub fn Ui.terminal(mut u: Ui, key: str, output: str, input: str, height: f32) {
+    let id = u.block(key, "terminal")
+    u.next = u.next + 9                      // the output's lines use ten blocks
+    u.ops.terminal(u.parent, id, FLOW, FLOW, -1.0, height, output, input, "$$", TERM_LINES, "#0d0f12", "#d0d0d0", "#7f8c98", 13.0)
+    if height < 0.0 { u.ops.style(id, "flex", "1") }
+}
+
+/// A code editor showing `value` with line numbers and `lang` colours ("blood"; "plain" none), `height` points
+/// tall (-1: the room left). Event: changed(key), the whole text in Event.text.
+pub fn Ui.code_editor(mut u: Ui, key: str, value: str, lang: str, height: f32) {
+    let id = u.block(key, "code")
+    u.ops.code_editor(u.parent, id, FLOW, FLOW, -1.0, height, value, lang, true, u.theme.dark,
+                      if u.theme.dark { "#121417" } else { "#ffffff" }, u.theme.fg, u.theme.muted, 13.0)
+    if height < 0.0 { u.ops.style(id, "flex", "1") }
+}
+
+/// A rich text editor: B, I, heading and list buttons over a markdown text area, and a Preview button that
+/// shows it formatted (the Ui remembers which). The buttons change the last line (the editor does not know the
+/// selection). Event: changed(key), the markdown in Event.text.
+pub fn Ui.rich_editor(mut u: Ui, key: str, value: str, height: f32) {
+    let id = u.block(key, "rich")
+    let preview = (u.memo.lookup("rich:${key}") ?? "") == "1"
+    u.values.insert(id, value.clone())
+    u.ops.rich_editor(u.parent, id, FLOW, FLOW, -1.0, height, value, preview, u.theme.field, u.theme.raised, u.theme.accent,
+                      u.theme.fg, u.theme.muted, 14.0)
+}
+
+// ---------------------------------------------------------------------------------------------- dock
+
+/// A dock: groups of tabs side by side (`layout`: "*Files,Search|*Editor" — groups split by |, tabs by ",", *
+/// the open tab). Drag a tab onto another group to move it there, or to the left or right edge to split it
+/// off into a new group (up to three groups); a tap opens a tab. `body(tab, mut ui)` writes an open tab's
+/// content. Event: changed(key), the new layout in Event.text (store it and pass it back).
+pub fn Ui.dock(mut u: Ui, key: str, layout: str, height: f32, body: |str, mut Ui| -> ()) {
+    let id = u.block(key, "dock")
+    u.values.insert(id, layout.clone())
+    let d = (u.memo.lookup("dock:${key}") ?? "").split(" ")
+    let dg = if d.len() == 3 { std.num.parse_i64(d[0]) ?? -1 } else { -1 }
+    let dt = if d.len() == 3 { std.num.parse_i64(d[1]) ?? -1 } else { -1 }
+    let over = if d.len() == 3 { std.num.parse_i64(d[2]) ?? -3 } else { -3 }
+    u.ops.dock(u.parent, id, FLOW, FLOW, -1.0, height, layout, dg, dt, over, u.theme.field, u.theme.raised, u.theme.raised,
+               u.theme.accent, u.theme.fg, u.theme.muted, 13.0)
+    if height < 0.0 { u.ops.style(id, "flex", "1") }
+    let saved = u.parent
+    let gs = dock_groups(layout)
+    for g in 0..gs.len() {
+        u.parent = dock_base(id, g) + 2
+        body(dock_active(layout, g), mut u)
+    }
+    u.parent = saved
+}
+
+// ---------------------------------------------------------------------------------------------- pressable boxes
+
+/// A column you press as one (a card, a tile, a list row with lines under each other), as Ui.tap_row is a row.
+/// Event: pressed(key).
+pub fn Ui.tap_col(mut u: Ui, key: str, l: Layout, body: |mut Ui| -> ()) {
+    let id = u.block(key, "button")
+    u.layout(id, l, "column")
+    u.ops.prop(id, "$$press", "1")
+    let saved = u.parent
+    u.parent = id
+    body(mut u)
+    u.parent = saved
+    u.last = id
+}
+
+/// A sparkline in a colour of your choice (a gain in green, a loss in red); Ui.sparkline uses the accent.
+pub fn Ui.sparkline_in(mut u: Ui, values: str, w: f32, h: f32, colour: str) {
+    let id = u.block("", "chart")
+    u.ops.sparkline(u.parent, id, FLOW, FLOW, w, h, values, colour)
+}
+
+// ---------------------------------------------------------------------------------------------- files and time
+
+/// The app keeps `text` in the file at `path`: the desktop host writes it when it differs from what this file
+/// last held (the first screen's text counts as already there). Read the file yourself at start (in `main`).
+/// Hosts without files (the web, Android) keep nothing.
+pub fn Ui.save(mut u: Ui, path: str, text: str) { if path != "" { u.saves.insert(path.clone(), text.clone()) } }
+
+/// The app no longer keeps the file at `path` (a deleted note, a renamed file's old name): the desktop host
+/// deletes it once. A later Ui.save of the same path writes it again.
+pub fn Ui.forget(mut u: Ui, path: str) { if path != "" { u.gone.push(path.clone()) } }
+
+/// The app reads the file at `path` while this screen is shown: at the start and on every tick (Ui.every), the
+/// desktop host reads it and, when it changed, sends Event { kind: "file", key, text }. A path with one `*`
+/// segment ("/proc/*/stat") reads every match: Event.text is "NAME\tCONTENT" a record, records split by
+/// "\u{1e}". Hosts without files send nothing (show that the data is not available).
+pub fn Ui.watch(mut u: Ui, key: str, path: str) { if path != "" { u.watches.insert(key.clone(), path.clone()) } }
+
+/// The app puts `text` on the clipboard: the desktop host writes it when `stamp` differs from the last copy's
+/// (count your copies: 1, 2, ...; 0 copies nothing). A shortcut with "mod+v" (Ctrl+V) brings the clipboard's text
+/// in its Event.text. Hosts without a clipboard (the web, Android) keep nothing.
+pub fn Ui.copy_text(mut u: Ui, stamp: i64, text: str) {
+    if stamp == 0 { return }
+    u.clip = text.clone()
+    u.clip_stamp = stamp
+}
+
+/// Every key a designer form's OnKey can get, as shortcuts named "key:<name>": letters ("a", Shift: "A"), digits,
+/// symbols ("+", "*", "%"...: with or without Shift, as keyboards type them), Enter, Escape, Backspace, Delete, Up,
+/// Down, Left, Right, Home, End, PageUp, PageDown, F1-F12 and Ctrl+A-Z ("Ctrl+C"; Ctrl+V's Event.text is the
+/// clipboard). Window keys come before the window's own, so a form that uses this types nothing into its fields.
+pub fn Ui.all_keys(mut u: Ui) {
+    let syms = "`-=[]\\;',./~!@#$$%^&*()_{}|:\"<>?"
+    for i in 0..syms.len() {
+        let c = syms[i..i + 1].clone()
+        u.shortcut("key:${c}", c)
+        u.shortcut("key:${c}", "shift+${c}")
+    }
+    u.shortcut("key:+", "plus")
+    u.shortcut("key:+", "shift+plus")
+    let letters = "abcdefghijklmnopqrstuvwxyz"
+    let upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    for i in 0..26 {
+        let c = letters[i..i + 1].clone()
+        let up = upper[i..i + 1].clone()
+        u.shortcut("key:${c}", c)
+        u.shortcut("key:${up}", "shift+${c}")
+        u.shortcut("key:${up}", "shift+${up}")
+        u.shortcut("key:Ctrl+${up}", "mod+${c}")
+    }
+    for d in 0..10 { u.shortcut("key:${d}", "${d}") }
+    let named = "enter Enter,escape Escape,backspace Backspace,delete Delete,up Up,down Down,left Left,right Right,home Home,end End,pageup PageUp,pagedown PageDown"
+    for pair in named.split(",") {
+        let sp = pair.find(" ") ?? 0
+        let name = pair[sp + 1..pair.len()].clone()
+        let combo = pair[0..sp].clone()
+        u.shortcut("key:${name}", combo)
+    }
+    for n in 1..13 { u.shortcut("key:F${n}", "f${n}") }
+}
+
+/// A watched file (Ui.watch) changed; its text is Event.text.
+pub fn Event.file(e: Event, key: str) -> bool { e.kind == "file" && e.key == key }
+
+/// The wall clock, on hosts that have one: Event.text is the local time as seconds since 1970-01-01 (the time
+/// zone's offset added). The desktop host sends one at the start; ticks carry the time too (Event.text).
+pub fn Event.clock(e: Event) -> bool { e.kind == "clock" }
+
+/// The records of a `*` watch: (name, content) pairs.
+pub fn watch_records(text: str) -> Vec<(str, str)> {
+    let out = Vec.new<(str, str)>()
+    if text == "" { return out }
+    for r in text.split("\u{1e}") {
+        let t = r.find("\t") ?? r.len()
+        if t < r.len() { out.push((r[0..t].clone(), r[t + 1..r.len()].clone())) }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------------------- events
+
+/// Kinds whose edits are decoded here (Ui.event_of_edit asks).
+pub fn edit4_kind(kind: str) -> bool {
+    kind == "dragger" || kind == "resizable" || kind == "resizable_v" || kind == "dnd" || kind == "canvas" || kind == "hover"
+    || kind == "keys" || kind == "vlist" || kind == "terminal" || kind == "dock"
+}
+
+/// What an edit (a drag report, a hover, a key, a scroll offset, a tap) on part `part` of block `k` means.
+pub fn Ui.event_of_edit4(mut u: Ui, k: u64, part: u64, key: str, kind: str, move text: str) -> Event {
+    if kind == "dragger" { return Event { kind: "drag", key: key.clone(), text } }
+    if kind == "canvas" { return Event { kind: "tap", key: key.clone(), text } }
+    if kind == "vlist" { u.memo.insert("vscroll:${key}", text.trim().clone()); return Event { kind: "scroll", key: key.clone(), text } }
+    if kind == "hover" {
+        if hover_of(text).on { u.memo.insert("hover:${key}", text.clone()) } else { let _ = u.memo.remove("hover:${key}") }
+        return Event { kind: "hover", key: key.clone(), text }
+    }
+    if kind == "keys" {
+        if text == "@focus" { u.memo.insert("keys:${key}", "1"); return Event {} }
+        if text == "@blur" { u.memo.insert("keys:${key}", "0"); return Event {} }
+        return Event { kind: "change", key: key.clone(), text }
+    }
+    if kind == "terminal" {
+        if text.ends_with("\n") { return Event { kind: "submit", key: key.clone(), text: text[0..text.len() - 1].clone() } }
+        return Event { kind: "change", key: key.clone(), text }
+    }
+    let d = drag_of(text)
+    if kind == "resizable" || kind == "resizable_v" {
+        let mk = "split:${key}"
+        let now = (std.num.parse_f64(u.values.lookup(k) ?? "0.5") ?? 0.5).to_f32()
+        if d.phase == "s" { u.memo.insert(mk.clone(), "${now}") }
+        let start = (std.num.parse_f64(u.memo.lookup(mk) ?? "") ?? now.to_f64()).to_f32()
+        if d.ended() { let _ = u.memo.remove(mk) }
+        return Event { kind: "change", key: key.clone(), text: "${split_ratio_from(start, text, kind == "resizable_v")}" }
+    }
+    if kind == "dnd" && part >= 10 {
+        let i = ((part - 10) / 4).to_i64()
+        let v = (u.values.lookup(k) ?? "0\t").split("\t")
+        let n = std.num.parse_u64(v[0]) ?? 0
+        let has_target = v.len() > 1 && v[1] != ""
+        let mk = "dnd:${key}"
+        if d.phase == "c" { let _ = u.memo.remove(mk); return Event {} }
+        if d.tap() { let _ = u.memo.remove(mk); return Event { kind: "choose", key: key.clone(), index: i } }
+        let to = drop_index(text, n, has_target)
+        if d.ended() {
+            let _ = u.memo.remove(mk)
+            if to == i || to == i + 1 { return Event {} }
+            return Event { kind: "drop", key: key.clone(), index: i, text: if to == -2 { "target" } else { "${to}" } }
+        }
+        u.memo.insert(mk, "${i} ${to} ${d.y}")
+        return Event {}
+    }
+    if kind == "dock" {
+        let (g, t) = dock_part(part)
+        if g < 0 || t < 0 { return Event {} }
+        let layout = u.values.lookup(k) ?? ""
+        let groups = dock_groups(layout).len()
+        let mk = "dock:${key}"
+        if d.phase == "c" { let _ = u.memo.remove(mk); return Event {} }
+        if d.tap() { let _ = u.memo.remove(mk); return Event { kind: "change", key: key.clone(), text: dock_open(layout, g.to_u64(), t.to_u64()) } }
+        let to = dock_drop(text, groups, 3)
+        if d.ended() {
+            let _ = u.memo.remove(mk)
+            if to == g || to == -2 { return Event {} }
+            // a group's only tab split off to an edge: nothing changes
+            if dock_groups(layout)[g.to_u64()].len() == 1 && (to < 0 || to.to_u64() >= groups) { return Event {} }
+            return Event { kind: "change", key: key.clone(), text: dock_move(layout, g.to_u64(), t.to_u64(), to) }
+        }
+        u.memo.insert(mk, "${g} ${t} ${to}")
+        return Event {}
+    }
+    Event { kind: "change", key: key.clone(), text }
+}
+
+/// Presses on the components above (Event {} when the part means nothing).
+fn Ui.event_of_part4(mut u: Ui, k: u64, part: u64, key: str, kind: str) -> Event {
+    if kind == "rich" && part >= 10 && part < 70 {
+        let i = ((part - 10) / 10).to_i64()
+        if i == 5 {
+            let mk = "rich:${key}"
+            let now = (u.memo.lookup(mk) ?? "") == "1"
+            u.memo.insert(mk, if now { "0" } else { "1" })
+            return Event {}
+        }
+        return Event { kind: "change", key: key.clone(), text: rich_apply(u.values.lookup(k) ?? "", i) }
+    }
+    if kind == "hover" && (part == 9 || part == 5) { let _ = u.memo.remove("hover:${key}"); return Event {} }
+    Event {}
+}

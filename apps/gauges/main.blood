@@ -1,0 +1,457 @@
+namespace gauges
+
+// Gauges: a system monitor. CPU (all cores), memory, disks, network and processes, with live charts, read from
+// Linux's /proc and /sys once a second (Ui.watch: the desktop host reads the files). Where there is no /proc to
+// read (the web, Android's sandbox) it says so.
+
+pub struct Gauges {
+    tab: i64 = 0
+    have: bool = false
+    host: str = ""
+    kernel: str = ""
+    model: str = ""
+    uptime: f64 = 0.0
+    load: str = ""
+    cpu_prev: Vec<CpuTimes> = Vec.new<CpuTimes>()
+    cores: Vec<f64> = Vec.new<f64>()
+    cpu_hist: Vec<f64> = Vec.new<f64>()
+    mem: Mem = Mem {}
+    mem_hist: Vec<f64> = Vec.new<f64>()
+    nets: Vec<NetIf> = Vec.new<NetIf>()
+    rx_hist: Vec<f64> = Vec.new<f64>()
+    tx_hist: Vec<f64> = Vec.new<f64>()
+    disks: Vec<Disk> = Vec.new<Disk>()
+    sizes: str = ""
+    procs: Vec<Proc> = Vec.new<Proc>()
+    /// CPU ticks in the last second over all cores (for the processes' shares)
+    dt_ticks: f64 = 0.0
+    sort: i64 = 2
+    desc: bool = true
+    q: str = ""
+    psel: i64 = -1
+    paused: bool = false
+    depth: i64 = 0
+}
+
+const HIST: u64 = 60
+const PAGE: f64 = 4096.0
+const TICKS_PER_SEC: f64 = 100.0
+
+impl cell.App for Gauges {
+    fn view(s: Self, mut ui: cell.Ui) {
+        let _lk = apply_look(mut ui)
+        ui.every(1000)
+        if !s.paused {
+            ui.watch("stat", "/proc/stat")
+            ui.watch("mem", "/proc/meminfo")
+            ui.watch("net", "/proc/net/dev")
+            ui.watch("disk", "/proc/diskstats")
+            ui.watch("load", "/proc/loadavg")
+            ui.watch("up", "/proc/uptime")
+            if s.tab == 0 || s.tab == 1 { ui.watch("procs", "/proc/*/stat") }
+        }
+        if s.tab == 2 { ui.watch("sizes", "/sys/block/*/size") }
+        if s.model == "" { ui.watch("cpuinfo", "/proc/cpuinfo") }
+        if s.host == "" { ui.watch("host", "/proc/sys/kernel/hostname") }
+        if s.kernel == "" { ui.watch("kernel", "/proc/sys/kernel/osrelease") }
+        ui.shortcut("t0", "mod+1")
+        ui.shortcut("t1", "mod+2")
+        ui.shortcut("t2", "mod+3")
+        ui.shortcut("t3", "mod+4")
+        ui.shortcut("pause", "space")
+        let bg = ui.theme.bg.clone()
+        let w = ui.w
+        ui.col(cell.Layout { grow: true, bg }) { mut ui =>
+            head(s, mut ui, w < 720.0)
+            ui.divider()
+            if !s.have {
+                ui.col(cell.Layout { grow: true, justify: "center", align: "center", pad: 24.0 }) { mut ui =>
+                    ui.empty_state("", "cell:activity", "System numbers are not available here",
+                        "Gauges reads Linux's /proc and /sys. This build has no access to them (the web and Android keep apps in a sandbox); run the Linux build to see your machine.", "")
+                }
+            } else {
+                ui.scroll(cell.Layout { gap: 14.0, pad: if w < 720.0 { 12.0 } else { 18.0 } }) { mut ui =>
+                    if s.tab == 0 { overview(s, mut ui, w) }
+                    else if s.tab == 1 { processes(s, mut ui, w) }
+                    else if s.tab == 2 { disks(s, mut ui) }
+                    else { network(s, mut ui, w) }
+                }
+            }
+        }
+    }
+
+    fn on(mut s: Self, e: cell.Event) { on_event(mut s, e) }
+}
+
+fn head(s: Gauges, mut ui: cell.Ui, phone: bool) {
+    let lk = look_of(ui.theme.dark)
+    ui.col(cell.Layout { gap: 10.0, pad: 12.0, bg: lk.side.clone() }) { mut ui =>
+        ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+            ui.icon("cell:activity", 22.0)
+            ui.style("color", lk.accent.clone())
+            ui.label("Gauges")
+            ui.class("font-bold text-lg")
+            if s.have && !phone { ui.caption("${s.host} · Linux ${s.kernel} · up ${uptime_text(s.uptime)}") }
+            ui.spacer()
+            if s.have { ui.toggle("pause", if s.paused { "Paused" } else { "Live" }, !s.paused) }
+        }
+        if phone { ui.segmented("tab", "Overview\nProcesses\nDisks\nNetwork", s.tab) }
+        else { ui.tabs("tab", "Overview\nProcesses\nDisks\nNetwork", s.tab) }
+    }
+}
+
+/// A chart of the last minute on a canvas: percent (0..100) or a rate scaled to its largest value.
+fn history(mut ui: cell.Ui, a: Vec<f64>, b: Vec<f64>, colour_a: str, colour_b: str, fill_a: str, percent: bool, w: f32, h: f32) {
+    let lk = look_of(ui.theme.dark)
+    let p = cell.Paint.new(w, h)
+    let (_lo, hi_a) = range_of(a)
+    let (_lo2, hi_b) = range_of(b)
+    let hi = if percent { 100.0 } else { if hi_a > hi_b { hi_a * 1.15 } else { hi_b * 1.15 } }
+    let top = if hi <= 0.0 { 1.0 } else { hi }
+    for g in 0..5 {
+        let y = 8.0 + (h - 16.0) * g.to_f32() / 4.0
+        p.line(0.0, y, w - 58.0, y, lk.grid.clone(), 1.0)
+        let v = top - top * g.to_f64() / 4.0
+        p.text(w - 52.0, y - 7.0, if percent { "${v.to_i64()}%" } else { rate_text(v) }, lk.muted.clone(), 10.0)
+    }
+    if b.len() > 1 { plot_series(mut p, pad_left(b), 0.0, top, 0.0, 8.0, w - 58.0, h - 8.0, colour_b, "", 2.0) }
+    if a.len() > 1 { plot_series(mut p, pad_left(a), 0.0, top, 0.0, 8.0, w - 58.0, h - 8.0, colour_a, fill_a, 2.0) }
+    ui.canvas("", -1.0, h, p)
+}
+
+/// A minute of points; while fewer have come, the first one stands in for the seconds before it.
+fn pad_left(v: Vec<f64>) -> Vec<f64> {
+    if v.len() >= HIST || v.len() == 0 { return v.clone() }
+    let out = Vec.new<f64>()
+    for _ in 0..(HIST - v.len()) { out.push(v[0]) }
+    for x in v { out.push(x) }
+    out
+}
+
+/// A chart series' colour (look.blood's series_colour) mixed into the background: the area under its line.
+fn series_tint(dark: bool, i: i64) -> str {
+    if dark { if i == 0 { "#14304f" } else if i == 2 { "#123020" } else if i == 3 { "#2c1a36" } else { "#3a2a12" } }
+    else { if i == 0 { "#e3eefa" } else if i == 2 { "#ddf1e3" } else if i == 3 { "#f1e6f7" } else { "#fbe9d9" } }
+}
+
+fn rate_text(v: f64) -> str { "${bytes_text(v)}/s" }
+
+fn overview(s: Gauges, mut ui: cell.Ui, w: f32) {
+    let lk = look_of(ui.theme.dark)
+    let cpu = if s.cpu_hist.len() > 0 { s.cpu_hist[s.cpu_hist.len() - 1] } else { 0.0 }
+    let used = s.mem.total - s.mem.avail
+    let mp = if s.mem.total > 0.0 { used / s.mem.total * 100.0 } else { 0.0 }
+    let rx = 0.0
+    let tx = 0.0
+    for n in s.nets { rx = rx + n.rx_rate; tx = tx + n.tx_rate }
+    ui.grid(if w >= 1000.0 { 4 } else { 2 }, 12.0) { mut ui =>
+        tile(mut ui, "CPU", "${fixed(cpu, 0)}%", "${s.cores.len()} cores · load ${s.load}", cpu / 100.0)
+        tile(mut ui, "Memory", "${fixed(mp, 0)}%", "${bytes_text(used)} of ${bytes_text(s.mem.total)}", mp / 100.0)
+        tile(mut ui, "Network", "↓ ${rate_text(rx)}", "↑ ${rate_text(tx)}", -1.0)
+        tile(mut ui, "Processes", "${s.procs.len()}", "${running(s)} running", -1.0)
+    }
+    let cw = if w >= 1000.0 { (w - 36.0 - 12.0) / 2.0 } else { w - 36.0 }
+    let two = w >= 1000.0
+    ui.row(cell.Layout { gap: 12.0, cls: if two { "" } else { "flex-col" } }) { mut ui =>
+        ui.col(cell.Layout { gap: 10.0, pad: 14.0, bg: lk.card.clone(), radius: 14.0, grow: true }) { mut ui =>
+            ui.row(cell.Layout { align: "center" }) { mut ui => ui.label("CPU · last minute"); ui.spacer(); ui.caption(s.model) }
+            history(mut ui, s.cpu_hist, Vec.new<f64>(), lk.accent.clone(), "", series_tint(lk.dark, 0), true, cw - 28.0, 150.0)
+            cores(s, mut ui)
+        }
+        ui.col(cell.Layout { gap: 10.0, pad: 14.0, bg: lk.card.clone(), radius: 14.0, grow: true }) { mut ui =>
+            ui.row(cell.Layout { align: "center" }) { mut ui => ui.label("Memory · last minute"); ui.spacer(); ui.caption("${bytes_text(s.mem.avail)} available") }
+            history(mut ui, s.mem_hist, Vec.new<f64>(), series_colour(lk.dark, 3), "", series_tint(lk.dark, 3), true, cw - 28.0, 150.0)
+            bar_line(mut ui, "Used", used, s.mem.total)
+            bar_line(mut ui, "Cache and buffers", s.mem.cached + s.mem.buffers, s.mem.total)
+            if s.mem.swap_total > 0.0 { bar_line(mut ui, "Swap", s.mem.swap_total - s.mem.swap_free, s.mem.swap_total) }
+        }
+    }
+    ui.col(cell.Layout { gap: 10.0, pad: 14.0, bg: lk.card.clone(), radius: 14.0, grow: true }) { mut ui =>
+        ui.row(cell.Layout { align: "center" }) { mut ui => ui.label("Top processes"); ui.spacer(); ui.button("t1", "All processes") }
+        table(s, mut ui, 6, 2, true)
+    }
+}
+
+fn tile(mut ui: cell.Ui, caption: str, value: str, sub: str, frac: f64) {
+    let lk = look_of(ui.theme.dark)
+    ui.col(cell.Layout { gap: 6.0, pad: 14.0, bg: lk.card.clone(), radius: 14.0 }) { mut ui =>
+        ui.caption(caption.upper())
+        ui.label(value)
+        ui.class("text-2xl font-bold")
+        ui.caption(sub)
+        if frac >= 0.0 { ui.progress(clamp(frac, 0.0, 1.0).to_f32()) }
+    }
+}
+
+fn bar_line(mut ui: cell.Ui, caption: str, v: f64, total: f64) {
+    ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+        ui.col(cell.Layout { width: 140.0 }) { mut ui => ui.caption(caption) }
+        ui.col(cell.Layout { grow: true }) { mut ui => ui.progress(if total > 0.0 { (v / total).to_f32() } else { 0.0 }) }
+        ui.col(cell.Layout { width: 90.0, align: "end" }) { mut ui => ui.caption(bytes_text(v)) }
+    }
+}
+
+fn cores(s: Gauges, mut ui: cell.Ui) {
+    let cols: i64 = if ui.w < 720.0 { 1 } else if s.cores.len() > 8 { 4 } else { 2 }
+    ui.grid(cols, 8.0) { mut ui =>
+        for i in 0..s.cores.len() {
+            ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+                ui.col(cell.Layout { width: 46.0 }) { mut ui => ui.caption("CPU ${i}") }
+                ui.col(cell.Layout { grow: true }) { mut ui => ui.progress((s.cores[i] / 100.0).to_f32()) }
+                ui.col(cell.Layout { width: 38.0, align: "end" }) { mut ui => ui.caption("${fixed(s.cores[i], 0)}%") }
+            }
+        }
+    }
+}
+
+fn running(s: Gauges) -> i64 {
+    let n: i64 = 0
+    for p in s.procs { if p.state == "R" { n = n + 1 } }
+    n
+}
+
+/// The processes, sorted by `sort` (0 name, 1 pid, 2 CPU, 3 memory, 4 threads, 5 state), filtered by the search.
+fn sorted(s: Gauges, sort: i64, desc: bool) -> Vec<Proc> {
+    let out = Vec.new<Proc>()
+    let ql = s.q.trim().lower()
+    for p in s.procs {
+        if ql != "" && !p.name.lower().contains(ql) && "${p.pid}" != ql { continue }
+        let at = out.len()
+        for k in 0..out.len() {
+            if before(p, out[k], sort, desc) { at = k; break }
+        }
+        let next = Vec.new<Proc>()
+        for k in 0..out.len() { if k == at { next.push(p.clone()) }; next.push(out[k].clone()) }
+        if at == out.len() { next.push(p.clone()) }
+        out = next
+    }
+    out
+}
+
+fn before(a: Proc, b: Proc, sort: i64, desc: bool) -> bool {
+    let x = if sort == 0 { cmp_str(a.name.lower(), b.name.lower()) } else if sort == 1 { cmp_f(a.pid.to_f64(), b.pid.to_f64()) }
+        else if sort == 2 { cmp_f(a.cpu, b.cpu) } else if sort == 3 { cmp_f(a.mem, b.mem) } else if sort == 4 { cmp_f(a.threads.to_f64(), b.threads.to_f64()) }
+        else { cmp_str(a.state, b.state) }
+    if x == 0 { return a.pid < b.pid }
+    if desc { x > 0 } else { x < 0 }
+}
+
+fn cmp_f(a: f64, b: f64) -> i64 { if a < b { -1 } else if a > b { 1 } else { 0 } }
+
+fn cmp_str(a: str, b: str) -> i64 {
+    let n = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..n { if a.byte(i) != b.byte(i) { return if a.byte(i) < b.byte(i) { -1 } else { 1 } } }
+    if a.len() < b.len() { -1 } else if a.len() > b.len() { 1 } else { 0 }
+}
+
+/// The process table: name, PID, CPU, memory, threads, state.
+fn table(s: Gauges, mut ui: cell.Ui, most: u64, sort: i64, fixed_sort: bool) {
+    let v = sorted(s, sort, if fixed_sort { true } else { s.desc })
+    let rows = ""
+    let n = 0u64
+    for p in v {
+        if n >= most { break }
+        n = n + 1
+        if rows != "" { rows.push("\n") }
+        rows.push("${p.name}\t${p.pid}\t${fixed(p.cpu, 1)}%\t${bytes_text(p.mem)}\t${p.threads}\t${state_name(p.state)}")
+    }
+    let tv = cell.TableView { sort: if fixed_sort { -1 } else { s.sort }, desc: s.desc, empty: "No processes match", height: if fixed_sort { -1.0 } else { ui.h - 230.0 } }
+    ui.data_table(if fixed_sort { "top" } else { "procs" }, "Name:3\tPID\tCPU\tMemory\tThreads\tState", rows, tv)
+}
+
+fn processes(s: Gauges, mut ui: cell.Ui, w: f32) {
+    ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+        ui.col(cell.Layout { grow: true }) { mut ui => ui.search("q", s.q, "Filter by name or PID") }
+        ui.caption("${s.procs.len()} processes · ${running(s)} running")
+    }
+    table(s, mut ui, 400, s.sort, false)
+    ui.caption("Sorted by ${sort_name(s.sort)}; press a column's title to sort by it. CPU is the share of one core.")
+}
+
+fn sort_name(k: i64) -> str {
+    if k == 0 { "name" } else if k == 1 { "PID" } else if k == 2 { "CPU" } else if k == 3 { "memory" } else if k == 4 { "threads" } else { "state" }
+}
+
+fn disks(s: Gauges, mut ui: cell.Ui) {
+    let lk = look_of(ui.theme.dark)
+    if s.disks.len() == 0 { ui.empty_state("", "cell:disk", "No disks found", "Nothing in /proc/diskstats looks like a whole disk.", ""); return }
+    for d in s.disks {
+        let size = size_of(s.sizes, d.name)
+        ui.col(cell.Layout { gap: 10.0, pad: 14.0, bg: lk.card.clone(), radius: 14.0, grow: true }) { mut ui =>
+            ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+                ui.icon("cell:disk", 22.0)
+                ui.style("color", lk.accent.clone())
+                ui.col(cell.Layout { gap: 2.0 }) { mut ui =>
+                    ui.label("/dev/${d.name}")
+                    ui.class("font-bold")
+                    ui.caption(if size > 0.0 { "${bytes_text(size)} disk" } else { "disk" })
+                }
+                ui.spacer()
+                ui.col(cell.Layout { gap: 2.0, align: "end" }) { mut ui =>
+                    ui.label("Read ${rate_text(d.rd_rate)}")
+                    ui.label("Write ${rate_text(d.wr_rate)}")
+                }
+            }
+            ui.row(cell.Layout { gap: 16.0 }) { mut ui =>
+                ui.caption("Read since boot ${bytes_text(d.rd)}")
+                ui.caption("Written since boot ${bytes_text(d.wr)}")
+            }
+        }
+    }
+}
+
+/// A disk's size from the /sys/block/*/size records (512-byte sectors).
+fn size_of(sizes: str, name: str) -> f64 {
+    for r in cell.watch_records(sizes) {
+        let (n, text) = r.clone()
+        if n == name { return numf(text, 0.0) * 512.0 }
+    }
+    0.0
+}
+
+fn network(s: Gauges, mut ui: cell.Ui, w: f32) {
+    let lk = look_of(ui.theme.dark)
+    ui.col(cell.Layout { gap: 10.0, pad: 14.0, bg: lk.card.clone(), radius: 14.0, grow: true }) { mut ui =>
+        ui.row(cell.Layout { gap: 14.0, align: "center" }) { mut ui =>
+            ui.label("Traffic · last minute")
+            ui.spacer()
+            ui.label("● down")
+            ui.style("color", series_colour(lk.dark, 2))
+            ui.label("● up")
+            ui.style("color", series_colour(lk.dark, 1))
+        }
+        history(mut ui, s.rx_hist, s.tx_hist, series_colour(lk.dark, 2), series_colour(lk.dark, 1), series_tint(lk.dark, 2), false, w - 64.0, 200.0)
+    }
+    if s.nets.len() == 0 { ui.empty_state("", "cell:network", "No network interfaces", "Only the loopback interface is up.", ""); return }
+    let rows = ""
+    for n in s.nets {
+        if rows != "" { rows.push("\n") }
+        rows.push("${n.name}\t${rate_text(n.rx_rate)}\t${rate_text(n.tx_rate)}\t${bytes_text(n.rx)}\t${bytes_text(n.tx)}")
+    }
+    ui.data_table("nets", "Interface:2\tDown\tUp\tReceived\tSent", rows, cell.TableView {})
+}
+
+// ---------------------------------------------------------------------------------------------- events
+
+/// A new reading of a file (Event.file).
+pub fn take(mut s: Gauges, key: str, text: str) {
+    s.have = true
+    if key == "stat" {
+        let now = parse_cpu(text)
+        if s.cpu_prev.len() == now.len() && now.len() > 0 {
+            s.cpu_hist = pushed(s.cpu_hist, busy_pct(s.cpu_prev[0], now[0]), HIST)
+            let cs = Vec.new<f64>()
+            for i in 1..now.len() { cs.push(busy_pct(s.cpu_prev[i], now[i])) }
+            s.cores = cs
+            s.dt_ticks = (now[0].total - s.cpu_prev[0].total) / (if now.len() > 1 { (now.len() - 1).to_f64() } else { 1.0 })
+        }
+        s.cpu_prev = now
+    } else if key == "mem" {
+        s.mem = parse_mem(text)
+        s.mem_hist = pushed(s.mem_hist, if s.mem.total > 0.0 { (s.mem.total - s.mem.avail) / s.mem.total * 100.0 } else { 0.0 }, HIST)
+    } else if key == "net" {
+        let now = parse_net(text)
+        let rx = 0.0
+        let tx = 0.0
+        for i in 0..now.len() {
+            for o in s.nets {
+                if o.name == now[i].name {
+                    now[i].rx_rate = if now[i].rx >= o.rx { now[i].rx - o.rx } else { 0.0 }
+                    now[i].tx_rate = if now[i].tx >= o.tx { now[i].tx - o.tx } else { 0.0 }
+                }
+            }
+            rx = rx + now[i].rx_rate
+            tx = tx + now[i].tx_rate
+        }
+        if s.nets.len() > 0 { s.rx_hist = pushed(s.rx_hist, rx, HIST); s.tx_hist = pushed(s.tx_hist, tx, HIST) }
+        s.nets = now
+    } else if key == "disk" {
+        let now = parse_diskstats(text)
+        for i in 0..now.len() {
+            for o in s.disks {
+                if o.name == now[i].name { now[i].rd_rate = now[i].rd - o.rd; now[i].wr_rate = now[i].wr - o.wr }
+            }
+        }
+        s.disks = now
+    } else if key == "procs" {
+        let old = s.procs.clone()
+        let now = Vec.new<Proc>()
+        for r in cell.watch_records(text) {
+            let (name, line) = r.clone()
+            let pid = int(name, -1)
+            if pid <= 0 { continue }
+            let p = parse_proc(pid, line, PAGE)
+            for o in old {
+                if o.pid == pid {
+                    // the share of one core: CPU ticks used over the ticks a core had in the last reading
+                    let per_core = if s.dt_ticks > 0.0 { s.dt_ticks } else { TICKS_PER_SEC }
+                    p.cpu = clamp((p.ticks - o.ticks) / per_core * 100.0, 0.0, 6400.0)
+                    break
+                }
+            }
+            now.push(p)
+        }
+        s.procs = now
+    } else if key == "load" {
+        let f = fields(text)
+        s.load = if f.len() >= 3 { "${f[0]} ${f[1]} ${f[2]}" } else { "" }
+    } else if key == "up" {
+        let f = fields(text)
+        s.uptime = if f.len() > 0 { numf(f[0], 0.0) } else { 0.0 }
+    } else if key == "cpuinfo" { s.model = cpu_model(text) }
+    else if key == "host" { s.host = text.trim().clone() }
+    else if key == "kernel" { s.kernel = text.trim().clone() }
+    else if key == "sizes" { s.sizes = text.clone() }
+}
+
+fn on_event(mut s: Gauges, e: cell.Event) {
+    if e.kind == "file" { take(mut s, e.key, e.text); return }
+    if e.chosen("tab") { s.tab = e.index }
+    for k in 0i64..4 { if e.pressed("t${k}") { s.tab = k } }
+    if e.pressed("pause") { s.paused = !s.paused }
+    if e.changed("q") { s.q = e.text.clone() }
+    if e.sorted("procs") { s.sort = e.index; s.desc = e.text == "desc" }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+    provide { std.sys.SystemFs } {
+        provide { ui.WindowHost } {
+            // BLOODCELL_SIZE=WxH opens the window at another size (a phone-width check: 400x820)
+            let size = (try { std.os.env("BLOODCELL_SIZE")? } catch { _ => "" }).split("x")
+            let ww = if size.len() == 2 { (std.num.parse_f64(size[0]) ?? 1180.0).to_f32() } else { 1180.0 }
+            let wh = if size.len() == 2 { (std.num.parse_f64(size[1]) ?? 800.0).to_f32() } else { 800.0 }
+            // BLOODCELL_HOSTNAME shows another name than the machine's (screenshots)
+            let host = try { std.os.env("BLOODCELL_HOSTNAME")? } catch { _ => "" }
+            cell.run_themed("Gauges", ww, wh, cell.Theme.system(), Gauges { host })
+        }
+    }
+    }
+}
+
+test "readings become numbers and rates" {
+    let s = Gauges {}
+    take(mut s, "stat", "cpu  100 0 100 700 100 0 0 0\ncpu0 50 0 50 350 50 0 0 0\ncpu1 50 0 50 350 50 0 0 0\n")
+    assert s.have && s.cpu_hist.len() == 0
+    take(mut s, "stat", "cpu  200 0 200 800 100 0 0 0\ncpu0 100 0 100 400 50 0 0 0\ncpu1 100 0 100 400 50 0 0 0\n")
+    assert s.cpu_hist.len() == 1 && s.cores.len() == 2 && s.dt_ticks == 150.0
+    take(mut s, "procs", "1\t1 (init) S 0 1 1 0 -1 0 0 0 0 0 10 5 0 0 20 0 1 0 1 1000 100 0\u{1e}self\t9 (x) R")
+    assert s.procs.len() == 1 && s.procs[0].name == "init"
+    take(mut s, "procs", "1\t1 (init) S 0 1 1 0 -1 0 0 0 0 0 40 5 0 0 20 0 1 0 1 1000 100 0")
+    assert s.procs[0].cpu == 20.0
+    take(mut s, "net", "  eth0: 1000 10 0 0 0 0 0 0 2000 20 0 0 0 0 0 0\n")
+    take(mut s, "net", "  eth0: 4000 10 0 0 0 0 0 0 2500 20 0 0 0 0 0 0\n")
+    assert s.nets[0].rx_rate == 3000.0 && s.rx_hist.len() == 1
+}
+
+test "processes sort by any column and filter" {
+    let s = Gauges {}
+    s.procs.push(Proc { pid: 3, name: "beta", cpu: 5.0, mem: 10.0 })
+    s.procs.push(Proc { pid: 1, name: "alpha", cpu: 50.0, mem: 5.0 })
+    s.procs.push(Proc { pid: 2, name: "gamma", cpu: 1.0, mem: 99.0 })
+    assert sorted(s, 2, true)[0].name == "alpha"
+    assert sorted(s, 3, true)[0].name == "gamma"
+    assert sorted(s, 0, false)[0].name == "alpha" && sorted(s, 1, true)[0].pid == 3
+    s.q = "ta"
+    assert sorted(s, 0, false).len() == 1
+}

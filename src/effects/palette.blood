@@ -1,0 +1,194 @@
+namespace cell
+
+// Palette from a picture: the accent a wallpaper suggests (the hue covering most of it, weighted towards colours
+// that read as colours) and the light and dark colour sets built around it. Ported from smooth's `shapes` crate
+// (colour.rs, MIT OR Apache-2.0; see THIRD_PARTY.md). Pure Blood: give it RGBA pixels (cell.palette_of_file, on the desktop,
+// reads and decodes a picture for you: effects/fx_host.blood).
+
+/// An RGB colour with alpha, each 0..1.
+@derive(Copy)
+pub struct Rgbf { r: f32 = 0.0, g: f32 = 0.0, b: f32 = 0.0, a: f32 = 1.0 }
+
+pub fn Rgbf.hex(c: Rgbf) -> str {
+    if c.a >= 0.999 { "#${fx_h2(c.r)}${fx_h2(c.g)}${fx_h2(c.b)}" } else { "#${fx_h2(c.r)}${fx_h2(c.g)}${fx_h2(c.b)}${fx_h2(c.a)}" }
+}
+
+fn fx_h2(v: f32) -> str { hex2(v * 255.0) }
+
+pub fn Rgbf.parse(s: str) -> Rgbf {
+    let v = hex_rgba(s)
+    Rgbf { r: v[0] / 255.0, g: v[1] / 255.0, b: v[2] / 255.0, a: v[3] / 255.0 }
+}
+
+pub fn Rgbf.alpha(c: Rgbf, a: f32) -> Rgbf { Rgbf { r: c.r, g: c.g, b: c.b, a } }
+
+pub fn Rgbf.mix(c: Rgbf, o: Rgbf, t: f32) -> Rgbf {
+    Rgbf { r: mix(c.r, o.r, t), g: mix(c.g, o.g, t), b: mix(c.b, o.b, t), a: mix(c.a, o.a, t) }
+}
+
+fn lin(c: f32) -> f32 { if c <= 0.04045 { c / 12.92 } else { std.f32.pow((c + 0.055) / 1.055, 2.4) } }
+
+pub fn Rgbf.luminance(c: Rgbf) -> f32 { 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b) }
+
+/// WCAG contrast ratio (1..21).
+pub fn Rgbf.contrast(c: Rgbf, o: Rgbf) -> f32 {
+    let a = c.luminance()
+    let b = o.luminance()
+    let hi = if a > b { a } else { b }
+    let lo = if a > b { b } else { a }
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Hue (degrees), saturation and lightness (0..1).
+pub fn Rgbf.hsl(c: Rgbf) -> (f32, f32, f32) {
+    let mx = if c.r > c.g { if c.r > c.b { c.r } else { c.b } } else { if c.g > c.b { c.g } else { c.b } }
+    let mn = if c.r < c.g { if c.r < c.b { c.r } else { c.b } } else { if c.g < c.b { c.g } else { c.b } }
+    let l = (mx + mn) / 2.0
+    let d = mx - mn
+    if d < 0.00001 { return (0.0, 0.0, l) }
+    let den = 1.0 - std.f32.abs(2.0 * l - 1.0)
+    let s = d / (if den > 0.00001 { den } else { 0.00001 })
+    let h = if mx == c.r { rem6((c.g - c.b) / d) } else if mx == c.g { (c.b - c.r) / d + 2.0 } else { (c.r - c.g) / d + 4.0 }
+    (h * 60.0, if s > 1.0 { 1.0 } else { s }, l)
+}
+
+fn rem6(x: f32) -> f32 { let r = x - 6.0 * std.f32.floor(x / 6.0); r }
+
+pub fn Rgbf.from_hsl(h: f32, s: f32, l: f32) -> Rgbf {
+    let c = (1.0 - std.f32.abs(2.0 * l - 1.0)) * s
+    let hh = h - 360.0 * std.f32.floor(h / 360.0)
+    let hp = hh / 60.0
+    let m2 = hp - 2.0 * std.f32.floor(hp / 2.0)
+    let x = c * (1.0 - std.f32.abs(m2 - 1.0))
+    let k = std.f32.floor(hp)
+    let r = if k < 1.0 { c } else if k < 2.0 { x } else if k < 4.0 { 0.0 } else if k < 5.0 { x } else { c }
+    let g = if k < 1.0 { x } else if k < 3.0 { c } else if k < 4.0 { x } else { 0.0 }
+    let b = if k < 2.0 { 0.0 } else if k < 3.0 { x } else if k < 5.0 { c } else { x }
+    let m = l - c / 2.0
+    Rgbf { r: r + m, g: g + m, b: b + m, a: 1.0 }
+}
+
+/// The hue that covers most of the picture (RGBA bytes), weighted towards colours that read as colours; .None
+/// for a grey picture. Every `step`-th pixel is looked at (1 all of them; a big wallpaper reads fine with 7).
+pub fn accent_of(rgba: [u8], step: u64) -> Option<Rgbf> {
+    let w = Vec.new<f32>()
+    let sr = Vec.new<f32>()
+    let sg = Vec.new<f32>()
+    let sb = Vec.new<f32>()
+    for _ in 0..36 { w.push(0.0); sr.push(0.0); sg.push(0.0); sb.push(0.0) }
+    let n: f32 = 0.0
+    let px = rgba.len() / 4
+    let st = if step > 0 { step } else { 1u64 }
+    let i = 0u64
+    while i < px {
+        let o = i * 4
+        i = i + st
+        if rgba[o + 3] <= 128u8 { continue }
+        let c = Rgbf { r: rgba[o].to_f32() / 255.0, g: rgba[o + 1].to_f32() / 255.0, b: rgba[o + 2].to_f32() / 255.0 }
+        let (h, s, l) = c.hsl()
+        n = n + 1.0
+        let k = s * std.f32.pow(1.0 - std.f32.abs(2.0 * l - 1.0), 0.7)
+        if k < 0.06 { continue }
+        let b = (h / 10.0).to_u64() % 36
+        w[b] = w[b] + k
+        sr[b] = sr[b] + c.r * k
+        sg[b] = sg[b] + c.g * k
+        sb[b] = sb[b] + c.b * k
+    }
+    let best = 0u64
+    let best_v = -1.0
+    for j in 0..36 {
+        let v = w[j] + 0.6 * (w[(j + 1) % 36] + w[(j + 35) % 36])
+        if v > best_v { best_v = v; best = j }
+    }
+    if w[best] == 0.0 || w[best] < n * 0.004 { return .None }
+    .Some(vivid(Rgbf { r: sr[best] / w[best], g: sg[best] / w[best], b: sb[best] / w[best] }))
+}
+
+/// The same hue in the range where it works as an accent on dark and light surfaces.
+pub fn vivid(c: Rgbf) -> Rgbf {
+    let (h, s, l) = c.hsl()
+    let out = Rgbf.from_hsl(h, clampf(s, 0.55, 0.85), clampf(l, 0.58, 0.68))
+    // blues and violets look darker than their lightness says
+    for _ in 0..8 {
+        if out.contrast(Rgbf.parse("#131318")) >= 5.0 { break }
+        out = out.mix(Rgbf { r: 1.0, g: 1.0, b: 1.0 }, 0.08)
+    }
+    out
+}
+
+fn clampf(x: f32, lo: f32, hi: f32) -> f32 { if x < lo { lo } else if x > hi { hi } else { x } }
+
+/// A colour set around an accent, for light or dark surfaces ("#rrggbb" / "#rrggbbaa" strings, ready for
+/// Layout.bg, Ui.style and cell.Theme).
+pub struct Palette {
+    dark: bool = false
+    text: str = "#16161a"
+    dim: str = "#0000009e"
+    faint: str = "#00000070"
+    card: str = "#ffffff75"
+    track: str = "#00000014"
+    raised: str = "#ffffffe0"
+    line: str = "#00000014"
+    accent: str = "#007aff"
+    on_accent: str = "#ffffff"
+    /// glass tint, top and bottom
+    tint: str = "#f7f7faf0"
+    tint2: str = "#eef0f8f5"
+    /// the opaque fallback where there is no blur
+    solid: str = "#f2f2f7"
+    rim: str = "#ffffffb3"
+    good: str = "#16a34a"
+    warn: str = "#b45309"
+    bad: str = "#dc2626"
+}
+
+/// The light (`dark` false) or dark palette around `accent`; `strength` (0.3..0.95) how much glass tints.
+pub fn Palette.new(dark: bool, accent: Rgbf, strength_in: f32) -> Palette {
+    let (h, _s, _l) = accent.hsl()
+    let strength = clampf(strength_in, 0.3, 0.95)
+    let white = Rgbf { r: 1.0, g: 1.0, b: 1.0 }
+    let black = Rgbf {}
+    let ink = Rgbf.parse("#101014")
+    if dark {
+        let base = Rgbf.from_hsl(h, 0.16, 0.075)
+        let deep = Rgbf.from_hsl(h, 0.20, 0.055)
+        let on = if accent.contrast(ink) >= accent.contrast(white) { ink } else { white }
+        return Palette {
+            dark: true, text: "#f6f6f8", dim: white.alpha(0.66).hex(), faint: white.alpha(0.42).hex(), card: white.alpha(0.065).hex()
+            track: white.alpha(0.12).hex(), raised: white.alpha(0.17).hex(), line: white.alpha(0.09).hex(), accent: accent.hex()
+            on_accent: on.hex(), tint: base.alpha(strength).hex(), tint2: deep.alpha(if strength + 0.08 > 0.97 { 0.97 } else { strength + 0.08 }).hex()
+            solid: Rgbf.from_hsl(h, 0.10, 0.09).hex(), rim: white.alpha(0.16).hex(), good: "#4ade80", warn: "#fbbf24", bad: "#f87171"
+        }
+    }
+    // white glass needs more body than black, or a dark wallpaper makes it look dirty
+    let st = 1.0 - (1.0 - strength) * 0.62
+    let base = Rgbf.from_hsl(h, 0.30, 0.97)
+    let a = accent
+    for _ in 0..20 {
+        if a.contrast(white) >= 4.5 { break }
+        a = a.mix(black, 0.06)
+    }
+    Palette {
+        dark: false, text: "#16161a", dim: black.alpha(0.62).hex(), faint: black.alpha(0.44).hex(), card: white.alpha(0.46).hex()
+        track: black.alpha(0.08).hex(), raised: white.alpha(0.88).hex(), line: black.alpha(0.08).hex(), accent: a.hex(), on_accent: "#ffffff"
+        tint: base.alpha(st).hex(), tint2: base.mix(Rgbf.from_hsl(h, 0.35, 0.9), 0.6).alpha(if st + 0.06 > 0.97 { 0.97 } else { st + 0.06 }).hex()
+        solid: Rgbf.from_hsl(h, 0.16, 0.95).hex(), rim: white.alpha(0.7).hex(), good: "#16a34a", warn: "#b45309", bad: "#dc2626"
+    }
+}
+
+/// The palette a picture suggests (light or dark); the default blue accent for a grey picture.
+pub fn palette_of(rgba: [u8], dark: bool) -> Palette {
+    let step = if rgba.len() / 4 > 200000 { 7u64 } else { 1u64 }
+    let acc = accent_of(rgba, step) ?? Rgbf.parse(if dark { "#0a84ff" } else { "#007aff" })
+    Palette.new(dark, acc, 0.7)
+}
+
+/// A cell.Theme from a palette: the app's colours follow the picture.
+pub fn Palette.theme(p: Palette) -> Theme {
+    if p.dark {
+        Theme { bg: "#101014", fg: p.text.clone(), muted: "#a1a1aa", field: "#1c1c22", raised: "#2a2a31", accent: p.accent.clone(), on_accent: p.on_accent.clone(), dark: true }
+    } else {
+        Theme { bg: "#f5f5f7", fg: p.text.clone(), muted: "#6e6e73", field: "#ffffff", raised: "#e8e8ed", accent: p.accent.clone(), on_accent: p.on_accent.clone(), dark: false }
+    }
+}

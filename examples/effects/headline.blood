@@ -1,0 +1,89 @@
+namespace effects
+
+// Headline: two lines of big letters. Near the pointer, letters open into little round faces; a face is wider
+// than its letter, so the line stretches to make room, and closes again when the pointer moves on. Every letter's
+// openness is a spring (cell.Spring.follow), its target the pointer's pull on it (cell.Pointer.near).
+
+const LINES: [str; 2] = ["Make it move", "on every screen"]
+const SIZE: f32 = 40.0
+const OPEN_EXTRA: f32 = 18.0
+const REACH: f32 = 86.0
+
+/// A hue per letter for its face.
+const FACES: [str; 8] = ["#ff9f0a", "#34c759", "#5ac8fa", "#af52de", "#ff375f", "#ffd60a", "#64d2ff", "#30d158"]
+
+pub fn headline_view(s: Fx, p: Pal, mut ui: cell.Ui) {
+    let w = 420.0
+    let h = 300.0
+    let ptr = ui.pointer("hl")
+    ui.col(cell.Layout { gap: 6.0, pad: 20.0 }) { mut ui =>
+        ui.text("Point at the words", 13.0, p.muted, false)
+    }
+    ui.pointer_area("hl", "hover", cell.Layout { width: w, height: h }) { mut ui =>
+        for li in 0..2 {
+            let text = LINES[li]
+            let y = 40.0 + li.to_f32() * 96.0
+            // the letters' widths at rest, and where each one's centre is at rest (what the pointer is near)
+            let base = Vec.new<f32>()
+            let total0 = 0.0
+            for i in 0..text.len() {
+                let bw = ui.text_width(text[i..i + 1], SIZE) * 1.04
+                base.push(bw)
+                total0 = total0 + bw
+            }
+            let opens = Vec.new<f32>()
+            let x0 = (w - total0) / 2.0
+            let total = 0.0
+            let acc = x0
+            for i in 0..text.len() {
+                let c = text[i..i + 1]
+                let cx = acc + base[i] / 2.0
+                acc = acc + base[i]
+                let pull = if c == " " { 0.0 } else { ptr.near(cx, y + SIZE * 0.6, REACH) }
+                let o = ui.spring("hl:${li}:${i}", if pull > 0.15 { pull } else { 0.0 }, cell.Spring.follow())
+                let oc = if o < 0.0 { 0.0 } else { o }
+                opens.push(oc)
+                total = total + base[i] + OPEN_EXTRA * oc
+            }
+            // the line stays centred as it grows
+            let x = (w - total) / 2.0
+            for i in 0..text.len() {
+                let c = text[i..i + 1]
+                let o = opens[i]
+                let lw = base[i] + OPEN_EXTRA * o
+                if c != " " {
+                    let tone = if o > 0.5 { 0.0 } else { 1.0 - o * 2.0 }
+                    ui.at(x, y, lw, SIZE * 1.3, cell.Layout { align: "center", justify: "center" }) { mut ui =>
+                        if tone > 0.02 {
+                            ui.text(c, SIZE * (1.0 - 0.5 * o), p.fg, true)
+                            ui.style("opacity", "${tone}")
+                        }
+                    }
+                    if o > 0.05 { face(mut ui, x + lw / 2.0, y + SIZE * 0.62, (lw / 2.0) * o * 0.95, FACES[i % 8], o) }
+                }
+                x = x + lw
+            }
+        }
+    }
+    ui.col(cell.Layout { gap: 8.0, pad: 20.0 }) { mut ui =>
+        ui.text("Each letter is a spring; its target is how near the pointer is. Faces are wider than letters, so the line makes room and closes again.", 13.0, p.muted, false)
+    }
+}
+
+/// A small round face: a disc, two eyes that look up a little when fully open.
+fn face(mut ui: cell.Ui, cx: f32, cy: f32, r: f32, colour: str, o: f32) {
+    if r < 1.0 { return }
+    ui.dot(cx, cy + 2.0, r * 1.04, "#00000022")
+    ui.dot(cx, cy, r, colour)
+    let er = r * 0.2
+    let look = -r * 0.06 * o
+    ui.dot(cx - r * 0.34, cy - r * 0.12, er, "#ffffff")
+    ui.dot(cx + r * 0.34, cy - r * 0.12, er, "#ffffff")
+    ui.dot(cx - r * 0.34, cy - r * 0.12 + look, er * 0.5, "#1c1c1e")
+    ui.dot(cx + r * 0.34, cy - r * 0.12 + look, er * 0.5, "#1c1c1e")
+    // a smile: three small dots on an arc
+    for k in 0..3 {
+        let a = 0.6 + k.to_f32() * 0.35
+        ui.dot(cx + std.f32.cos(a + 0.4) * r * 0.42 - r * 0.05, cy + std.f32.sin(a + 0.4) * r * 0.42, er * 0.32, "#1c1c1e")
+    }
+}

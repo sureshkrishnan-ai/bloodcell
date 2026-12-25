@@ -1,0 +1,132 @@
+namespace cell
+
+// The Smooth look: an opt-in theme for any Bloodcell app. The window shows a soft wallpaper (made here, light or
+// dark); every filled box becomes glass over it: neutral surfaces turn into translucent islands with a lit rim and
+// a soft shadow (big boxes) or wells (small ones, buttons, rows), coloured ones keep their colour a little see-
+// through; pressables glide between their states on springs; toasts become pills that fade in. Text and accent
+// colours stay the app's (the generic look: neutral surfaces, one blue accent).
+//
+// Switch it on with one line: `cell.Theme.system().smooth()` in `main` (or any theme `.smooth()`), `ui.use_look("smooth")`
+// in a view, or CELL_LOOK=smooth for apps that start from Theme.system(). The look follows the theme's light / dark.
+// After the Smooth design tokens (/docs: Smooth); its idea of a wallpaper painted once under glass islands is from
+// smooth's `compose` crate (ideas only).
+
+/// The same theme with the Smooth look.
+pub fn Theme.smooth(t: Theme) -> Theme {
+    let out = t.clone()
+    out.look = "smooth"
+    out
+}
+
+/// Switches this app to a look ("smooth" or "" the plain one) from a view; it stays until switched again.
+pub fn Ui.use_look(mut u: Ui, look: str) {
+    u.memo.insert("@look", look.clone())
+    u.ops.prop(1, "$$look", look)
+}
+
+/// True when the app shows the Smooth look.
+pub fn Ui.smooth(u: Ui) -> bool { (u.memo.lookup("@look") ?? "") == "smooth" }
+
+pub fn is_smooth(t: Tree) -> bool {
+    t.root != 0 && t.root < t.elems.len() && get(t.elems[t.root].props, "$$look") == "smooth"
+}
+
+/// A filled view the Smooth look draws as glass (not the window itself, not boxes with their own input handling).
+pub fn smooth_box(t: Tree, id: u64, l: Look) -> bool {
+    if id == t.root || !is_smooth(t) { return false }
+    let c = l.bg ?? Rgba { rgb: 0u32, a: 0.0 }
+    if c.a < 0.05 { return false }
+    let p = t.elems[id].props
+    !(p.contains("$$hover") || p.contains("$$drag") || p.contains("$$tap") || p.contains("$$paint") || p.contains("$$fill"))
+}
+
+/// The wallpaper's name (the host makes it: smooth_wallpaper).
+pub fn smooth_wall(dark: bool) -> str { if dark { "smooth:wall:dark" } else { "smooth:wall:light" } }
+
+/// The Smooth wallpaper: soft colour fields on a quiet base (light: mist, lilac, peach, mint; dark: ink, plum,
+/// teal, slate) and a faint diagonal ribbon. Small (the GPU scales it up smoothly); RGBA.
+pub fn smooth_wallpaper(dark: bool) -> Blurred {
+    let w = 192u64
+    let h = 120u64
+    let base = if dark { [13.0f32, 15.0, 22.0] } else { [236.0f32, 240.0, 246.0] }
+    // centre x, centre y (0..1), radius (0..1 of the width), colour
+    let bx = [0.18f32, 0.86, 0.30, 0.82]
+    let by = [0.16f32, 0.30, 0.86, 0.84]
+    let br = [0.55f32, 0.48, 0.58, 0.50]
+    let cols = if dark {
+        [27.0f32, 42.0, 85.0, 58.0, 36.0, 102.0, 18.0, 66.0, 74.0, 42.0, 47.0, 58.0]
+    } else {
+        [160.0f32, 196.0, 242.0, 204.0, 180.0, 242.0, 248.0, 196.0, 160.0, 170.0, 226.0, 200.0]
+    }
+    let px = Vec.new<u8>()
+    for y in 0..h {
+        for x in 0..w {
+            let fx = x.to_f32() / w.to_f32()
+            let fy = y.to_f32() / h.to_f32()
+            let c = [base[0], base[1], base[2]]
+            for k in 0..4 {
+                let dx = fx - bx[k]
+                let dy = (fy - by[k]) * h.to_f32() / w.to_f32()
+                let a = std.f32.exp(-(dx * dx + dy * dy) / (br[k] * br[k] * 0.18)) * (if dark { 0.9 } else { 1.0 })
+                for ch in 0..3 { c[ch] = c[ch] + (cols[k * 3 + ch] - c[ch]) * a }
+            }
+            // the ribbon
+            let d = (fy - 0.62 + (fx - 0.5) * 0.55)
+            let rib = std.f32.exp(-d * d / 0.004) * (if dark { 0.10 } else { 0.35 })
+            for ch in 0..3 { c[ch] = c[ch] + ((if dark { 120.0 } else { 255.0 }) - c[ch]) * rib }
+            for ch in 0..3 { px.push(if c[ch] >= 255.0 { 255u8 } else if c[ch] <= 0.0 { 0u8 } else { c[ch].to_u8() }) }
+            px.push(255u8)
+        }
+    }
+    Blurred { px, w, h }
+}
+
+/// A colour with little saturation (a surface, a well), rather than a colour that means something.
+fn neutral(c: Rgba) -> bool {
+    let r = ((c.rgb >> 16) & 255u32).to_i64()
+    let g = ((c.rgb >> 8) & 255u32).to_i64()
+    let b = (c.rgb & 255u32).to_i64()
+    let mx = if r > g { if r > b { r } else { b } } else { if g > b { g } else { b } }
+    let mn = if r < g { if r < b { r } else { b } } else { if g < b { g } else { b } }
+    mx - mn < 26
+}
+
+fn draw_smooth_root(t: Tree, lay: Frames, id: u64, l: Look, f: Frame, mut v: ui.View<GpuMsg>) {
+    let packed = t.images.lookup(smooth_wall(t.dark)) ?? 0u64
+    let base = ui.Color.from_rgb(if t.dark { 0x0d0f16u32 } else { 0xeceff6u32 }, 1.0)
+    v.stack("e${id}", ui.Box { w: fixed(f.w), h: fixed(f.h), style: v.style(ui.Style { bg: .Some(base), clip_children: true }) }) { mut v =>
+        fx_cover(mut v, "wall", packed, f, f)
+        draw_kids(t, lay, id, f.x, f.y, base, mut v)
+    }
+}
+
+fn draw_smooth_box(t: Tree, lay: Frames, id: u64, l: Look, f: Frame, under: ui.Color, mut v: ui.View<GpuMsg>) {
+    let rid = t.id_of(id)
+    let c = l.bg ?? Rgba {}
+    let dark = t.dark
+    let island = !l.press && f.w >= 140.0 && f.h >= 56.0 && !l.absolute
+    let plain = neutral(c)
+    // neutral surfaces: glass (islands) or wells; coloured ones keep their colour, a little see-through
+    let fill = if plain {
+        if island { if dark { ui.Color.from_rgb(0x1c1d22u32, 0.58) } else { ui.Color.from_rgb(0xffffffu32, 0.50) } }
+        else { if dark { ui.Color.from_rgb(0xffffffu32, 0.07) } else { ui.Color.from_rgb(0xffffffu32, 0.62) } }
+    } else { ui.Color.from_rgb(c.rgb, if c.a < 0.9 { c.a } else { 0.88 }) }
+    let hover = if plain { if dark { ui.Color.from_rgb(0xffffffu32, 0.12) } else { ui.Color.from_rgb(0xffffffu32, 0.85) } } else { ui.Color.from_rgb(c.rgb, 0.96) }
+    let rim = if dark { ui.Color.from_rgb(0xffffffu32, 0.10) } else { ui.Color.from_rgb(0xffffffu32, 0.75) }
+    let r = if l.radius > 0.0 { l.radius } else if island { 18.0 } else { 0.0 }
+    let lift = island || l.absolute
+    let st = v.style(ui.Style {
+        bg: .Some(fill), hover_bg: if l.press { .Some(hover) } else { Option<ui.Color>.None }
+        pressed_bg: if l.press { .Some(if dark { ui.Color.from_rgb(0xffffffu32, 0.16) } else { ui.Color.from_rgb(0xffffffu32, 0.95) }) } else { Option<ui.Color>.None }
+        radius: r, border_w: if r > 0.0 { 1.0 } else { 0.0 }, border: .Some(rim), opacity: l.opacity
+        shadow_blur: if lift { 34.0 } else { 0.0 }, shadow_dy: if lift { 10.0 } else { 0.0 }, shadow_alpha: if lift { if dark { 0.45 } else { 0.14 } } else { 0.0 }
+        glass: if island { ui.Glass.Surface } else { ui.Glass.Flat }
+        animate: l.press, transition: if l.press { fx_transition("snappy") } else { ui.Transition.Inherit }
+        fade_enter: l.absolute, overlay: l.absolute, blocks_input: false
+    })
+    let inside = ui.Color.over_srgb(under, ui.Color.from_rgb(if plain { if dark { 0x1c1d22u32 } else { 0xffffffu32 } } else { c.rgb }, 1.0), if plain { 0.6 } else { 0.88 })
+    v.stack("e${id}", ui.Box { w: fixed(f.w), h: fixed(f.h), style: st }) { mut v =>
+        if l.press { v.on_click(GpuMsg.Press(rid)) }
+        draw_kids(t, lay, id, f.x, f.y, inside, mut v)
+    }
+}

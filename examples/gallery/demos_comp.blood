@@ -1,0 +1,590 @@
+namespace cell_gallery
+
+// The Components group: each entry a small scene that uses the component the way an app would.
+
+const FAQ: str = "What is Bloodcell?\tA UI toolkit for apps written in Blood: the same code draws on Linux, Android, Windows, macOS and in the browser.\nDo I need a designer?\tNo. Write screens as code with cell.Ui, or draw them in Visual Blood and add the code behind them.\nHow do events reach my code?\tEvery component has a key. Your `on` gets an event naming it, changes your state, and the screen is drawn again from the state.\nCan it run in a browser?\tYes: the app compiles to WebAssembly and draws with WebGPU or a canvas."
+const SETTINGS_ACC: str = "Notifications\tBanners, sounds and badges for new messages.\nPrivacy\tWho can see your status and read receipts.\nStorage\t12.4 GB of 64 GB used; photos take most of it."
+const TEAM: str = "Ada Lovelace\nAlan Turing\nGrace Hopper\nKatherine Johnson\nLinus Torvalds\nMargaret Hamilton\nDennis Ritchie"
+const FRUITS: str = "Apple\nApricot\nAvocado\nBanana\nBlackberry\nBlueberry\nCherry\nCoconut\nFig\nGrape\nKiwi\nLemon\nMango\nOrange\nPeach\nPear\nPlum"
+const PEOPLE: str = "Ada Lovelace\nAlan Turing\nGrace Hopper\nKatherine Johnson\nMargaret Hamilton"
+const OLD_CODE: str = "fn total(items: Vec<Item>) -> f64 {\n    let sum = 0.0\n    for i in items {\n        sum = sum + i.price\n    }\n    sum\n}"
+const NEW_CODE: str = "fn total(items: Vec<Item>, tax: f64) -> f64 {\n    let sum = 0.0\n    for i in items {\n        sum = sum + i.price * i.qty.to_f64()\n    }\n    sum * (1.0 + tax)\n}"
+const OLD_TEXT: str = "Dear team,\nThe trip is on Friday.\nWe leave at 9.\nBring water."
+const NEW_TEXT: str = "Dear team,\nThe trip is on Saturday.\nWe leave at 9.\nBring water and a hat.\nSee you there!"
+const MAILS: str = "@Grace Hopper\tGrace Hopper\tThe compiler works!\t09:12\n@Alan Turing\tAlan Turing\tLunch on Thursday?\tYesterday\n@Katherine Johnson\tKatherine Johnson\tOrbit numbers attached\tMon\n@Linus Torvalds\tLinus Torvalds\tRe: patch v3\tSun"
+const MAIL_BODY: [str; 4] = ["Hi Ada,\n\nThe compiler built itself this morning. All the tests pass, and the old one is gone.\n\nCome by the lab and see it.\n\nGrace", "Hi Ada,\n\nLunch on Thursday at the usual place? I want to show you a new idea about machines that learn.\n\nAlan", "Ada,\n\nThe orbit numbers are attached. Please check the second table before we send them on.\n\nKatherine", "Hi,\n\nv3 fixes the review comments. I kept the old name for the flag so nothing breaks.\n\nLinus"]
+const TREE: str = "Documents\n  Taxes\n    2025.pdf\n    2026.pdf\n  Letters\n    Bank.txt\n    Thanks.txt\nPictures\n  Holidays\n    Lake.png\n    Snow.png\n  Family.png\nMusic\n  Playlist.m3u"
+
+fn component_demo(s: Gallery, mut ui: cell.Ui, n: str) -> bool {
+    if n == "Accordion" {
+        sec(mut ui, "A FAQ", "One answer open at a time", { mut ui => ui.accordion("faq", FAQ, s.acc) })
+        sec(mut ui, "Settings sections", "All closed to start", { mut ui => ui.accordion("faq2", SETTINGS_ACC, s.acc2) })
+    } else if n == "Avatar" {
+        sec(mut ui, "A team", "Initials on a colour of their own", { mut ui =>
+            ui.row(cell.Layout { gap: 14.0, align: "center" }) { mut ui =>
+                for p in ["Ada Lovelace", "Alan Turing", "Grace Hopper", "Linus Torvalds"] {
+                    ui.col(cell.Layout { gap: 4.0, align: "center" }) { mut ui =>
+                        ui.avatar(p, 44.0)
+                        ui.caption(p.split(" ")[0])
+                    }
+                }
+            }
+        })
+        sec(mut ui, "Sizes", "24, 32, 44 and 64 points", { mut ui =>
+            ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+                ui.avatar("Margaret Hamilton", 24.0)
+                ui.avatar("Margaret Hamilton", 32.0)
+                ui.avatar("Margaret Hamilton", 44.0)
+                ui.avatar("Margaret Hamilton", 64.0)
+            }
+        })
+        sec(mut ui, "A group", "Stacked, with the overflow counted", { mut ui => ui.avatar_group(TEAM, 4, 36.0) })
+        sec(mut ui, "A comment", "Who wrote it and when", { mut ui =>
+            ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+                ui.avatar("Grace Hopper", 34.0)
+                ui.col(cell.Layout { gap: 2.0 }) { mut ui =>
+                    ui.text("Grace Hopper", 14.0, k_ink(ui.theme.dark), true)
+                    ui.caption("2 hours ago")
+                }
+            }
+            ui.label("Shipped! The new build is on the test machines.")
+        })
+    } else if n == "Button" {
+        sec(mut ui, "Kinds", "One main action; the others quieter", { mut ui =>
+            ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+                ui.primary("b_save", "Save")
+                ui.button("b_cancel", "Cancel")
+                ui.toggle("b_hold", "Pinned", s.hold)
+                ui.link("b_more", "Learn more")
+            }
+            ui.text(if s.said != "" { s.said.clone() } else { "Press each one" }, 13.0, k_muted(ui.theme.dark), false)
+        })
+        sec(mut ui, "Split button", "The main action, its variants in a menu", { mut ui =>
+            ui.row(cell.Layout {}) { mut ui => ui.split_button("b_split", "Export", "Export as PDF\nExport as PNG\nExport as CSV") }
+            ui.text("Exports the report of December", 13.0, k_muted(ui.theme.dark), false)
+        })
+        sec(mut ui, "A counter", "Buttons that change a number", { mut ui =>
+            ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+                ui.button("b_minus", "−")
+                ui.title("${s.taps}")
+                ui.button("b_plus", "+")
+                ui.spacer()
+                ui.button("b_reset", "Reset")
+            }
+        })
+        sec(mut ui, "In a row of actions", "A file's actions beside its name", { mut ui =>
+            ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+                ui.col(cell.Layout { gap: 2.0, cls: "flex-1" }) { mut ui =>
+                    ui.text("Harbour at dawn.jpg", 15.0, k_ink(ui.theme.dark), true)
+                    ui.caption("4032 × 3024 · 3.2 MB")
+                }
+                ui.button("b_share", "Share")
+                ui.primary("b_open", "Open")
+            }
+        })
+        button_extras(s, mut ui)
+    } else if n == "Carousel" {
+        sec(mut ui, "Photos", "Arrows and dots", { mut ui =>
+            ui.carousel("car", "asset:/picture.png\nasset:/night.png\nasset:/picture.png", s.slide, 220.0)
+            ui.caption("Picture ${s.slide + 1} of 3")
+        })
+        sec(mut ui, "An onboarding", "Three steps, Back and Next", { mut ui =>
+            let pages = ["Welcome to Gallery", "Every component, live", "Runs everywhere"]
+            let texts = ["Browse Bloodcell's components, one demo each.", "Press, type and drag: the demos are the real components.", "The same Blood code runs on Linux, Android, Windows, macOS and the web."]
+            let i = s.slide2.to_u64() % 3
+            ui.title(pages[i])
+            ui.label(texts[i])
+            ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+                ui.caption("Step ${i + 1} of 3")
+                ui.spacer()
+                ui.button("ob_back", "Back")
+                ui.primary("ob_next", if i == 2 { "Start" } else { "Next" })
+            }
+        })
+    } else if n == "Checkbox" {
+        sec(mut ui, "Toppings", "Select all shows a mixed state", { mut ui =>
+            ui.check3("t_all", "All toppings", s.all)
+            ui.col(cell.Layout { gap: 2.0, cls: "pl-[24]" }) { mut ui =>
+                ui.check("t_cheese", "Cheese", s.t_cheese)
+                ui.check("t_olives", "Olives", s.t_olives)
+                ui.check("t_basil", "Basil", s.t_basil)
+            }
+        })
+        sec(mut ui, "Consent", "The button waits for the box", { mut ui =>
+            ui.check("agree", "I have read the terms and agree to them", s.agree)
+            // disabled until the box is ticked: dimmed, and its press does nothing (on_components)
+            ui.row(cell.Layout {}) { mut ui =>
+                ui.primary("t_order", "Place the order")
+                if !s.agree { ui.style("opacity", "0.4") }
+            }
+            ui.caption(if s.agree { "Ready to order" } else { "Tick the box to place the order" })
+        })
+        check_extras(s, mut ui)
+    } else if n == "Collapsible" {
+        sec(mut ui, "Storage", "Open to start", { mut ui =>
+            ui.expander("exp1", "Storage · 12.4 GB used", s.exp1) { mut ui =>
+                ui.progress(0.19)
+                ui.row(cell.Layout { gap: 8.0 }) { mut ui =>
+                    ui.stat("Photos", "8.1 GB", "")
+                    ui.stat("Apps", "3.0 GB", "")
+                    ui.stat("Other", "1.3 GB", "")
+                }
+            }
+        })
+        sec(mut ui, "Advanced", "Closed to start", { mut ui =>
+            ui.expander("exp2", "Advanced", s.exp2) { mut ui =>
+                ui.switch("x_dev", "Developer mode", false)
+                ui.switch("x_log", "Keep logs for a week", true)
+                ui.row(cell.Layout {}) { mut ui => ui.button("x_reset", "Reset all settings") }
+            }
+        })
+    } else if n == "ColorPicker" {
+        sec(mut ui, "Pick a colour", "Swatches and a code field", { mut ui => ui.color_picker("colour", s.colour) })
+        sec(mut ui, "Preview", "The colour on a card", { mut ui =>
+            ui.col(cell.Layout { gap: 6.0, pad: 16.0, bg: s.colour.clone(), radius: 12.0 }) { mut ui =>
+                ui.text("Your accent", 20.0, "#ffffff", true)
+                ui.text(s.colour, 13.0, "#ffffff", false)
+            }
+        })
+    } else if n == "Combobox" {
+        sec(mut ui, "A fruit", "Type, and pick from the suggestions", { mut ui => ui.combobox("fruit", s.fruit, FRUITS, "Type a fruit") })
+        sec(mut ui, "A reviewer", "Picked from a list of people", { mut ui =>
+            ui.combobox("reviewer", s.reviewer, PEOPLE, "Pick a reviewer")
+            if s.reviewer != "" {
+                ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+                    ui.avatar(s.reviewer, 28.0)
+                    ui.label("${s.reviewer} will review this")
+                }
+            }
+        })
+    } else if n == "Command" {
+        sec(mut ui, "The command palette", "Ctrl+K anywhere in the gallery", { mut ui =>
+            ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+                ui.primary("open_pal", "Open the command palette")
+                ui.kbd("Ctrl")
+                ui.kbd("K")
+            }
+            ui.caption("Type to filter; choose with a press. Escape or a press beside it closes it.")
+        })
+        sec(mut ui, "What ran", "The last command chosen", { mut ui =>
+            if s.said != "" { ui.alert("success", "Ran a command", s.said) } else { ui.text("Nothing yet", 13.0, k_muted(ui.theme.dark), false) }
+        })
+    } else if n == "DataTable" {
+        sec(mut ui, "Stocks", "Sort by any column, select rows and check them", { mut ui =>
+            ui.data_table("stocks", "Symbol:1\tName:2\tPrice:1\tChange %:1\tVolume:1", s.rows,
+                          cell.TableView { sort: s.sort, desc: s.desc, selected: s.tsel, checks: true, checked: s.checked.clone() })
+            ui.caption("Press a header to sort; press again for the other way. ${cell.count_marked(s.checked)} checked.")
+        })
+        sec(mut ui, "With no rows", "What an empty table says", { mut ui =>
+            ui.data_table("none", "Name\tSize", "", cell.TableView { empty: "No files in this folder" })
+        })
+    } else if n == "DatePicker" {
+        sec(mut ui, "Due date", "A day from a drop-down month", { mut ui => ui.date_picker("due", s.due, "Pick a day") })
+        sec(mut ui, "A meeting", "A day and a time", { mut ui =>
+            ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+                ui.date_picker("meet", s.meet, "Day")
+                ui.time_field("meet_time", s.meet_time)
+            }
+            ui.caption("Meeting on ${s.meet} at ${s.meet_time}; due ${s.due}.")
+        })
+    } else if n == "Dialog" {
+        sec(mut ui, "Confirm a delete", "A dialog over a dim", { mut ui =>
+            ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+                tinted(mut ui, "cell:file", 22.0, k_ink2(ui.theme.dark))
+                ui.col(cell.Layout { gap: 2.0, cls: "flex-1" }) { mut ui =>
+                    ui.text(s.new_name, 14.0, k_ink(ui.theme.dark), true)
+                    ui.caption("Spreadsheet · 48 KB")
+                }
+                ui.button("ask_ren", "Rename")
+                ui.primary("ask_del", "Delete")
+            }
+            if s.said != "" { ui.caption(s.said) }
+        })
+        sec(mut ui, "Rename", "A field in the page while the dialog asks", { mut ui =>
+            if s.rename { ui.text_box("ren_text", s.new_name, "New name") } else { ui.text("Press Rename to try it", 13.0, k_muted(ui.theme.dark), false) }
+        })
+    } else if n == "DiffView" {
+        sec(mut ui, "Two versions", "Lines taken out and put in", { mut ui =>
+            ui.row(cell.Layout {}) { mut ui => ui.segmented("diff_mode", "Code\nLetter", s.diff_mode) }
+            if s.diff_mode == 0 { ui.diff_view(OLD_CODE, NEW_CODE, -1.0) } else { ui.diff_view(OLD_TEXT, NEW_TEXT, -1.0) }
+        })
+    } else if n == "EmojiPicker" {
+        sec(mut ui, "Emoji", "Categories, search and a grid", { mut ui => ui.emoji_picker("emoji", s.ecat, s.equery, 280.0) })
+        sec(mut ui, "Your message", "Picks go into it", { mut ui =>
+            ui.label(if s.picked == "" { "Pick some emoji…" } else { "See you at the lake ${s.picked}" })
+        })
+    } else if n == "Input" {
+        sec(mut ui, "Create an account", "Checks as you type", { mut ui =>
+            ui.text_box("in_name", s.name, "Your name")
+            ui.text_box("in_email", s.email, "Email")
+            let ok_mail = s.email.contains("@") && s.email.contains(".") && !s.email.ends_with(".")
+            if s.email != "" && !ok_mail { ui.status_badge("That email is not complete yet", "error", "soft") }
+            else if ok_mail { ui.status_badge("Looks good", "success", "soft") }
+            ui.password("in_pw", s.pw, "Password (8 characters or more)")
+            ui.caption(if s.pw.len() >= 8 { "Strong enough" } else { "${8 - s.pw.len().to_i64()} more characters" })
+            ui.row(cell.Layout {}) { mut ui => ui.primary("in_go", "Create account") }
+        })
+        sec(mut ui, "Search", "A rounded field with a clear button", { mut ui =>
+            ui.search("in_find", s.find, "Search messages")
+            if s.find != "" { ui.caption("Searching for “${s.find}”…") }
+        })
+    } else if n == "Link" {
+        sec(mut ui, "In a sentence", "Links between the words", { mut ui =>
+            ui.label("Bloodcell is a UI toolkit for Blood.")
+            ui.row(cell.Layout { gap: 6.0, align: "center" }) { mut ui =>
+                ui.label("Read")
+                ui.link("l_guide", "the getting started guide")
+                ui.label("or")
+                ui.link("l_api", "the API")
+                ui.label(".")
+            }
+        })
+        sec(mut ui, "A footer", "A row of links", { mut ui =>
+            ui.row(cell.Layout { gap: 16.0 }) { mut ui =>
+                ui.link("l_about", "About")
+                ui.link("l_privacy", "Privacy")
+                ui.link("l_terms", "Terms")
+                ui.link("l_contact", "Contact")
+            }
+            ui.text(if s.said != "" { s.said.clone() } else { "Nothing pressed yet" }, 13.0, k_muted(ui.theme.dark), false)
+        })
+    } else if n == "Menu" {
+        sec(mut ui, "Menu buttons", "A caption and a list", { mut ui =>
+            ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+                ui.menu("m_sort", "Sort by", "Name\nDate modified\nSize\nKind")
+                ui.menu("m_view", "View", "Icons\nList\nColumns")
+            }
+            if s.said != "" { ui.caption(s.said) }
+        })
+        sec(mut ui, "A row's menu", "The ⋯ button at its end", { mut ui =>
+            ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+                tinted(mut ui, "cell:file", 20.0, k_ink2(ui.theme.dark))
+                ui.label("trip.md")
+                ui.spacer()
+                ui.menu("m_row", "", "Open\nRename\nDuplicate\nDelete")
+            }
+        })
+        sec(mut ui, "A context menu", "At the pointer, with a sub-menu", { mut ui =>
+            ui.row(cell.Layout {}) { mut ui => ui.button("ctx_open", "Show a context menu") }
+        })
+    } else if n == "NavStack" {
+        let items = ["Account", "Notifications", "Privacy"]
+        let d = if s.nav_depth > 0 { 1i64 } else { 0i64 }
+        sec(mut ui, "Settings", "A row pushes its page; ‹ goes back", { mut ui =>
+            ui.col(cell.Layout { gap: 0.0, bg: k_panel(ui.theme.dark), radius: 12.0 }) { mut ui =>
+                ui.nav_stack("ns", "Settings\n${items[s.nav_item.to_u64()]}", d)
+                ui.col(cell.Layout { gap: 8.0, pad: 12.0 }) { mut ui =>
+                    if d == 0 {
+                        ui.list_view("ns_list", "cell:user\tAccount\t\t\ncell:bell\tNotifications\t\t3 new\ncell:lock\tPrivacy\t\t", -1, -1.0)
+                    } else if s.nav_item == 0 {
+                        ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui => ui.avatar("Ada Lovelace", 40.0); ui.label("Ada Lovelace") }
+                        ui.text_box("ns_mail", "ada@example.org", "Email")
+                    } else if s.nav_item == 1 {
+                        ui.switch("ns_n1", "Messages", true)
+                        ui.switch("ns_n2", "Reminders", true)
+                        ui.switch("ns_n3", "News", false)
+                    } else {
+                        ui.check("ns_p1", "Show when I'm online", true)
+                        ui.check("ns_p2", "Send read receipts", false)
+                    }
+                }
+            }
+        })
+    } else if n == "NumberInput" {
+        sec(mut ui, "Tickets", "Steps of one", { mut ui =>
+            ui.number("qty", s.qty, 1.0)
+            ui.caption("Total: ${s.qty.to_i64()} tickets × $$12 = $$${s.qty.to_i64() * 12}")
+        })
+        sec(mut ui, "Guests", "Steps of two, from 2 to 12", { mut ui => ui.number("guests", s.guests, 2.0) })
+    } else if n == "OtpInput" {
+        sec(mut ui, "Sign-in code", "Six digits, one box each", { mut ui =>
+            ui.label("Enter the 6-digit code we sent to ada@example.org")
+            ui.otp("otp", s.code, 6)
+            if s.code.len() >= 6 { ui.alert("success", "Signed in", "The code ${s.code} was accepted.") }
+            else { ui.caption("${6 - s.code.len().to_i64()} digits to go") }
+        })
+    } else if n == "Pagination" {
+        sec(mut ui, "Search results", "Four on a page, nine pages", { mut ui =>
+            for i in 0..4u64 {
+                let r = s.page.to_u64() * 4 + i + 1
+                ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+                    tinted(mut ui, "cell:search", 15.0, k_muted(ui.theme.dark))
+                    ui.label("Result ${r}: a page about lakes and hills")
+                }
+            }
+            ui.pagination("page", 9, s.page)
+            ui.caption("Page ${s.page + 1} of 9")
+        })
+    } else if n == "Plot" {
+        sec(mut ui, "Visitors per day", "This week and last, three ways", { mut ui =>
+            ui.row(cell.Layout {}) { mut ui => ui.segmented("plot", "Lines\nBars\nArea", s.plot) }
+            if s.plot == 0 { ui.line_chart("12,19,7,15,22,18,25\n8,11,14,9,16,20,17", "Mon\nTue\nWed\nThu\nFri\nSat\nSun", 220.0) }
+            else if s.plot == 1 { ui.multi_bar_chart("12,19,7,15,22,18,25\n8,11,14,9,16,20,17", "Mon\nTue\nWed\nThu\nFri\nSat\nSun", "This week\nLast week", false, 220.0) }
+            else { ui.area_chart("12,19,7,15,22,18,25\n8,11,14,9,16,20,17", "Mon\nTue\nWed\nThu\nFri\nSat\nSun", 220.0) }
+        })
+    } else if n == "Popover" {
+        sec(mut ui, "A tip", "A card beside its button, closed by its ×", { mut ui =>
+            ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+                ui.button("pop_open", "Show the tip")
+                ui.caption(if s.pop { "Open" } else { "Closed" })
+            }
+            ui.popover("pop", s.pop, "Tip", "Press Ctrl+K anywhere in the gallery to open the command palette.", 300.0)
+        })
+    } else if n == "Progress" {
+        let up = (s.phase % 100).to_f32() / 100.0
+        sec(mut ui, "Uploading 3 photos", "A bar that fills as it goes", { mut ui =>
+            ui.progress(up)
+            ui.caption("${(up * 100.0).to_i64()} %")
+        })
+        sec(mut ui, "Busy", "No end known", { mut ui => ui.busy_bar(s.phase) })
+        sec(mut ui, "A value you set", "The slider moves the bar", { mut ui =>
+            ui.progress(s.prog)
+            ui.slider("prog", s.prog * 100.0, 0.0, 100.0)
+            ui.caption("${(s.prog * 100.0).to_i64()} % done")
+        })
+    } else if n == "Radio" {
+        sec(mut ui, "Shipping", "One option at a time", { mut ui =>
+            ui.radio("ship0", "Standard · 5 to 7 days · free", s.ship == 0)
+            ui.radio("ship1", "Express · 2 days · $$9", s.ship == 1)
+            ui.radio("ship2", "Next day · $$19", s.ship == 2)
+            ui.caption("Arrives ${if s.ship == 0 { "next week" } else if s.ship == 1 { "on Saturday" } else { "tomorrow" }}")
+        })
+    } else if n == "Select" {
+        sec(mut ui, "Size", "A short list", { mut ui => ui.select("size", "Small\nMedium\nLarge\nExtra large", s.size) })
+        sec(mut ui, "Country", "A longer one", { mut ui => ui.select("country", "Ireland\nIndia\nItaly\nJapan\nKenya\nNorway", s.country) })
+    } else if n == "Sheet" {
+        sec(mut ui, "Share an album", "Share rises a sheet from the bottom", { mut ui =>
+            ui.content_card("sh_card", "Lake weekend", "24 photos", "asset:/picture.png", "Two days by the water.", "Share")
+            if s.said != "" { ui.caption(s.said) }
+        })
+    } else if n == "Slider" {
+        sec(mut ui, "Volume", "One handle", { mut ui =>
+            ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+                tinted(mut ui, "cell:minus", 15.0, k_muted(ui.theme.dark))
+                ui.col(cell.Layout { grow: true }) { mut ui => ui.slider("vol", s.vol, 0.0, 100.0) }
+                tinted(mut ui, "cell:plus", 15.0, k_muted(ui.theme.dark))
+                ui.label("${s.vol.to_i64()}")
+            }
+        })
+        sec(mut ui, "Price range", "Two handles", { mut ui =>
+            ui.range_slider("price", s.lo, s.hi, 0.0, 200.0)
+            ui.caption("$$${s.lo.to_i64()} to $$${s.hi.to_i64()}")
+        })
+    } else if n == "SplitView" {
+        let m = s.mail.to_u64()
+        sec(mut ui, "A mailbox", "Messages on the left, the open one on the right", { mut ui =>
+            ui.col(cell.Layout { height: 340.0, bg: k_panel(ui.theme.dark), radius: 10.0 }) { mut ui =>
+                ui.split(0.42, { mut ui =>
+                    ui.list_view("mail", MAILS, s.mail, 340.0)
+                }, { mut ui =>
+                    ui.scroll(cell.Layout { gap: 8.0, pad: 14.0 }) { mut ui =>
+                        ui.text(field(MAILS.split("\n")[m], 2), 15.0, k_ink(ui.theme.dark), true)
+                        ui.caption("From ${field(MAILS.split("\n")[m], 1)}")
+                        ui.divider()
+                        ui.label(mail_body(m))
+                    }
+                })
+            }
+        })
+    } else if n == "Switch" {
+        sec(mut ui, "Connections", "Flight mode turns the radios off", { mut ui =>
+            ui.switch("wifi", "Wi-Fi", s.wifi && !s.air)
+            ui.switch("bt", "Bluetooth", s.bt && !s.air)
+            ui.divider()
+            ui.switch("air", "Flight mode", s.air)
+            ui.caption(if s.air { "Flight mode is on: radios are off." } else if s.wifi { "Connected to Home-5G" } else { "Not connected" })
+        })
+    } else if n == "Tabs" {
+        sec(mut ui, "An account", "Overview, Activity and Billing", { mut ui =>
+            ui.tabs("tab", "Overview\nActivity\nBilling", s.tab)
+            if s.tab == 0 {
+                ui.row(cell.Layout { gap: 10.0 }) { mut ui =>
+                    ui.stat("Projects", "12", "+2")
+                    ui.stat("Members", "5", "")
+                }
+                ui.label("Your workspace has 12 projects and 5 members.")
+            } else if s.tab == 1 {
+                ui.timeline("09:12\tGrace pushed 3 commits\n10:40\tAlan opened an issue\n13:05\tYou merged “gallery”")
+            } else {
+                ui.alert("info", "Team plan", "Renews on 1 February 2027 · $$40 a month")
+                ui.row(cell.Layout {}) { mut ui => ui.button("bill", "Change plan") }
+            }
+        })
+    } else if n == "TextView" {
+        sec(mut ui, "A story", "Several lines you can edit", { mut ui =>
+            ui.text_area("story", s.story, "Write here", 200.0)
+            ui.caption("${s.story.split("\n").len()} lines · ${s.story.len()} characters")
+        })
+    } else if n == "Toast" {
+        sec(mut ui, "Messages", "Each goes away by itself", { mut ui =>
+            ui.row(cell.Layout { gap: 8.0 }) { mut ui =>
+                ui.button("toast_saved", "Save")
+                ui.button("toast_copied", "Copy link")
+                ui.button("toast_undo", "Archive")
+            }
+            ui.caption("Each shows a message at the bottom of the window.")
+        })
+    } else if n == "Toggle" {
+        sec(mut ui, "Formatting", "Buttons that stay down while on", { mut ui =>
+            ui.row(cell.Layout { gap: 6.0 }) { mut ui =>
+                ui.toggle("bold", "B", s.bold)
+                ui.toggle("ital", "I", s.ital)
+                ui.toggle("under", "U", s.under)
+            }
+            ui.caption("On: ${if s.bold { "bold " } else { "" }}${if s.ital { "italic " } else { "" }}${if s.under { "underline" } else { "" }}")
+        })
+        sec(mut ui, "Filters", "Any number can be on", { mut ui => ui.toggle_group("filters", "Vegan\nSpicy\nNew\nOn offer", s.filters) })
+    } else if n == "Toolbar" {
+        sec(mut ui, "A document's tools", "Icons, captions and separators", { mut ui =>
+            ui.toolbar("tools", "cell:plus:New\ncell:folder:Open\ncell:file:Save\n|\ncell:search:Find\ncell:grid\ncell:more")
+            ui.text("Untitled document", 18.0, k_ink(ui.theme.dark), true)
+            ui.caption(if s.said != "" { s.said.clone() } else { "Edited just now · 0 words" })
+        })
+    } else if n == "Tree" {
+        sec(mut ui, "Folders", "Open and close them; pick a file", { mut ui =>
+            ui.tree("tree", TREE, s.tree_sel, 300.0)
+            if s.tree_sel >= 0 { ui.caption("Picked: ${TREE.split("\n")[s.tree_sel.to_u64()].trim()}") }
+        })
+    } else { return false }
+    true
+}
+
+fn mail_body(m: u64) -> str { if m < 4 { MAIL_BODY[m].clone() } else { "" } }
+
+fn toppings(s: Gallery) -> i64 {
+    let n: i64 = (if s.t_cheese { 1 } else { 0 }) + (if s.t_olives { 1 } else { 0 }) + (if s.t_basil { 1 } else { 0 })
+    if n == 3 { 1 } else if n == 0 { 0 } else { 2 }
+}
+
+fn on_components(mut s: Gallery, e: cell.Event) {
+    if e.chosen("faq") { s.acc = if s.acc == e.index { -1 } else { e.index } }
+    if e.chosen("faq2") { s.acc2 = if s.acc2 == e.index { -1 } else { e.index } }
+    // buttons
+    if e.pressed("b_save") { s.said = "Saved"; show_toast(mut s, "Saved") }
+    if e.pressed("b_cancel") { s.said = "Cancelled" }
+    if e.pressed("b_hold") { s.hold = !s.hold }
+    if e.pressed("b_more") { s.said = "Learn more pressed" }
+    if e.pressed("b_split") { s.said = "Exported as PDF" }
+    if e.chosen("b_split") { s.said = "Exported as ${if e.index == 1 { "PNG" } else if e.index == 2 { "CSV" } else { "PDF" }}" }
+    if e.pressed("b_share") { show_toast(mut s, "Share would open here") }
+    if e.pressed("b_open") { s.said = "Opened Harbour at dawn.jpg" }
+    if e.pressed("b_minus") { s.taps = s.taps - 1 }
+    if e.pressed("b_plus") { s.taps = s.taps + 1 }
+    if e.pressed("b_reset") { s.taps = 0 }
+    // carousel
+    if e.chosen("car") { s.slide = e.index }
+    if e.pressed("ob_next") { s.slide2 = (s.slide2 + 1) % 3 }
+    if e.pressed("ob_back") { s.slide2 = (s.slide2 + 2) % 3 }
+    // check boxes
+    if e.pressed("t_all") { let on = cell.check3_next(s.all) == 1; s.t_cheese = on; s.t_olives = on; s.t_basil = on; s.all = toppings(s) }
+    if e.pressed("t_cheese") { s.t_cheese = !s.t_cheese; s.all = toppings(s) }
+    if e.pressed("t_olives") { s.t_olives = !s.t_olives; s.all = toppings(s) }
+    if e.pressed("t_basil") { s.t_basil = !s.t_basil; s.all = toppings(s) }
+    if e.pressed("agree") { s.agree = !s.agree }
+    if e.pressed("t_order") && s.agree { show_toast(mut s, "Order placed") }
+    if e.pressed("exp1") { s.exp1 = !s.exp1 }
+    if e.pressed("exp2") { s.exp2 = !s.exp2 }
+    if e.changed("colour") { s.colour = e.text.clone() }
+    if e.changed("fruit") { s.fruit = e.text.clone() }
+    if e.chosen("fruit") { s.fruit = pick(FRUITS, s.fruit, e.index) }
+    if e.changed("reviewer") { s.reviewer = e.text.clone() }
+    if e.chosen("reviewer") { s.reviewer = pick(PEOPLE, s.reviewer, e.index) }
+    // command palette
+    if e.pressed("open_pal") || e.pressed("palette") { s.pal = true; s.pq = "" }
+    if e.changed("cmd") { s.pq = e.text.clone() }
+    if e.pressed("cmd") { s.pal = false }
+    if e.chosen("cmd") {
+        s.pal = false
+        let all = COMMANDS.split("\n")
+        if e.index >= 0 && e.index.to_u64() < all.len() { s.said = all[e.index.to_u64()].clone() }
+    }
+    // data table
+    if e.sorted("stocks") {
+        s.desc = e.text == "desc"
+        s.sort = e.index
+        s.rows = cell.sort_rows(s.rows, e.index, s.desc)
+        s.tsel = -1
+        s.checked = ""
+    }
+    if e.chosen("stocks") { s.tsel = e.index }
+    if e.changed("stocks") { s.checked = e.text.clone() }
+    if e.changed("due") { s.due = e.text.clone() }
+    if e.changed("meet") { s.meet = e.text.clone() }
+    if e.changed("meet_time") { s.meet_time = e.text.clone() }
+    // dialogs
+    if e.pressed("ask_del") { s.dlg = true }
+    if e.chosen("dlg") { s.dlg = false; s.said = if e.index == 1 { "Deleted “${s.new_name}”" } else { "Kept it" } }
+    if e.pressed("ask_ren") { s.rename = true }
+    if e.changed("ren_text") { s.new_name = e.text.clone() }
+    if e.chosen("ren") { s.rename = false; s.said = if e.index == 1 { "Renamed to “${s.new_name}”" } else { "Not renamed" } }
+    if e.chosen("diff_mode") { s.diff_mode = e.index }
+    // emoji
+    if e.chosen("emoji") { s.ecat = e.index; s.equery = "" }
+    if e.searched("emoji") { s.equery = e.text.clone() }
+    if e.changed("emoji") { s.picked.push(e.text) }
+    // inputs
+    if e.changed("in_name") { s.name = e.text.clone() }
+    if e.changed("in_email") { s.email = e.text.clone() }
+    if e.changed("in_pw") { s.pw = e.text.clone() }
+    if e.changed("in_find") { s.find = e.text.clone() }
+    if e.pressed("in_go") { show_toast(mut s, if s.name == "" { "Add your name first" } else { "Welcome, ${s.name}" }) }
+    for l in ["l_guide", "l_api", "l_about", "l_privacy", "l_terms", "l_contact"] {
+        if e.pressed(l) { s.said = "Opened ${l[2..l.len()]}" }
+    }
+    // menus
+    if e.chosen("m_sort") { s.said = "Sorted by ${field("Name\tDate modified\tSize\tKind", e.index.to_u64())}" }
+    if e.chosen("m_view") { s.said = "View: ${field("Icons\tList\tColumns", e.index.to_u64())}" }
+    if e.chosen("m_row") { s.said = "${field("Open\tRename\tDuplicate\tDelete", e.index.to_u64())} trip.md" }
+    if e.pressed("ctx_open") { s.ctx = true }
+    if e.chosen("ctx") { s.ctx = false; s.said = if e.index >= 0 { "Context menu: ${e.text}" } else { "Context menu closed" } }
+    // navigation
+    if e.chosen("ns_list") { s.nav_item = e.index; s.nav_depth = 1 }
+    if e.chosen("ns") { s.nav_depth = e.index }
+    if e.changed("qty") { s.qty = clamp(std.num.parse_f64(e.text) ?? s.qty, 1.0, 10.0) }
+    if e.changed("guests") { s.guests = clamp(std.num.parse_f64(e.text) ?? s.guests, 2.0, 12.0) }
+    if e.changed("otp") { s.code = first(e.text, 6) }
+    if e.chosen("page") { s.page = e.index }
+    if e.chosen("plot") { s.plot = e.index }
+    if e.pressed("pop_open") { s.pop = true }
+    if e.pressed("pop") { s.pop = false }
+    if e.changed("prog") { s.prog = ((std.num.parse_f64(e.text) ?? 0.0) / 100.0).to_f32() }
+    if e.pressed("ship0") { s.ship = 0 }
+    if e.pressed("ship1") { s.ship = 1 }
+    if e.pressed("ship2") { s.ship = 2 }
+    if e.chosen("size") { s.size = e.index }
+    if e.chosen("country") { s.country = e.index }
+    if e.chosen("sh_card") { s.sheet = true }
+    if e.chosen("sheet") {
+        s.sheet = false
+        s.said = if e.index == 2 { "Sent" } else if e.index == 1 { "Link copied" } else { "Not shared" }
+    }
+    if e.changed("vol") { s.vol = (std.num.parse_f64(e.text) ?? 0.0).to_f32() }
+    if e.changed("price") { s.lo = cell.range_lo(e.text); s.hi = cell.range_hi(e.text) }
+    if e.chosen("mail") && e.index >= 0 { s.mail = e.index }
+    if e.pressed("wifi") { s.wifi = !s.wifi; s.air = false }
+    if e.pressed("bt") { s.bt = !s.bt; s.air = false }
+    if e.pressed("air") { s.air = !s.air }
+    if e.chosen("tab") { s.tab = e.index }
+    if e.pressed("bill") { show_toast(mut s, "Plans would open here") }
+    if e.changed("story") { s.story = e.text.clone() }
+    if e.pressed("toast_saved") { show_toast(mut s, "Saved") }
+    if e.pressed("toast_copied") { show_toast(mut s, "Link copied") }
+    if e.pressed("toast_undo") { show_toast(mut s, "Archived · 1 conversation") }
+    if e.pressed("bold") { s.bold = !s.bold }
+    if e.pressed("ital") { s.ital = !s.ital }
+    if e.pressed("under") { s.under = !s.under }
+    if e.chosen("filters") { s.filters = cell.tree_toggle(s.filters, e.index.to_u64()) }
+    if e.chosen("tools") { s.said = "Tool: ${field("New\tOpen\tSave\t|\tFind\tGrid\tMore", e.index.to_u64())}" }
+    if e.chosen("tree") { s.tree_sel = e.index }
+}
+
+/// The item a combobox's list chose (Event.index is its line in the items).
+fn pick(items: str, typed: str, i: i64) -> str {
+    let all = items.split("\n")
+    if i >= 0 && i.to_u64() < all.len() { return all[i.to_u64()].clone() }
+    typed.clone()
+}
+
+fn clamp(v: f64, lo: f64, hi: f64) -> f64 { if v < lo { lo } else if v > hi { hi } else { v } }
+
+fn first(t: str, n: u64) -> str { if t.len() > n { t[0..n].clone() } else { t.clone() } }

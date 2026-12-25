@@ -1,0 +1,137 @@
+namespace cell
+
+// GPU host: the app loop. Loads the app bundle into QuickJS, opens the window, and turns presses, typing, keys
+// and timer ticks into calls to the app; after each, applies the operations the app queued.
+
+pub struct GpuState {
+    tree: Tree = Tree {}
+    storage_path: str = ""
+    /// the layout of tree version `laid` at laid_w x laid_h, and the boxes last reported to onLayout handlers
+    frames: Frames = Frames {}
+    laid: u64 = 0
+    laid_w: f32 = 0.0
+    laid_h: f32 = 0.0
+    reported: Map<u64, str> = Map.new<u64, str>()
+    /// a text-area line to give the keyboard after the next draw
+    focus: Option<ui.Id> = .None
+}
+
+fn print_err(s: str) needs { Js } {
+    if s != "" { host_eprint(s) }
+}
+
+/// After the app handled something: due timers, the operations it queued, storage to disk, the next tick.
+fn refresh(mut s: GpuState, move cmds: ui.Cmds<GpuMsg>) -> ui.Cmds<GpuMsg> needs { Js, TsxCalls } {
+    let next = std.num.parse_i64(js_call("__cell.tick(Date.now())")) ?? -1
+    // the app's host.call requests, answered by its Blood services (src/js/tsx_app.blood)
+    if tsx_serve("__cell") { let _ = js_call("__cell.tick(Date.now())") }
+    let ops = js_call("__cell.ops()")
+    if ops != "" { s.tree.apply(ops) }
+    let saved = js_call("__cell.storage()")
+    if saved != "" && s.storage_path != "" { let _ = host_write_file(s.storage_path, saved) }
+    print_err(js_call("__cell.logs()"))
+    if js_call("__cell.quit === true") == "true" { cmds.quit() }
+    if next >= 0 { cmds.after(std.time.millis(next), GpuMsg.Tick) }
+    move cmds
+}
+
+/// Opens a window and runs the compiled app at `bundle` (its runtime modules in `runtime_dir`); its Storage is
+/// kept in `storage_path`. Returns 0 when the window closes, 1 if the app failed to load, 2 without a window.
+pub fn run_gpu(title: str, w: f32, h: f32, bundle: str, runtime_dir: str, storage_path: str) -> u8
+    needs { ui.WindowHost, Js, std.sys.Fs, std.sys.Env, TsxCalls } {
+    js_runtime_dir(runtime_dir)
+    let stored = try { std.sys.Fs.read_text(storage_path)? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+    js_set_global("__cell_storage_text", stored)
+    // light or dark: CELL_SCHEME, else the desktop's appearance setting (GNOME's color-scheme)
+    let scheme = std.os.env("CELL_SCHEME") ?? (if host_run("gsettings get org.gnome.desktop.interface color-scheme").contains("dark") { "dark" } else { "light" })
+    js_set_global("__cell_scheme", scheme)
+    // desktop / phone / tablet (CELL_FORMFACTOR; a phone build sets phone)
+    js_set_global("__cell_formfactor", std.os.env("CELL_FORMFACTOR") ?? "desktop")
+    let _ = js_call("globalThis.__cell_storage = (() => { try { return JSON.parse(globalThis.__cell_storage_text || \"{}\"); } catch { return {}; } })(); 0")
+    let err = js_run_module(bundle)
+    if err != "" { print_err(err); return 1 }
+    let _ = js_call("__cell.event(\"resize\", 0, JSON.stringify({ width: ${w}, height: ${h} }))")
+    let s = GpuState { storage_path: storage_path.clone() }
+    let slash = bundle.rfind("/") ?? 0
+    s.tree.assets = if slash > 0 { "${bundle[0..slash]}/assets" } else { "assets" }
+    let _ = js_call("__cell.tick(Date.now())")
+    s.tree.apply(js_call("__cell.ops()"))
+    print_err(js_call("__cell.logs()"))
+    // ui.run's loop (pkg/ui/window/run.blood) written out: between the app's changes and drawing, the host lays out
+    // and tells onLayout handlers their boxes (which may change the screen again)
+    let sh = ui.Window.open(w, h, title, ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    load_images(mut s.tree, mut sh)
+    let scene = ui.Scene.new<GpuMsg>(w, h)
+    let (drv, pump) = ui.engine.RunDriver.begin(mut sh, mut scene, 16u64)
+    let done = false
+    defer { if !done { drv.abort(mut scene) } }
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => {
+                let vp = scene.draft.vp()
+                settle(mut s, vp.w, vp.h)
+                draw_with(s.tree, s.frames, mut scene.draft)
+                let (next_d, next_p) = ui.engine.RunDriver.after_draw(move drv, mut sh, mut scene, 16u64)
+                drv = move next_d
+                pump = move next_p
+            }
+            .On { msg } => {
+                let sink = ui.dispatch_prepare(mut scene)
+                match msg {
+                    .Tick => {}
+                    .Poll => {}
+                    .Press(id) => { let _ = js_call("__cell.event(\"press\", ${id}, \"{}\")") }
+                    .Edit(id, text) => {
+                        js_set_global("__cell_text", text)
+                        let _ = js_call("__cell.event(\"change\", ${id}, JSON.stringify({ text: globalThis.__cell_text }))")
+                    }
+                    .EditFocus(id, text, fid) => {
+                        s.focus = .Some(fid)
+                        js_set_global("__cell_text", text)
+                        let _ = js_call("__cell.event(\"change\", ${id}, JSON.stringify({ text: globalThis.__cell_text }))")
+                    }
+                    .Focus(fid) => { s.focus = .Some(fid) }
+                    .Key(k) => {
+                        js_set_global("__cell_key", k)
+                        let _ = js_call("__cell.keyString(globalThis.__cell_key)")
+                    }
+                }
+                let sink2 = refresh(mut s, move sink)
+                if s.focus is .Some(fid) { s.focus = .None; sink2.focus(fid) }
+                ui.dispatch_commit(mut scene, move sink2)
+                load_images(mut s.tree, mut sh)
+                pump = .Draw
+            }
+        }
+    }
+    done = true
+    0u8
+}
+
+/// Lays out when the tree or the window changed, then reports changed boxes to the app's onLayout handlers; what
+/// they change is applied and laid out again (at most three rounds, so a handler that keeps changing cannot loop).
+fn settle(mut s: GpuState, w: f32, h: f32) needs { Js } {
+    for _ in 0..3 {
+        if s.tree.version == s.laid && w == s.laid_w && h == s.laid_h { return }
+        s.frames = s.tree.layout(w, h, s.tree.metrics)
+        s.laid = s.tree.version
+        s.laid_w = w
+        s.laid_h = h
+        let told = false
+        for id in 0..s.tree.elems.len() {
+            if !s.tree.elems[id].alive || get(s.tree.elems[id].props, "$$layout") != "1" { continue }
+            let f = s.frames.frames[id]
+            let b = "{\"x\":${f.x},\"y\":${f.y},\"width\":${f.w},\"height\":${f.h},\"origin\":{\"x\":${f.x},\"y\":${f.y}},\"size\":{\"width\":${f.w},\"height\":${f.h}}}"
+            if (s.reported.lookup(id) ?? "") == b { continue }
+            s.reported.insert(id, b.clone())
+            let _ = js_call("__cell.event(\"layout\", ${s.tree.id_of(id)}, ${std.json.encode(b)})")
+            told = true
+        }
+        if !told { return }
+        let ops = js_call("__cell.ops()")
+        if ops != "" { s.tree.apply(ops) }
+    }
+}

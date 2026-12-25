@@ -1,0 +1,194 @@
+namespace showcase3
+
+// Bloodcell's wave-3 components in one app, written as code with cell.Ui: a window title bar and menu bar, a
+// sidebar layout (a drawer on a phone), a navigation stack, data tables, charts, pickers, menus and cards.
+
+pub struct Showcase {
+    depth: i64 = 0
+    page: i64 = 0
+    said: str = "Ready"
+    rows: str = "Apples\t3\t1.20\tFruit\nBread\t1\t2.50\tBakery\nMilk\t2\t0.99\tDairy\nCheese\t1\t4.75\tDairy\nBananas\t6\t0.25\tFruit\nCoffee\t1\t7.90\tPantry\nRice\t2\t3.10\tPantry\nEggs\t12\t0.30\tDairy"
+    sort: i64 = -1
+    desc: bool = false
+    sel: i64 = -1
+    checked: str = ""
+    tsel: i64 = -1
+    contact: i64 = -1
+    range: str = "2026-12-21..2026-12-27"
+    ecat: i64 = 0
+    equery: str = ""
+    emoji: str = ""
+    lo: f32 = 20.0
+    hi: f32 = 75.0
+    tags: str = "blood\nui"
+    draft: str = ""
+    all: i64 = 2
+    a: bool = true
+    b: bool = false
+    phase: i64 = 12
+    ctx: bool = false
+}
+
+const PAGES: str = "Data\nCharts\nInputs\nMenus and cards"
+const MENUS: str = "File\n  New\tCtrl+N\n  Open\tCtrl+O\n  Recent\n    notes.txt\n    plan.md\n  -\n  ~Print\tCtrl+P\n  Quit\tCtrl+Q\nEdit\n  Undo\tCtrl+Z\n  -\n  Cut\tCtrl+X\n  Copy\tCtrl+C\n  Paste\tCtrl+V\nView\n  Zoom in\n  Zoom out\nHelp\n  About"
+const FILES: str = "Documents\t\t3 items\n  Tax 2026.pdf\t240 KB\tPDF\n  Letters\t\t2 items\n    To bank.txt\t2 KB\tText\n    Thanks.txt\t1 KB\tText\nPictures\t\t2 items\n  Beach.png\t3.1 MB\tPicture\n  Snow.png\t2.4 MB\tPicture"
+const CONTACTS: str = "#Favourites\n@Ada Lovelace\tAda Lovelace\tMathematician\tMobile\n@Alan Turing\tAlan Turing\tComputer scientist\tWork\n#Settings\ncell:user\tAccount\t\t\ncell:clock\tScreen time\tThis week\t3 h\ncell:info\tAbout\t\tv0.3"
+const CTX: str = "Open\nRename\tF2\nShare\n  Email\n  Messages\n-\n~Locked item\nDelete\tDel"
+
+impl cell.App for Showcase {
+    fn view(s: Self, mut ui: cell.Ui) {
+        if s.depth > 0 && s.page == 2 { ui.every(80) }
+        ui.title_bar("win", "cell:grid", "Showcase 3")
+        ui.menu_bar("menu", MENUS, 38.0)
+        ui.sidebar_layout("side", 220.0, { mut ui =>
+            ui.caption("Pages")
+            ui.list_view("pages", "cell:grid\tData\t\t\ncell:star\tCharts\t\t\ncell:plus\tInputs\t\t\ncell:menu\tMenus and cards\t\t", if s.depth > 0 { s.page } else { -1 }, -1.0)
+        }, { mut ui =>
+            let title = if s.depth > 0 { PAGES.split("\n")[s.page.to_u64()].clone() } else { "Home" }
+            ui.nav_stack("nav", "Home\n${title}", s.depth)
+            ui.scroll(cell.Layout { gap: 14.0, pad: 14.0 }) { mut ui =>
+                ui.caption(s.said)
+                if s.depth == 0 { home(s, mut ui) }
+                else if s.page == 0 { data_page(s, mut ui) }
+                else if s.page == 1 { charts_page(mut ui) }
+                else if s.page == 2 { inputs_page(s, mut ui) }
+                else { menus_page(mut ui) }
+            }
+        })
+        ui.context_menu("ctx", s.ctx, 40.0, 220.0, CTX)
+    }
+
+    fn on(mut s: Self, e: cell.Event) {
+        // the busy bar moves on each tick (Linux: ui.every) and on every other event too (Android has no ticks)
+        s.phase = s.phase + 1
+        if e.ticked() { return }
+        s.said = "Event: ${e.kind} ${e.key} ${e.index} ${e.text}"
+        if e.chosen("win") { s.said = if e.index == 0 { "Minimise" } else if e.index == 1 { "Maximise" } else { "Close" } }
+        if e.chosen("menu") { s.said = "Menu: ${e.text}" }
+        if e.chosen("pages") { s.page = e.index; s.depth = 1 }
+        if e.chosen("nav") { s.depth = e.index }
+        if e.chosen("home_data") { s.page = 0; s.depth = 1 }
+        if e.chosen("home_charts") { s.page = 1; s.depth = 1 }
+        if e.chosen("home_inputs") { s.page = 2; s.depth = 1 }
+        if e.chosen("home_menus") { s.page = 3; s.depth = 1 }
+        if e.pressed("hero") { s.page = 1; s.depth = 1 }
+        // data
+        if e.sorted("items") {
+            s.desc = e.text == "desc"
+            s.sort = e.index
+            s.rows = cell.sort_rows(s.rows, e.index, s.desc)
+            s.sel = -1
+            s.checked = ""
+        }
+        if e.chosen("items") { s.sel = e.index }
+        if e.changed("items") { s.checked = e.text.clone() }
+        if e.chosen("files") { s.tsel = e.index }
+        if e.chosen("contacts") { s.contact = e.index; s.said = "Contact line ${e.index}" }
+        // inputs
+        if e.changed("dates") { s.range = e.text.clone() }
+        if e.chosen("emoji") { s.ecat = e.index; s.equery = "" }
+        if e.searched("emoji") { s.equery = e.text.clone() }
+        if e.changed("emoji") { s.emoji.push(e.text) }
+        if e.changed("price") { s.lo = cell.range_lo(e.text); s.hi = cell.range_hi(e.text) }
+        if e.changed("tags") {
+            if e.text.ends_with(",") { s.tags = cell.tag_add(s.tags, e.text); s.draft = "" } else { s.draft = e.text.clone() }
+        }
+        if e.pressed("tags") { s.tags = cell.tag_add(s.tags, s.draft); s.draft = "" }
+        if e.chosen("tags") { s.tags = cell.tag_remove(s.tags, e.index.to_u64()) }
+        if e.pressed("all") { s.all = cell.check3_next(s.all); s.a = s.all == 1; s.b = s.all == 1 }
+        if e.pressed("a") { s.a = !s.a; s.all = mixed(s.a, s.b) }
+        if e.pressed("b") { s.b = !s.b; s.all = mixed(s.a, s.b) }
+        if e.pressed("save") { s.said = "Saved" }
+        if e.chosen("save") { s.said = "Save option ${e.index}" }
+        // menus and cards
+        if e.pressed("ctx_open") { s.ctx = true }
+        if e.chosen("ctx") { s.ctx = false; s.said = if e.index >= 0 { "Context: ${e.text}" } else { "Context menu closed" } }
+        if e.chosen("trip") { s.said = if e.index == 1 { "Booked" } else { "Saved for later" } }
+    }
+}
+
+fn mixed(a: bool, b: bool) -> i64 { if a && b { 1 } else if a || b { 2 } else { 0 } }
+
+fn home(s: Showcase, mut ui: cell.Ui) {
+    ui.hero("hero", "Wave 3", "Tables, charts, pickers, menus and cards for Bloodcell.", "See the charts", "asset:/night.png")
+    ui.grid(2, 10.0) { mut ui =>
+        ui.content_card("home_data", "Data", "Tables and lists", "", "Sort, select, check.", "Open")
+        ui.content_card("home_charts", "Charts", "Five new kinds", "", "Area, scatter, pie, bars.", "Open")
+        ui.content_card("home_inputs", "Inputs", "Pickers and fields", "", "Dates, emoji, tags.", "Open")
+        ui.content_card("home_menus", "Menus", "And cards", "", "Context menus, badges.", "Open")
+    }
+    ui.caption("The cards are in a 2-column ui.grid.")
+    ui.caption("Last emoji picked: ${s.emoji}")
+}
+
+fn data_page(s: Showcase, mut ui: cell.Ui) {
+    ui.title("Data table")
+    ui.data_table("items", "Item:3\tQty:1\tPrice:1\tAisle:2", s.rows,
+                  cell.TableView { sort: s.sort, desc: s.desc, selected: s.sel, checks: true, checked: s.checked.clone() })
+    ui.data_table("none", "Name\tSize", "", cell.TableView { empty: "Nothing here yet" })
+    ui.title("Tree table")
+    ui.tree_table("files", "Name:3\tSize:1\tKind:1", FILES, s.tsel, 220.0)
+    ui.title("List view")
+    ui.list_view("contacts", CONTACTS, s.contact, -1.0)
+}
+
+fn charts_page(mut ui: cell.Ui) {
+    ui.title("Area chart")
+    ui.area_chart("12,19,7,15,22,18\n4,8,5,9,11,8", "Mon\nTue\nWed\nThu\nFri\nSat", 160.0)
+    ui.title("Scatter chart")
+    ui.scatter_chart("1,2 2,3.5 3,3 4,5 5,4.2 6,6 7,6.5\n1,5 2,4 3,4.5 4,3 5,2.5 6,2 7,1", "Sales\nReturns", 180.0)
+    ui.title("Pie chart")
+    ui.pie_chart("45,25,20,10", "Food\nRent\nTravel\nOther", 130.0)
+    ui.title("Stacked and grouped bars")
+    ui.multi_bar_chart("5,7,4,8\n3,2,5,4\n2,3,1,2", "Q1\nQ2\nQ3\nQ4", "North\nSouth\nWest", true, 180.0)
+    ui.multi_bar_chart("5,7,4,8\n3,2,5,4", "Q1\nQ2\nQ3\nQ4", "2025\n2026", false, 160.0)
+    ui.title("Sparklines")
+    ui.row(cell.Layout { gap: 12.0, align: "center" }) { mut ui =>
+        ui.label("CPU")
+        ui.sparkline("3,5,4,8,6,9,7,11,9,12", 110.0, 30.0)
+        ui.label("Disk")
+        ui.sparkline("9,8,8,7,9,6,5,6,4,3", 110.0, 30.0)
+    }
+}
+
+fn inputs_page(s: Showcase, mut ui: cell.Ui) {
+    ui.title("Date range")
+    ui.date_range("dates", s.range)
+    ui.title("Emoji picker")
+    ui.emoji_picker("emoji", s.ecat, s.equery, 260.0)
+    ui.caption("Picked: ${s.emoji}")
+    ui.title("Range slider")
+    ui.range_slider("price", s.lo, s.hi, 0.0, 100.0)
+    ui.title("Tags")
+    ui.tag_input("tags", s.tags, s.draft, "Add a tag (end with a comma)")
+    ui.title("Tri-state check boxes")
+    ui.check3("all", "All toppings", s.all)
+    ui.col(cell.Layout { gap: 4.0, pad: 0.0 }) { mut ui =>
+        ui.check3("a", "    Cheese", if s.a { 1 } else { 0 })
+        ui.check3("b", "    Olives", if s.b { 1 } else { 0 })
+    }
+    ui.title("Busy bar")
+    ui.busy_bar(s.phase)
+    ui.button("step", "Step")
+    ui.title("Split button")
+    ui.split_button("save", "Save", "Save as…\nSave a copy\nExport PDF")
+}
+
+fn menus_page(mut ui: cell.Ui) {
+    ui.title("Context menu")
+    ui.button("ctx_open", "Open the context menu")
+    ui.title("Status badges")
+    ui.row(cell.Layout { gap: 6.0 }) { mut ui =>
+        ui.status_badge("Paid", "success", "solid")
+        ui.status_badge("Pending", "warning", "soft")
+        ui.status_badge("Failed", "error", "outline")
+        ui.status_badge("Online", "success", "dot")
+    }
+    ui.title("Card")
+    ui.content_card("trip", "Lake weekend", "2 nights · from $$180", "asset:/picture.png",
+                    "A cabin by the water, breakfast included.", "Later\nBook")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs } { provide { ui.WindowHost } { cell.run("Showcase 3", 420.0, 820.0, Showcase {}) } }
+}

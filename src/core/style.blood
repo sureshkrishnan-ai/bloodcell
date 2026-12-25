@@ -1,0 +1,173 @@
+namespace cell
+
+// Bloodcell core: styles. An element's style keys (as TSX wrote them: flexDirection, padding, backgroundColor,
+// borderRadius, fontSize, boxShadow, ...) worked out into a Look, and CSS colours.
+
+/// A colour as the style wrote it: rgb and alpha. Translucent ones are mixed over their background when drawn.
+@derive(Copy) pub struct Rgba { rgb: u32 = 0, a: f32 = 1.0 }
+
+/// `c` as drawn over `under`: opaque as is, translucent mixed in sRGB (as browsers do;
+/// Blood's own blending is in linear light, which makes white-on-grey fills lighter).
+fn get(m: Map<str, str>, k: str) -> str { m.lookup(k) ?? "" }
+
+/// "12", "12px" -> 12; anything else -> `none`.
+fn number(s: str, none: f32) -> f32 {
+    if s == "" { return none }
+    let t = if s.ends_with("px") { s[0..s.len() - 2] } else { s }
+    (std.num.parse_f64(t) ?? none.to_f64()).to_f32()
+}
+
+fn len_of(s: str) -> Len {
+    if s == "" { return .Auto }
+    if s.ends_with("%") { let n = number(s[0..s.len() - 1], -1.0); return if n >= 100.0 { .Full } else if n >= 0.0 { .Pct(n / 100.0) } else { .Auto } }
+    let n = number(s, -1.0)
+    if n >= 0.0 { .Pt(n) } else { .Auto }
+}
+
+/// padding / margin: `<what><Side>`, then `<what><Axis>`, then `<what>`.
+fn edge(m: Map<str, str>, what: str, side: str, axis: str) -> f32 {
+    let v = get(m, "${what}${side}")
+    if v != "" { return number(v, 0.0) }
+    let a = get(m, "${what}${axis}")
+    if a != "" { return number(a, 0.0) }
+    number(get(m, what), 0.0)
+}
+
+fn hex(b: u8) -> u32 {
+    if b >= 48u8 && b <= 57u8 { return (b - 48u8).to_u32() }
+    if b >= 97u8 && b <= 102u8 { return (b - 87u8).to_u32() }
+    if b >= 65u8 && b <= 70u8 { return (b - 55u8).to_u32() }
+    0
+}
+
+/// A CSS colour: #rgb, #rgba, #rrggbb, #rrggbbaa, rgb()/rgba(), transparent, white, black; a gradient takes its
+/// first colour. None when unset or unknown.
+pub fn css_colour(s0: str) -> Option<Rgba> {
+    let s = s0.trim()
+    if s == "" || s == "none" { return .None }
+    if s == "transparent" { return .Some(Rgba { rgb: 0, a: 0.0 }) }
+    if s == "white" { return .Some(Rgba { rgb: 0xffffffu32, a: 1.0 }) }
+    if s == "black" { return .Some(Rgba { rgb: 0, a: 1.0 }) }
+    if s.contains("gradient(") {
+        let h = s.find("#") ?? s.len()
+        let r = s.find("rgb") ?? s.len()
+        let from = if h < r { h } else { r }
+        if from >= s.len() { return .None }
+        let rest = s[from..s.len()]
+        let end = if rest.starts_with("rgb") { (rest.find(")") ?? (rest.len() - 1)) + 1 } else { rest.find(" ") ?? rest.len() }
+        return css_colour(rest[0..end])
+    }
+    if s.starts_with("#") {
+        let h = s[1..s.len()]
+        let n = h.len()
+        if n == 3 || n == 4 {
+            let r = hex(h.byte(0)) * 17
+            let g = hex(h.byte(1)) * 17
+            let b = hex(h.byte(2)) * 17
+            let a = if n == 4 { hex(h.byte(3)) * 17 } else { 255 }
+            return .Some(Rgba { rgb: (r << 16) | (g << 8) | b, a: a.to_f32() / 255.0 })
+        }
+        if n == 6 || n == 8 {
+            let rgb: u32 = 0
+            for i in 0..6u64 { rgb = rgb * 16 + hex(h.byte(i)) }
+            let a = if n == 8 { hex(h.byte(6)) * 16 + hex(h.byte(7)) } else { 255 }
+            return .Some(Rgba { rgb, a: a.to_f32() / 255.0 })
+        }
+        return .None
+    }
+    if s.starts_with("rgb") {
+        let open = (s.find("(") ?? 0) + 1
+        let close = s.find(")") ?? s.len()
+        let parts = Vec.new<f32>()
+        let inside = s[open..close].clone().replace("/", " ").replace(",", " ")
+        for p in inside.split(" ") {
+            if p != "" { parts.push(number(p, 0.0)) }
+        }
+        if parts.len() < 3 { return .None }
+        let a = if parts.len() > 3 { parts[3] } else { 1.0 }
+        let rgb = (parts[0].to_u32() << 16) | (parts[1].to_u32() << 8) | parts[2].to_u32()
+        return .Some(Rgba { rgb, a })
+    }
+    .None
+}
+
+fn align_of(v: str) -> Align {
+    if v == "center" { Align.Center } else if v == "flex-end" || v == "end" { Align.End } else { Align.Start }
+}
+
+fn justify_of(v: str) -> Justify {
+    if v == "center" { Justify.Center }
+    else if v == "flex-end" || v == "end" { Justify.End }
+    else if v == "space-between" { Justify.SpaceBetween }
+    else if v == "space-around" { Justify.SpaceAround }
+    else if v == "space-evenly" { Justify.SpaceEvenly }
+    else { Justify.Start }
+}
+
+fn face_of(v: str) -> u8 {
+    let w = if v == "bold" { 700.0 } else if v == "normal" || v == "" { 400.0 } else { number(v, 400.0) }
+    if w >= 700.0 { FACE_BOLD } else if w >= 600.0 { FACE_SEMIBOLD } else if w >= 500.0 { FACE_MEDIUM } else { FACE_REGULAR }
+}
+
+/// The blur of a CSS box shadow ("0 1px 2px rgba(...)": the third length).
+fn shadow_blur(v: str) -> f32 {
+    let lengths = Vec.new<f32>()
+    for p in v.split(" ") { if p.ends_with("px") || p == "0" { lengths.push(number(p, 0.0)) } }
+    if lengths.len() >= 3 { lengths[2] } else { 0.0 }
+}
+
+fn text_align_of(v: str) -> TextAlign {
+    if v == "center" { TextAlign.Center } else if v == "right" || v == "end" { TextAlign.Right } else { TextAlign.Left }
+}
+
+/// An element's Look from its style, hover/active styles and handler flags.
+fn look_of(e: Elem) -> Look {
+    let s = e.style
+    let dir = get(s, "flexDirection")
+    let align = get(s, "alignItems")
+    let bg = if get(s, "backgroundColor") != "" { get(s, "backgroundColor") } else { get(s, "backgroundImage") }
+    Look {
+        row: dir == "row" || dir == "row-reverse"
+        w: len_of(get(s, "width")), h: len_of(get(s, "height"))
+        flex: number(get(s, "flex"), number(get(s, "flexGrow"), 0.0))
+        gap: number(get(s, "gap"), number(get(s, "rowGap"), number(get(s, "columnGap"), 0.0)))
+        pad: Edges {
+            left: edge(s, "padding", "Left", "Horizontal"), top: edge(s, "padding", "Top", "Vertical")
+            right: edge(s, "padding", "Right", "Horizontal"), bottom: edge(s, "padding", "Bottom", "Vertical")
+        }
+        align: align_of(align), stretch: align == "" || align == "stretch", justify: justify_of(get(s, "justifyContent"))
+        bg: css_colour(bg), hover_bg: css_colour(get(e.hover, "backgroundColor")), active_bg: css_colour(get(e.active, "backgroundColor"))
+        color: css_colour(get(s, "color")), font: number(get(s, "fontSize"), 14.0), face: if get(s, "fontFamily") == "monospace" { FACE_MONO } else { face_of(get(s, "fontWeight")) }
+        text_align: text_align_of(get(s, "textAlign"))
+        radius: number(get(s, "borderRadius"), 0.0), border_w: number(get(s, "borderWidth"), 0.0)
+        border: css_colour(get(s, "borderColor")), opacity: number(get(s, "opacity"), 1.0)
+        shadow: shadow_blur(get(s, "boxShadow"))
+        min_w: number(get(s, "minWidth"), 0.0), max_w: number(get(s, "maxWidth"), 0.0)
+        min_h: number(get(s, "minHeight"), 0.0), max_h: number(get(s, "maxHeight"), 0.0)
+        absolute: get(s, "position") == "absolute"
+        left: number(get(s, "left"), -1.0), top: number(get(s, "top"), -1.0)
+        right: number(get(s, "right"), -1.0), bottom: number(get(s, "bottom"), -1.0)
+        tint: css_colour(get(s, "tintColor"))
+        hidden: get(s, "display") == "none" || get(e.props, "visible") == "false"
+        press: get(e.props, "$$press") == "1"
+        margin: Edges {
+            left: edge(s, "margin", "Left", "Horizontal"), top: edge(s, "margin", "Top", "Vertical")
+            right: edge(s, "margin", "Right", "Horizontal"), bottom: edge(s, "margin", "Bottom", "Vertical")
+        }
+        content_pad: Edges {
+            left: edge(e.content, "padding", "Left", "Horizontal"), top: edge(e.content, "padding", "Top", "Vertical")
+            right: edge(e.content, "padding", "Right", "Horizontal"), bottom: edge(e.content, "padding", "Bottom", "Vertical")
+        }
+        content_gap: number(get(e.content, "gap"), 0.0)
+        content_row: get(e.content, "flexDirection") == "row"
+        content_wrap: get(e.content, "flexWrap") == "wrap"
+        content_align: align_of(get(e.content, "alignItems"))
+        content_stretch: get(e.content, "alignItems") == "" || get(e.content, "alignItems") == "stretch"
+        wrap: get(s, "flexWrap") == "wrap"
+        // React Native: `flex: n` (n > 0) is grow n, shrink 1, basis 0; flexShrink defaults to 0 otherwise
+        shrink: number(get(s, "flexShrink"), if number(get(s, "flex"), 0.0) > 0.0 { 1.0 } else { 0.0 })
+        basis: number(get(s, "flexBasis"), if number(get(s, "flex"), 0.0) > 0.0 { 0.0 } else { -1.0 })
+        self_align: get(s, "alignSelf")
+        align_items: align
+    }
+}

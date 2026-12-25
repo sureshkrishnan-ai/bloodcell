@@ -1,0 +1,24 @@
+namespace cell
+
+// The core's own layout and text types: the core (tree, styles, layout, diff) knows nothing of how a host draws.
+// Each host turns these into its toolkit's (the GPU host: hosts/gpu/paint.blood; Android: the Mounter).
+
+/// Space around or inside a box, in points.
+pub struct Edges {
+    left: f32 = 0.0
+    top: f32 = 0.0
+    right: f32 = 0.0
+    bottom: f32 = 0.0
+}
+
+@derive(Copy, Eq) pub enum Align { Start, Center, End }
+@derive(Copy, Eq) pub enum Justify { Start, Center, End, SpaceBetween, SpaceAround, SpaceEvenly }
+@derive(Copy, Eq) pub enum TextAlign { Left, Center, Right }
+
+/// Font weights (fontWeight 400 / 500 / 600 / 700).
+pub const FACE_REGULAR: u8 = 0u8
+pub const FACE_MEDIUM: u8 = 1u8
+pub const FACE_SEMIBOLD: u8 = 2u8
+pub const FACE_BOLD: u8 = 3u8
+/// fontFamily: "monospace" (code, terminals)
+pub const FACE_MONO: u8 = 4u8

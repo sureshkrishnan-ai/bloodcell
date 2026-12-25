@@ -1,0 +1,27 @@
+/// Bloodcell: UI for Blood apps. One core (tree, styles, layout) and hosts: Linux GPU (Blood ui), Android views.
+Package {
+    name: "bloodcell"
+    version: "0.1.0"
+    src: "src"
+    entry: "cell.demos.main"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "svg", source: .Blood }
+        Dep { name: "image", source: .Blood }
+    ]
+    ffi: Ffi {
+        symbols: ["blood_cell_*"]
+        linux: Link {
+            c_sources: [
+                "native/gtk/cell_gtk.c", "native/quickjs/cell_quickjs.c", "native/effects/cell_fx_wgpu.c",
+                "native/quickjs/third_party/quickjs-ng/quickjs.c", "native/quickjs/third_party/quickjs-ng/libregexp.c",
+                "native/quickjs/third_party/quickjs-ng/libunicode.c", "native/quickjs/third_party/quickjs-ng/dtoa.c",
+            ]
+            // glibconfig.h + graphene-config.h: copies of the two generated GTK headers (native/gtk/sysconfig) that live under /usr/lib
+            // (Blood allows include paths inside the package or system -I paths under /usr/include only)
+            include_dirs: ["native/gtk/sysconfig", "native/quickjs/third_party/quickjs-ng"]
+            c_flags: ["-std=gnu11", "-D_GNU_SOURCE", "-Wall", "-Wno-deprecated-declarations", "-Wno-unused-parameter", "-I/usr/include/gtk-4.0", "-I/usr/include/pango-1.0", "-I/usr/include/glib-2.0", "-I/usr/include/sysprof-6", "-I/usr/include/harfbuzz", "-I/usr/include/freetype2", "-I/usr/include/libpng16", "-I/usr/include/libmount", "-I/usr/include/blkid", "-I/usr/include/fribidi", "-I/usr/include/cairo", "-I/usr/include/pixman-1", "-I/usr/include/gdk-pixbuf-2.0", "-I/usr/include/x86_64-linux-gnu", "-I/usr/include/webp", "-I/usr/include/graphene-1.0"]
+            libs: ["gtk-4", "gio-2.0", "gobject-2.0", "glib-2.0", "m", "pthread"]
+        }
+    }
+}

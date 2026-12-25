@@ -1,0 +1,92 @@
+namespace cell
+
+// Tests for the batch-4 components' pure parts: drag reports, list and dock moves, code colours, ANSI colours,
+// virtual list ranges, and what their events mean through a Ui.
+
+test "a drag report reads back" {
+    let d = drag_of("m 120.5 40 12 -3 300 200")
+    assert d.phase == "m" && d.x == 120.5 && d.dy == -3.0 && d.w == 300.0
+    assert drag_of("e 1 1 2 2 10 10").tap()
+    assert !drag_of("e 1 1 20 2 10 10").tap()
+}
+
+test "list_move puts a row before another, and at the end" {
+    assert list_move("a\nb\nc\nd", 0, 2) == "b\na\nc\nd"
+    assert list_move("a\nb\nc\nd", 3, 0) == "d\na\nb\nc"
+    assert list_move("a\nb\nc\nd", 1, 4) == "a\nc\nd\nb"
+    assert list_remove("a\nb\nc", 1) == "a\nc"
+}
+
+test "a dragged row's drop place comes from where it is in the list" {
+    // rows 44 points apart; 3 rows, then the target
+    assert drop_index("m 10 2 0 0 300 300", 3, true) == 0
+    assert drop_index("m 10 70 0 0 300 300", 3, true) == 2
+    assert drop_index("m 10 200 0 0 300 300", 3, true) == -2
+    let (rows, st, from, to) = drag_list_after("a\nb\nc", 10, "e 10 120 0 100 300 300", false)
+    assert rows == "b\nc\na" && st == "" && from == 0 && to == 3
+}
+
+test "dock moves a tab to another group, splits it off, opens on a tap" {
+    let l = "*Files,Search|*Editor"
+    assert dock_active(l, 1) == "Editor"
+    assert dock_move(l, 0, 1, 1) == "*Files|Editor,*Search"
+    assert dock_move(l, 0, 1, 2) == "*Files|*Editor|*Search"
+    assert dock_move(l, 0, 1, -1) == "*Search|*Files|*Editor"
+    assert dock_open(l, 0, 1) == "Files,*Search|*Editor"
+    // a drag on group 0's tab 1 (part 100 + 10 + 6) dropped on the right half of a 400 wide dock
+    let (moved, st) = dock_after(l, 116, "e 300 10 200 0 400 300")
+    assert moved == "*Files|Editor,*Search" && st == ""
+}
+
+test "Blood code is coloured by token" {
+    let s = code_line_spans("let x = \"hi\" // note", "blood", true)
+    assert s.starts_with("0,3,#ff7ab2")
+    assert s.contains("8,4,#fc6a5d")
+    assert s.contains("13,7,#7f8c98")
+    assert code_line_spans("let x", "plain", true) == ""
+}
+
+test "ANSI colour codes become runs" {
+    let (texts, colours, bolds, _) = ansi_runs("a \u{1b}[31mred\u{1b}[0m b", "#d0d0d0", "")
+    assert texts.len() == 3 && texts[1] == "red" && colours[1] == "#ff5f56" && colours[2] == "#d0d0d0" && !bolds[1]
+    let (t2, _, _, _) = ansi_runs("a — b é", "#d0d0d0", "")
+    assert t2.len() == 1 && t2[0] == "a — b é"
+}
+
+test "the rich editor's buttons change the last line" {
+    assert rich_apply("a\nb", 0) == "a\n**b**"
+    assert rich_apply("a\n**b**", 0) == "a\nb"
+    assert rich_apply("- two", 0) == "- **two**"
+    assert rich_apply("x", 2) == "# x"
+    assert rich_apply("- one", 3) == "- one\n- "
+    assert rich_apply("1. one", 4) == "1. one\n2. "
+}
+
+test "a virtual list draws the rows on the screen and a few more" {
+    let (first, last) = vlist_range(10000, 36.0, 360.0, 3600.0)
+    assert first == 96 && last == 116
+    let (f0, l0) = vlist_range(5, 36.0, 360.0, 0.0)
+    assert f0 == 0 && l0 == 5
+}
+
+test "a Ui decodes drag lists, splitters and hover through its events" {
+    let u = Ui {}
+    u.begin()
+    u.drag_list("tasks", "a\nb\nc", "Bin")
+    u.resizable("split", 0.4, { mut ui => ui.label("1") }, { mut ui => ui.label("2") })
+    u.hover_tip("tip", "Hello", { mut ui => ui.label("x") })
+    u.finish()
+    // the drag list is block 2000: row 0 is part 10
+    let m = u.event_of_edit(2010, "m 10 70 0 60 300 300")
+    assert m.kind == "" && (u.memo.lookup("dnd:tasks") ?? "") == "0 2 70.0"   // from, over, pointer y (the ghost row follows it)
+    let e = u.event_of_edit(2010, "e 10 200 0 190 300 300")
+    assert e.dropped("tasks") && e.index == 0 && e.text == "target"
+    // the splitter is block 3000, its handle part 2: a drag of 59 points in a 300 wide row is 0.2 more
+    let s0 = u.event_of_edit(3002, "s 120 10 0 0 300 100")
+    assert s0.changed("split")
+    let s1 = u.event_of_edit(3002, "m 179 10 58 0 300 100")
+    assert s1.text.starts_with("0.6")
+    // hover opens the tip's card (block 6000: the splitter's panes' labels took 4000 and 5000)
+    let h = u.event_of_edit(6000, "1 10 20 30 16")
+    assert h.hovered("tip") && (u.memo.lookup("hover:tip") ?? "") == "1 10 20 30 16"
+}

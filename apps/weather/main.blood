@@ -1,0 +1,426 @@
+namespace weather
+
+// Weather: today, the hours and the week for the places you keep. The forecasts are SIMULATED (sky.blood):
+// Bloodcell apps do not fetch from the network yet. Desktop: your places on the left, the chosen one beside them;
+// phone: the places, and a tap pushes one. Places and °C / °F are kept in a file.
+
+pub struct Weather {
+    places: Vec<Place> = default_places()
+    sel: i64 = 0
+    today: i64 = FALLBACK_DAY
+    /// the hour now (0..23)
+    hour: i64 = 10
+    fahrenheit: bool = false
+    adding: bool = false
+    q: str = ""
+    depth: i64 = 0
+    toast: str = ""
+    toast_age: i64 = 0
+    path: str = ""
+    gen: i64 = 0
+}
+
+
+pub fn default_places() -> Vec<Place> {
+    let v = Vec.new<Place>()
+    v.push(city("Boston"))
+    v.push(city("London"))
+    v.push(city("Chennai"))
+    v.push(city("Tokyo"))
+    v.push(city("Sydney"))
+    v
+}
+
+/// The cities that match a search, not already kept.
+pub fn matches(s: Weather) -> Vec<Place> {
+    let out = Vec.new<Place>()
+    let ql = s.q.trim().lower()
+    for c in cities() {
+        let kept = false
+        for p in s.places { if p.name == c.name { kept = true } }
+        if kept { continue }
+        if ql == "" || c.name.lower().contains(ql) || c.country.lower().contains(ql) { out.push(c.clone()) }
+    }
+    out
+}
+
+fn night(p: Place, day: i64, h: i64) -> bool {
+    let (rise, set) = sun_times(p, day)
+    h * 60 < rise || h * 60 > set
+}
+
+impl cell.App for Weather {
+    fn view(s: Self, mut ui: cell.Ui) {
+        let lk = apply_look(mut ui)
+        ui.every(60000)
+        ui.shortcut("next", "alt+down")
+        ui.shortcut("prev", "alt+up")
+        ui.shortcut("add", "mod+n")
+        ui.shortcut("units", "mod+u")
+        ui.shortcut("escape", "escape")
+        if s.path != "" { ui.save(s.path, keep_text(s)) }
+        let w = ui.w
+        let bg = ui.theme.bg.clone()
+        ui.col(cell.Layout { grow: true, bg }) { mut ui =>
+            if w >= 760.0 {
+                ui.row(cell.Layout { grow: true }) { mut ui =>
+                    ui.col(cell.Layout { width: 290.0, bg: lk.side.clone(), pad: 12.0, gap: 8.0 }) { mut ui => places(s, mut ui) }
+                    ui.col(cell.Layout { grow: true }) { mut ui => if s.adding { adder(s, mut ui) } else { place_page(s, mut ui, w - 290.0) } }
+                }
+            } else if s.adding {
+                ui.nav_stack("nav", "Weather\nAdd a place", 1)
+                adder(s, mut ui)
+            } else if s.depth == 0 {
+                ui.col(cell.Layout { grow: true, pad: 12.0, gap: 8.0 }) { mut ui => places(s, mut ui) }
+            } else {
+                ui.nav_stack("nav", "Weather\n${s.places[s.sel.to_u64()].name}", 1)
+                place_page(s, mut ui, w)
+            }
+        }
+        if s.toast != "" { ui.toast(s.toast, true) }
+    }
+
+    fn on(mut s: Self, e: cell.Event) { on_event(mut s, e) }
+}
+
+/// What is kept: the places' names a line, then "F" or "C".
+pub fn keep_text(s: Weather) -> str {
+    let out = ""
+    for p in s.places { out.push(p.name); out.push("\n") }
+    out.push(if s.fahrenheit { "F" } else { "C" })
+    out
+}
+
+pub fn from_kept(mut s: Weather, text: str) {
+    let ps = Vec.new<Place>()
+    for l in text.split("\n") {
+        if l == "F" { s.fahrenheit = true; continue }
+        if l == "C" || l.trim() == "" { continue }
+        ps.push(city(l.trim()))
+    }
+    s.places = ps
+}
+
+fn places(s: Weather, mut ui: cell.Ui) {
+    let lk = look_of(ui.theme.dark)
+    ui.row(cell.Layout { gap: 8.0, align: "center", pad: 4.0 }) { mut ui =>
+        ui.icon("cell:sun", 22.0)
+        ui.style("color", sky_colour(0, false, lk.dark))
+        ui.label("Weather")
+        ui.class("font-bold text-lg")
+        ui.spacer()
+        ui.segmented("units", "°C\n°F", if s.fahrenheit { 1 } else { 0 })
+    }
+    fresh_ids(mut ui, (s.gen % 2) * 1000)
+    if s.places.len() == 0 {
+        ui.empty_state("add", "cell:globe", "No places yet", "Add the places you want to keep an eye on.", "Add a place")
+        return
+    }
+    ui.scroll(cell.Layout { gap: 6.0 }) { mut ui =>
+        for i in 0..s.places.len() {
+            let p = s.places[i].clone()
+            let x = hour_at(p, s.today, s.hour)
+            let d = day_at(p, s.today)
+            let on = ui.w >= 760.0 && i.to_i64() == s.sel
+            ui.tap_row("p${i}", cell.Layout { gap: 12.0, pad: 12.0, radius: 12.0, align: "center", bg: if on { lk.sel.clone() } else { lk.card.clone() }, cls: "hover:bg-[${lk.hover}]" }) { mut ui =>
+                ui.col(cell.Layout { gap: 2.0, grow: true }) { mut ui =>
+                    ui.label(p.name)
+                    ui.class("font-semibold")
+                    ui.caption("${sky_name(x.sky)} · H ${temp_text(d.hi, s.fahrenheit)} L ${temp_text(d.lo, s.fahrenheit)}")
+                }
+                ui.icon(sky_icon(x.sky, night(p, s.today, s.hour)), 26.0)
+                ui.style("color", sky_colour(x.sky, night(p, s.today, s.hour), lk.dark))
+                ui.label(temp_text(x.temp, s.fahrenheit))
+                ui.class("text-2xl font-bold")
+            }
+        }
+    }
+    ui.button("add", "+ Add a place")
+    ui.caption("Forecasts are simulated: this app does not use the network.")
+}
+
+fn place_page(s: Weather, mut ui: cell.Ui, w: f32) {
+    let lk = look_of(ui.theme.dark)
+    if s.places.len() == 0 || s.sel < 0 {
+        ui.col(cell.Layout { grow: true, justify: "center" }) { mut ui => ui.empty_state("add", "cell:globe", "Pick a place", "Or add one to see its forecast.", "Add a place") }
+        return
+    }
+    let p = s.places[s.sel.to_u64()].clone()
+    let x = hour_at(p, s.today, s.hour)
+    let d = day_at(p, s.today)
+    let nt = night(p, s.today, s.hour)
+    fresh_ids(mut ui, 3000 + (s.gen % 2) * 2000)
+    ui.scroll(cell.Layout { gap: 16.0, pad: if w < 600.0 { 14.0 } else { 24.0 } }) { mut ui =>
+        // now
+        ui.col(cell.Layout { gap: 6.0, pad: 22.0, radius: 18.0, bg: hero_bg(nt, lk.dark) }) { mut ui =>
+            ui.row(cell.Layout { align: "center" }) { mut ui =>
+                ui.col(cell.Layout { gap: 2.0 }) { mut ui =>
+                    ui.label(p.name)
+                    ui.class("text-2xl font-bold")
+                    ui.caption("${p.country} · ${long_date(s.today)}")
+                }
+                ui.spacer()
+                ui.button("remove", "Remove")
+            }
+            ui.row(cell.Layout { gap: 18.0, align: "center" }) { mut ui =>
+                ui.icon(sky_icon(x.sky, nt), 64.0)
+                ui.style("color", sky_colour(x.sky, nt, lk.dark))
+                ui.label(temp_text(x.temp, s.fahrenheit))
+                ui.style("fontSize", "64")
+                ui.style("fontWeight", "300")
+                ui.col(cell.Layout { gap: 4.0 }) { mut ui =>
+                    ui.label(sky_name(x.sky))
+                    ui.class("text-lg font-semibold")
+                    ui.caption("Feels like ${temp_text(feels_like(x), s.fahrenheit)}")
+                    ui.caption("High ${temp_text(d.hi, s.fahrenheit)} · Low ${temp_text(d.lo, s.fahrenheit)}")
+                }
+            }
+        }
+        // the hours
+        section(mut ui, "Next 24 hours")
+        hours_chart(s, mut ui, p, w - 48.0)
+        // as many hours as fit across (the strip does not scroll sideways)
+        let fit = ((w - (if w < 600.0 { 28.0 } else { 48.0 }) + 8.0) / 72.0).to_i64()
+        let nh = if fit > 24 { 24 } else if fit < 4 { 4 } else { fit }
+        ui.row(cell.Layout { gap: 8.0 }) { mut ui =>
+                for k in 0i64..nh {
+                    let hh = (s.hour + k) % 24
+                    let dd = s.today + (s.hour + k) / 24
+                    let y = hour_at(p, dd, hh)
+                    let n = night(p, dd, hh)
+                    ui.col(cell.Layout { gap: 6.0, pad: 10.0, radius: 12.0, bg: lk.card.clone(), align: "center", width: 64.0 }) { mut ui =>
+                        ui.caption(if k == 0 { "Now" } else { hhmm(hh * 60) })
+                        ui.icon(sky_icon(y.sky, n), 22.0)
+                        ui.style("color", sky_colour(y.sky, n, lk.dark))
+                        ui.label(temp_text(y.temp, s.fahrenheit))
+                        ui.class("font-semibold")
+                        ui.caption(if y.rain >= 20 { "${y.rain}%" } else { " " })
+                    }
+                }
+        }
+        // the week
+        section(mut ui, "Next 10 days")
+        let wlo = 1000.0
+        let whi = -1000.0
+        for k in 0i64..10 { let dd = day_at(p, s.today + k); if dd.lo < wlo { wlo = dd.lo }; if dd.hi > whi { whi = dd.hi } }
+        let narrow = w < 600.0
+        let name_w: f32 = if narrow { 76.0 } else { 92.0 }
+        let rain_w: f32 = if narrow { 36.0 } else { 46.0 }
+        let pad: f32 = if narrow { 28.0 } else { 48.0 }
+        let left = w - pad - 20.0 - name_w - 22.0 - rain_w - 72.0 - 60.0
+        let bar_w: f32 = if left > 360.0 { 360.0 } else if left < 50.0 { 50.0 } else { left }
+        ui.col(cell.Layout { gap: 2.0, pad: 10.0, radius: 14.0, bg: lk.card.clone() }) { mut ui =>
+            for k in 0i64..10 {
+                let dd = day_at(p, s.today + k)
+                ui.row(cell.Layout { gap: 12.0, align: "center", pad: 6.0 }) { mut ui =>
+                    ui.col(cell.Layout { width: name_w }) { mut ui => ui.label(if k == 0 { "Today" } else if narrow { weekday_short(weekday(s.today + k)) } else { weekday_name(weekday(s.today + k)) }) }
+                    ui.icon(sky_icon(dd.sky, false), 22.0)
+                    ui.style("color", sky_colour(dd.sky, false, lk.dark))
+                    ui.col(cell.Layout { width: rain_w }) { mut ui => ui.caption(if dd.rain >= 20 { "${dd.rain}%" } else { "" }) }
+                    ui.col(cell.Layout { width: 40.0, align: "end" }) { mut ui => ui.caption(temp_text(dd.lo, s.fahrenheit)) }
+                    ui.canvas("", bar_w, 8.0, range_bar(dd.lo, dd.hi, wlo, whi, lk.clone()))
+                    ui.col(cell.Layout { width: 40.0 }) { mut ui => ui.label(temp_text(dd.hi, s.fahrenheit)) }
+                }
+            }
+        }
+        // details
+        section(mut ui, "Details")
+        let (rise, set) = sun_times(p, s.today)
+        ui.grid(if w >= 900.0 { 4 } else { 2 }, 10.0) { mut ui =>
+            detail(mut ui, "cell:wind", "Wind", "${fixed(x.wind, 0)} km/h", if x.wind > 30.0 { "Strong" } else if x.wind > 15.0 { "A breeze" } else { "Light" })
+            detail(mut ui, "cell:drop", "Humidity", "${x.humid}%", if x.humid > 75 { "Damp" } else if x.humid < 30 { "Dry" } else { "Comfortable" })
+            detail(mut ui, "cell:rain", "Chance of rain", "${d.rain}%", "Today")
+            detail(mut ui, "cell:sun", "Sunrise", hhmm(rise), "Sunset ${hhmm(set)}")
+        }
+        ui.caption("Simulated forecast for a Bloodcell demo; times are this device's.")
+    }
+}
+
+fn detail(mut ui: cell.Ui, icon: str, name: str, value: str, sub: str) {
+    let lk = look_of(ui.theme.dark)
+    ui.col(cell.Layout { gap: 6.0, pad: 14.0, radius: 14.0, bg: lk.card.clone() }) { mut ui =>
+        ui.row(cell.Layout { gap: 6.0, align: "center" }) { mut ui =>
+            ui.icon(icon, 16.0)
+            ui.caption(name.upper())
+        }
+        ui.label(value)
+        ui.class("text-2xl font-bold")
+        ui.caption(sub)
+    }
+}
+
+/// The "now" card: a pale sky by day, deeper at night (light theme), or deep blues (dark theme).
+fn hero_bg(night: bool, dark: bool) -> str {
+    if dark { if night { "#121a33" } else { "#163a5c" } } else { if night { "#e6e6f2" } else { "#e3eefa" } }
+}
+
+/// A day's warmth for its range bar: cool blue, mild green, warm amber, hot orange.
+fn warmth_colour(hi: f64, dark: bool) -> str {
+    if dark { if hi > 28.0 { "#ff9f0a" } else if hi > 18.0 { "#ffd60a" } else if hi > 8.0 { "#30d158" } else { "#5ac8fa" } }
+    else { if hi > 28.0 { "#e8590c" } else if hi > 18.0 { "#f0a500" } else if hi > 8.0 { "#34c759" } else { "#0a84ff" } }
+}
+
+/// A day's low to high on the week's scale, coloured from cool to warm.
+fn range_bar(lo: f64, hi: f64, wlo: f64, whi: f64, lk: Look) -> cell.Paint {
+    let p = cell.Paint.new(200.0, 8.0)
+    let span = if whi - wlo < 1.0 { 1.0 } else { whi - wlo }
+    p.fill_rect(0.0, 2.0, 200.0, 4.0, lk.grid.clone())
+    let a = ((lo - wlo) / span * 200.0).to_f32()
+    let b = ((hi - wlo) / span * 200.0).to_f32()
+    p.fill_rect(a, 1.0, if b - a < 4.0 { 4.0 } else { b - a }, 6.0, warmth_colour(hi, lk.dark))
+    p
+}
+
+/// The next 24 hours' temperatures as a line, with the chance of rain as bars under it.
+fn hours_chart(s: Weather, mut ui: cell.Ui, p: Place, w: f32) {
+    let lk = look_of(ui.theme.dark)
+    let h: f32 = 150.0
+    let temps = Vec.new<f64>()
+    let rains = Vec.new<f64>()
+    for k in 0i64..25 {
+        let y = hour_at(p, s.today + (s.hour + k) / 24, (s.hour + k) % 24)
+        temps.push(if s.fahrenheit { y.temp * 9.0 / 5.0 + 32.0 } else { y.temp })
+        rains.push(y.rain.to_f64())
+    }
+    let (lo, hi) = range_of(temps)
+    let pt = cell.Paint.new(w, h)
+    let x1 = w - 10.0
+    for k in 0i64..25 {
+        let x = 10.0 + (x1 - 10.0) * k.to_f32() / 24.0
+        let r = rains[k.to_u64()].to_f32() / 100.0
+        if r > 0.0 { pt.fill_rect(x - 5.0, h - 20.0 - 40.0 * r, 10.0, 40.0 * r, if lk.dark { "#1d4a66" } else { "#cfe3f5" }) }
+        if k % 3 == 0 && k < 24 { pt.text(x - 14.0, h - 16.0, if k == 0 { "Now" } else { hhmm(((s.hour + k) % 24) * 60) }, lk.muted.clone(), 10.0) }
+    }
+    plot_series(mut pt, temps, lo - 2.0, hi + 2.0, 10.0, 22.0, x1, h - 30.0, sky_colour(0, false, lk.dark), if lk.dark { "#2e2a12" } else { "#fdf1d8" }, 2.5)
+    // the warmest and coldest hours, labelled
+    for k in 0i64..25 {
+        let v = temps[k.to_u64()]
+        if v == hi || v == lo {
+            let x = 10.0 + (x1 - 10.0) * k.to_f32() / 24.0
+            let y = (h - 30.0) - ((h - 52.0) * ((v - (lo - 2.0)) / (hi - lo + 4.0)).to_f32())
+            pt.fill_circle(x, y, 3.5, lk.fg.clone())
+            pt.text(x - 8.0, y - 20.0, "${(v + (if v < 0.0 { -0.5 } else { 0.5 })).to_i64()}°", lk.fg.clone(), 12.0)
+        }
+    }
+    ui.canvas("", w, h, pt)
+}
+
+fn adder(s: Weather, mut ui: cell.Ui) {
+    let lk = look_of(ui.theme.dark)
+    let found = matches(s)
+    ui.col(cell.Layout { gap: 10.0, pad: 18.0 }) { mut ui =>
+        ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+            ui.title("Add a place")
+            ui.spacer()
+            ui.button("cancel_add", "Done")
+        }
+        ui.search("q", s.q, "City or country")
+    }
+    fresh_ids(mut ui, 9000)
+    ui.scroll(cell.Layout { gap: 6.0, pad: 18.0 }) { mut ui =>
+        if found.len() == 0 { ui.caption("No city matches “${s.q}”. The list has 40 cities around the world.") }
+        for c in found {
+            let d = day_at(c, s.today)
+            ui.tap_row("add:${c.name}", cell.Layout { gap: 12.0, pad: 12.0, radius: 10.0, bg: lk.card.clone(), align: "center", cls: "hover:bg-[${lk.hover}]" }) { mut ui =>
+                ui.icon("cell:globe", 18.0)
+                ui.col(cell.Layout { gap: 1.0, grow: true }) { mut ui =>
+                    ui.label(c.name)
+                    ui.caption(c.country)
+                }
+                ui.caption("${temp_text(d.lo, s.fahrenheit)} – ${temp_text(d.hi, s.fahrenheit)}")
+                ui.icon("cell:plus", 18.0)
+                ui.style("color", lk.accent.clone())
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- events
+
+fn say(mut s: Weather, t: str) { s.toast = t.clone(); s.toast_age = 0 }
+
+fn on_event(mut s: Weather, e: cell.Event) {
+    if e.clock() {
+        let now = int(e.text, 0)
+        s.today = day_of_secs(now)
+        s.hour = minute_of_secs(now) / 60
+        return
+    }
+    if e.ticked() {
+        if e.text != "" { let now = int(e.text, 0); s.today = day_of_secs(now); s.hour = minute_of_secs(now) / 60 }
+        s.toast = ""
+        return
+    }
+    for i in 0..s.places.len() { if e.pressed("p${i}") { s.sel = i.to_i64(); s.depth = 1; s.adding = false; s.gen = s.gen + 1 } }
+    if e.chosen("nav") { s.depth = 0; s.adding = false; s.gen = s.gen + 1 }
+    if e.chosen("units") { s.fahrenheit = e.index == 1 }
+    if e.pressed("units") { s.fahrenheit = !s.fahrenheit }
+    if e.pressed("add") { s.adding = true; s.q = ""; s.gen = s.gen + 1 }
+    if e.pressed("cancel_add") || e.pressed("escape") { s.adding = false; s.gen = s.gen + 1 }
+    if e.changed("q") { s.q = e.text.clone() }
+    if e.kind == "press" && e.key.starts_with("add:") {
+        let name = e.key[4..e.key.len()].clone()
+        s.places.push(city(name))
+        s.sel = (s.places.len() - 1).to_i64()
+        s.adding = false
+        s.depth = 1
+        s.gen = s.gen + 1
+        say(mut s, "${name} added")
+    }
+    if (e.pressed("next") || e.pressed("prev")) && s.places.len() > 0 {
+        let n = s.places.len().to_i64()
+        s.sel = ((s.sel + (if e.pressed("next") { 1 } else { -1 })) % n + n) % n
+        s.gen = s.gen + 1
+    }
+    if e.pressed("remove") && s.sel >= 0 && s.sel.to_u64() < s.places.len() {
+        let name = s.places[s.sel.to_u64()].name.clone()
+        let kept = Vec.new<Place>()
+        for i in 0..s.places.len() { if i.to_i64() != s.sel { kept.push(s.places[i].clone()) } }
+        s.places = kept
+        s.sel = if s.places.len() > 0 { 0 } else { -1 }
+        s.depth = 0
+        s.gen = s.gen + 1
+        say(mut s, "${name} removed")
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+    provide { std.sys.SystemFs } {
+        provide { ui.WindowHost } {
+            let t = std.sys.Clock.wall()
+            let now = t.ns / 1000000000 + (try { std.sys.Clock.zone_offset(t)? } catch { _ => 0 })
+            let base = try { std.os.env("BLOODCELL_DATA")? } catch { _ => "" }
+            let home = try { std.os.env("HOME")? } catch { _ => "/tmp" }
+            let xdg = try { std.os.env("XDG_DATA_HOME")? } catch { _ => "${home}/.local/share" }
+            let path = if base != "" { "${base}/weather/places.txt" } else { "${xdg}/bloodcell/weather/places.txt" }
+            let s = Weather { path: path.clone() }
+            let text = try { std.sys.Fs.read_text(path)? } catch { _ => "" }
+            if text != "" { from_kept(mut s, text) }
+            // BLOODCELL_SIZE=WxH opens the window at another size (a phone-width check: 400x820)
+            let size = (try { std.os.env("BLOODCELL_SIZE")? } catch { _ => "" }).split("x")
+            let ww = if size.len() == 2 { (std.num.parse_f64(size[0]) ?? 1180.0).to_f32() } else { 1180.0 }
+            let wh = if size.len() == 2 { (std.num.parse_f64(size[1]) ?? 800.0).to_f32() } else { 800.0 }
+            cell.run_at("Weather", ww, wh, cell.Theme.system(), s, now)
+        }
+    }
+    }
+}
+
+test "places are added, kept and removed" {
+    let s = Weather {}
+    assert s.places.len() == 5 && matches(s).len() == 35
+    s.q = "ind"
+    let m = matches(s)
+    assert m.len() == 2 && m[0].name == "Mumbai"
+    on_event(mut s, cell.Event { kind: "press", key: "add:Mumbai" })
+    assert s.places.len() == 6 && s.sel == 5 && s.toast == "Mumbai added"
+    on_event(mut s, cell.Event { kind: "press", key: "units" })
+    let t = keep_text(s)
+    assert t.ends_with("Mumbai\nF")
+    let r = Weather {}
+    from_kept(mut r, t)
+    assert r.places.len() == 6 && r.fahrenheit && r.places[5].mean == 27.5
+    on_event(mut r, cell.Event { kind: "press", key: "remove" })
+    assert r.places.len() == 5
+}

@@ -1,0 +1,109 @@
+namespace effects
+
+// Kinetic grid: one shader (assets/shaders/cloth.wgsl) draws a cloth of fine lines. A point follows the pointer on
+// a loose spring, so the lines it pulls lag behind a fast hand and swing back; a press sends a ring wave out (a
+// timeline gives the wave its age). The shader is drawn again only while these values move: a still grid costs
+// nothing.
+
+pub struct Grid {
+    waves: u64 = 0
+    wx: f32 = 0.0
+    wy: f32 = 0.0
+}
+
+pub fn grid_view(g: Grid, p: Pal, mut ui: cell.Ui) {
+    let ptr = ui.pointer("grid")
+    let on = ptr.inside
+    let lx = ui.spring("grid:lx", if on { ptr.x } else { ui.target("grid:lx", ptr.w / 2.0) }, cell.Spring.wobbly())
+    let ly = ui.spring("grid:ly", if on { ptr.y } else { ui.target("grid:ly", ptr.h / 2.0) }, cell.Spring.wobbly())
+    let pull = ui.spring("grid:pull", if on { 1.0 } else { 0.0 }, cell.Spring.smooth())
+    let age = if g.waves > 0 { ui.play("grid:wave", cell.Timeline.from(0.0).to(1.2, 1200.0, cell.Ease.Linear), g.waves) } else { 2.0 }
+    let strength = if g.waves > 0 && age < 1.2 { 1.0 } else { 0.0 }
+    let params = Vec.new<f32>()
+    for x in [lx, ly, if pull < 0.0 { 0.0 } else { pull }, 22.0, g.wx, g.wy, age, strength] { params.push(x) }
+    if p.dark {
+        for x in [0.24f32, 0.24, 0.27, 1.0, 0.04, 0.52, 1.0, 0.03] { params.push(x) }
+    } else {
+        for x in [0.80f32, 0.80, 0.83, 0.0, 0.0, 0.48, 1.0, 0.97] { params.push(x) }
+    }
+    ui.col(cell.Layout { grow: true, pad: 12.0, gap: 10.0 }) { mut ui =>
+        ui.text("Move over the cloth; press to send a wave", 13.0, p.muted, false)
+        // the cloth drawn on the CPU underneath (what shows where the host has no shaders), the shader over it
+        ui.col(cell.Layout { width: GW, height: GH, radius: 18.0, bg: if p.dark { "#080808" } else { "#f7f7f7" } }) { mut ui =>
+            ui.canvas("cloth", GW, GH, cloth_paint(lx, ly, if pull < 0.0 { 0.0 } else { pull }, g, age, strength, p))
+            ui.at(0.0, 0.0, GW, GH, cell.Layout {}) { mut ui =>
+                ui.shader("grid", "asset:/shaders/cloth.wgsl", params, false, "#00000000", cell.Layout { width: GW, height: GH, radius: 18.0 })
+            }
+        }
+        ui.clip()
+    }
+}
+
+pub fn grid_on(mut g: Grid, e: cell.Event) {
+    if e.pointed("grid") {
+        let p = cell.Pointer.of(e.text)
+        if p.phase == "down" {
+            g.waves = g.waves + 1
+            g.wx = p.x
+            g.wy = p.y
+        }
+    }
+}
+
+const GW: f32 = 396.0
+const GH: f32 = 640.0
+const STEP: f32 = 22.0
+
+/// cloth.wgsl's displacement, on the CPU: the pull toward the lagging point and the ring wave.
+fn cloth_disp(x: f32, y: f32, lx: f32, ly: f32, pull: f32, g: Grid, age: f32, strength: f32) -> (f32, f32) {
+    let dx = lx - x
+    let dy = ly - y
+    let dist = std.f32.sqrt(dx * dx + dy * dy)
+    let k0 = 1.0 - dist / 150.0
+    let k = if k0 < 0.0 { 0.0 } else { k0 }
+    let ox = dx * k * k * 0.55 * pull
+    let oy = dy * k * k * 0.55 * pull
+    if strength > 0.0 && age < 1.2 {
+        let wx = x - g.wx
+        let wy = y - g.wy
+        let r = std.f32.sqrt(wx * wx + wy * wy)
+        let q = (r - age * 520.0) / 42.0
+        let amp = 14.0 * strength * std.f32.exp(-q * q) * (1.0 - age / 1.2) * std.f32.sin(q * 2.4)
+        if r > 0.5 { return (ox + wx / r * amp, oy + wy / r * amp) }
+    }
+    (ox, oy)
+}
+
+/// The cloth as lines: each grid line a polyline through displaced points.
+fn cloth_paint(lx: f32, ly: f32, pull: f32, g: Grid, age: f32, strength: f32, p: Pal) -> cell.Paint {
+    let paint = cell.Paint.new(GW, GH)
+    let ink = if p.dark { "#3b3b40" } else { "#d0d0d6" }
+    let lit = p.accent.clone()
+    let cols = (GW / STEP).to_u64() + 1
+    let rows = (GH / STEP).to_u64() + 1
+    for c in 0..cols {
+        let pts = Vec.new<f32>()
+        let x = c.to_f32() * STEP
+        for r in 0..rows * 2 {
+            let y = r.to_f32() * STEP / 2.0
+            let (ox, oy) = cloth_disp(x, y, lx, ly, pull, g, age, strength)
+            pts.push(x + ox)
+            pts.push(y + oy)
+        }
+        let near = std.f32.abs(x - lx) < 120.0 && pull > 0.2
+        paint.polyline(pts, if near { lit.clone() } else { ink.clone() }, 1.0)
+    }
+    for r in 0..rows {
+        let pts = Vec.new<f32>()
+        let y = r.to_f32() * STEP
+        for c in 0..cols * 2 {
+            let x = c.to_f32() * STEP / 2.0
+            let (ox, oy) = cloth_disp(x, y, lx, ly, pull, g, age, strength)
+            pts.push(x + ox)
+            pts.push(y + oy)
+        }
+        let near = std.f32.abs(y - ly) < 120.0 && pull > 0.2
+        paint.polyline(pts, if near { lit.clone() } else { ink.clone() }, 1.0)
+    }
+    paint
+}

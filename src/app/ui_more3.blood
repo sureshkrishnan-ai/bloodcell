@@ -1,0 +1,520 @@
+namespace cell
+
+// cell.Ui calls for the components in src/forms/more3.blood, what their presses and edits mean, and screen
+// pieces that only code apps have (a navigation stack, a sidebar layout, a grid).
+
+/// The sorted column of a data table was pressed: Event.index is the column, Event.text "asc" or "desc".
+pub fn Event.sorted(e: Event, key: str) -> bool { e.kind == "sort" && e.key == key }
+/// Text was typed in a component's search field (the emoji picker's): the query in Event.text.
+pub fn Event.searched(e: Event, key: str) -> bool { e.kind == "search" && e.key == key }
+
+/// Operations that float over the whole screen (open menus): Ui.finish writes them after everything else.
+fn Ui.later(mut u: Ui, ops: str) {
+    let now = u.values.lookup(0) ?? ""
+    u.values.insert(0, "${now}${ops}")
+}
+
+/// Writes the floating operations (Ui.finish calls it).
+pub fn Ui.flush_later(mut u: Ui) {
+    let ops = u.values.lookup(0) ?? ""
+    if ops != "" { u.ops.out.push(ops); u.values.insert(0, "") }
+}
+
+fn memo_i64(u: Ui, k: str, none: i64) -> i64 { std.num.parse_i64(u.memo.lookup(k) ?? "") ?? none }
+
+// ---------------------------------------------------------------------------------------------- data
+
+/// How a data table shows its rows.
+pub struct TableView {
+    /// the sorted column (-1 none) and its direction
+    sort: i64 = -1
+    desc: bool = false
+    /// the highlighted row (-1 none)
+    selected: i64 = -1
+    /// a check box column, and the rows checked (",1,4,")
+    checks: bool = false
+    checked: str = ""
+    /// shown when there are no rows
+    empty: str = "No rows"
+    /// points tall (rows scroll); -1: up to eight rows
+    height: f32 = -1.0
+}
+
+/// A data table: `columns` tab-separated ("Name:3" weights a column), `rows` one a line (cells tab-separated).
+/// Events: sorted(key) when a header is pressed (Event.index the column, Event.text "asc" / "desc": sort your
+/// rows, e.g. cell.sort_rows(rows, e.index, e.text == "desc")); chosen(key) for a row (Event.index); changed(key)
+/// when a check box is pressed (Event.text the new checked list, ",1,4,").
+pub fn Ui.data_table(mut u: Ui, key: str, columns: str, rows: str, v: TableView) {
+    let id = u.block(key, "dtable")
+    let n = if rows == "" { 0u64 } else { rows.split("\n").len() }
+    u.values.insert(id, "${v.sort} ${if v.desc { "1" } else { "0" }} ${n} ${v.checked}")
+    u.ops.data_table(u.parent, id, FLOW, FLOW, -1.0, v.height, columns, rows, v.sort, v.desc, v.selected, v.checks,
+                     v.checked, v.empty, u.theme.field, u.theme.raised, mix_colour(u.theme.raised, u.theme.field, 0.4),
+                     mix_colour(u.theme.accent, u.theme.field, 0.35), u.theme.accent, u.theme.fg, u.theme.muted, 13.0)
+}
+
+/// A tree with columns: `columns` tab-separated, `items` one a line (two leading spaces per level, cells
+/// tab-separated); rows with children open and close by their chevron (the Ui remembers which).
+/// Event: chosen(key), the row's line in Event.index.
+pub fn Ui.tree_table(mut u: Ui, key: str, columns: str, items: str, selected: i64, height: f32) {
+    let id = u.block(key, "ttable")
+    let expanded = u.memo.lookup("tree:${key}") ?? ""
+    u.ops.tree_table(u.parent, id, FLOW, FLOW, -1.0, height, columns, items, expanded, selected, u.theme.field,
+                     u.theme.raised, mix_colour(u.theme.accent, u.theme.field, 0.35), u.theme.fg, u.theme.muted, 13.0)
+}
+
+/// A list in the phone style: lines "lead\tTitle\tSubtitle\tValue" (lead "cell:icon", "@Name" or a picture),
+/// "#Title" a section header; `height` > 0 makes it scroll. Event: chosen(key), the row's line in Event.index.
+pub fn Ui.list_view(mut u: Ui, key: str, items: str, selected: i64, height: f32) {
+    let id = u.block(key, "listview")
+    u.ops.list_view(u.parent, id, FLOW, FLOW, -1.0, height, items, selected, u.theme.field, u.theme.raised,
+                    u.theme.raised, u.theme.accent, u.theme.fg, u.theme.muted, 13.0)
+}
+
+// ---------------------------------------------------------------------------------------------- charts
+
+/// An area chart: `series` one a line (comma-separated values), `labels` under it (one a line).
+pub fn Ui.area_chart(mut u: Ui, series: str, labels: str, height: f32) {
+    let id = u.block("", "chart")
+    u.ops.area_chart(u.parent, id, FLOW, FLOW, -1.0, height, series, labels, "", u.theme.bg, u.theme.raised, u.theme.muted, 13.0)
+}
+
+/// A scatter chart: `series` one a line, each "x,y x,y ..."; `names` the series (one a line, "" no legend).
+pub fn Ui.scatter_chart(mut u: Ui, series: str, names: str, height: f32) {
+    let id = u.block("", "chart")
+    u.ops.scatter_chart(u.parent, id, FLOW, FLOW, -1.0, height, series, names, "", u.theme.raised, u.theme.fg, 13.0)
+}
+
+/// A pie chart `size` points across with its legend: `values` comma-separated, `labels` one a line.
+pub fn Ui.pie_chart(mut u: Ui, values: str, labels: str, size: f32) {
+    let id = u.block("", "chart")
+    u.ops.pie_chart(u.parent, id, FLOW, FLOW, -1.0, size, values, labels, "", u.theme.fg, u.theme.muted, 13.0)
+}
+
+/// Bars for several series: `series` one a line (a value per group), `labels` the groups, `names` the series
+/// (a legend); `stacked` piles them up, else they stand side by side.
+pub fn Ui.multi_bar_chart(mut u: Ui, series: str, labels: str, names: str, stacked: bool, height: f32) {
+    let id = u.block("", "chart")
+    u.ops.multi_bar_chart(u.parent, id, FLOW, FLOW, -1.0, height, series, labels, names, stacked, "", u.theme.fg, u.theme.muted, 13.0)
+}
+
+/// A small line of `values` (comma-separated), `w` x `h` points.
+pub fn Ui.sparkline(mut u: Ui, values: str, w: f32, h: f32) {
+    let id = u.block("", "chart")
+    u.ops.sparkline(u.parent, id, FLOW, FLOW, w, h, values, u.theme.accent)
+}
+
+// ---------------------------------------------------------------------------------------------- dates and pickers
+
+/// A calendar picking a range `value` ("YYYY-MM-DD..YYYY-MM-DD"; "" none); ‹ › change the month shown (the Ui
+/// remembers it). Event: changed(key), the new range in Event.text (its end "" while only the start is picked:
+/// "2026-12-03..").
+pub fn Ui.date_range(mut u: Ui, key: str, value: str) {
+    let id = u.block(key, "drange")
+    let month = u.memo.lookup("month:${key}") ?? ""
+    u.values.insert(id, value.clone())
+    u.ops.date_range(u.parent, id, FLOW, FLOW, 280.0, FLOW, value, month, u.theme.raised, u.theme.fg, u.theme.muted,
+                     u.theme.accent, u.theme.on_accent, 13.0)
+}
+
+/// An emoji picker: category tabs, a search field, a grid. Events: chosen(key) for a tab (the category in
+/// Event.index), searched(key) for the search field (the query in Event.text), changed(key) for an emoji (it is
+/// in Event.text, its number in Event.index).
+pub fn Ui.emoji_picker(mut u: Ui, key: str, category: i64, query: str, height: f32) {
+    let id = u.block(key, "emoji")
+    u.ops.emoji_picker(u.parent, id, FLOW, FLOW, -1.0, height, category, query, u.theme.raised, u.theme.field,
+                       u.theme.accent, u.theme.fg, u.theme.muted, 13.0)
+}
+
+/// Two sliders, From and To, for a range `lo` .. `hi` inside `min` .. `max`. Event: changed(key), the new range
+/// "lo..hi" in Event.text (cell.range_lo / cell.range_hi read it; the ends never cross).
+pub fn Ui.range_slider(mut u: Ui, key: str, lo: f32, hi: f32, min: f32, max: f32) {
+    let id = u.block(key, "range")
+    u.values.insert(id, "${lo}..${hi}")
+    u.ops.range_slider(u.parent, id, FLOW, FLOW, -1.0, -1.0, lo, hi, min, max, u.theme.accent, u.theme.fg, u.theme.muted, 13.0)
+}
+
+/// Tags as chips with × and a field for a new one. Events: changed(key) as you type (Event.text: keep it as
+/// your draft; a "," at its end means "add": cell.tag_add(tags, e.text)); pressed(key) for + (add the draft);
+/// chosen(key) for a chip's × (remove tag Event.index: cell.tag_remove).
+pub fn Ui.tag_input(mut u: Ui, key: str, tags: str, draft: str, placeholder: str) {
+    let id = u.block(key, "tags")
+    u.ops.tag_input(u.parent, id, FLOW, FLOW, -1.0, -1.0, tags, draft, placeholder, u.theme.field, u.theme.raised,
+                    u.theme.fg, u.theme.muted, u.theme.accent, 13.0)
+}
+
+/// A check box with three states: 0 off, 1 on, 2 mixed (a filled box with −). Event: pressed(key)
+/// (cell.check3_next(state) is the state after it).
+pub fn Ui.check3(mut u: Ui, key: str, caption: str, state: i64) {
+    let id = u.block(key, "button")
+    u.ops.check3(u.parent, id, FLOW, FLOW, -1.0, 28.0, caption, state, u.theme.accent, u.theme.muted, u.theme.fg, 13.0)
+}
+
+// ---------------------------------------------------------------------------------------------- feedback
+
+/// A busy bar (progress without a known end): its segment moves one step each time `phase` goes up. Ask for
+/// ticks with ui.every(50) and count them in your state: `if e.ticked() { s.phase = s.phase + 1 }`.
+pub fn Ui.busy_bar(mut u: Ui, phase: i64) {
+    let id = u.block("", "progress")
+    u.ops.busy_bar(u.parent, id, FLOW, FLOW, -1.0, 6.0, phase, u.theme.accent, u.theme.raised)
+}
+
+/// A status badge: kind "info", "success", "warning", "error" or "neutral"; variant "solid", "soft",
+/// "outline" or "dot".
+pub fn Ui.status_badge(mut u: Ui, text: str, kind: str, variant: str) {
+    let id = u.block("", "badge")
+    u.ops.status_badge(u.parent, id, FLOW, FLOW, -1.0, 22.0, text, kind, variant, u.theme.fg)
+    u.ops.style(id, "alignSelf", "flex-start")
+    // a light theme: the kind's deeper shade, so the text reads on white (the bright ones are for dark grounds)
+    if !u.theme.dark && variant != "dot" {
+        let ink = status_ink_light(kind)
+        if variant == "solid" { u.ops.style(id, "backgroundColor", ink) }
+        else {
+            u.ops.style(id + 1, "color", ink)
+            if variant == "outline" { u.ops.style(id, "borderColor", ink) }
+        }
+    }
+}
+
+/// A status kind's colour on a light ground: at least 4.5:1 on white.
+pub fn status_ink_light(kind: str) -> str {
+    if kind == "success" { "#1a7f37" } else if kind == "warning" { "#a05a00" } else if kind == "error" { "#d70015" }
+    else if kind == "info" { "#0066cc" } else { "#636366" }
+}
+
+// ---------------------------------------------------------------------------------------------- window pieces and menus
+
+/// A window title bar: icon ("cell:..." or ""), title, − ☐ ×. Event: chosen(key): Event.index 0 minimise,
+/// 1 maximise, 2 close.
+pub fn Ui.title_bar(mut u: Ui, key: str, icon: str, title: str) {
+    let id = u.block(key, "titlebar")
+    u.ops.title_bar(u.parent, id, FLOW, FLOW, -1.0, 38.0, icon, title, u.theme.field, u.theme.fg, u.theme.muted, 13.0)
+}
+
+/// A menu bar `y` points from the top of the screen (where you write it): top-level menus are lines without
+/// indent, their items two spaces in, sub-menu items four ("-" a separator, "~Text" disabled, "Text\tCtrl+S"
+/// with its shortcut). The Ui remembers which menu is open. Event: chosen(key) for an item: Event.index its
+/// line, Event.text its path ("File/Recent/notes.txt").
+pub fn Ui.menu_bar(mut u: Ui, key: str, menus: str, y: f32) {
+    let id = u.block(key, "menubar")
+    u.values.insert(id, menus.clone())
+    let open = memo_i64(u, "menubar:${key}", -1)
+    let sub = memo_i64(u, "menusub:${key}", -1)
+    u.ops.menu_bar(u.parent, id, FLOW, FLOW, -1.0, 34.0, menus, open, u.theme.field, u.theme.fg,
+                   mix_colour(u.theme.accent, u.theme.field, 0.45), 13.0)
+    if open >= 0 {
+        let drop = FormOps {}
+        drop.menu_bar_drop(id, 0.0, y + 34.0, menus, open, sub, u.theme.raised, u.theme.field, u.theme.fg, u.theme.muted,
+                           u.theme.accent, 13.0)
+        u.later(drop.out)
+    }
+}
+
+/// A context menu at (`x`, `y`) on the screen while `open` (items as the menu bar's, sub-menus two spaces in).
+/// Event: chosen(key): Event.index the item's line (Event.text its path), or -1 when a press outside closed it
+/// (close it either way).
+pub fn Ui.context_menu(mut u: Ui, key: str, open: bool, x: f32, y: f32, items: str) {
+    let id = u.block(key, "ctxmenu")
+    u.values.insert(id, items.clone())
+    if !open { u.memo.insert("ctxsub:${key}", "-1"); return }
+    let drop = FormOps {}
+    drop.context_menu(id, true, x, y, items, memo_i64(u, "ctxsub:${key}", -1), u.w, u.h, u.theme.raised, u.theme.field,
+                      u.theme.fg, u.theme.muted, u.theme.accent, 13.0)
+    u.later(drop.out)
+}
+
+/// A button with ▾ beside it that opens `items` (one a line). Events: pressed(key) for the button,
+/// chosen(key) for an item (Event.index).
+pub fn Ui.split_button(mut u: Ui, key: str, caption: str, items: str) {
+    let id = u.block(key, "splitbtn")
+    u.ops.split_button(u.parent, id, FLOW, FLOW, -1.0, 36.0, caption, items, has(u.open, key), u.theme.raised,
+                       u.theme.field, u.theme.fg, 14.0)
+    u.ops.style(id, "alignSelf", "flex-start")
+}
+
+// ---------------------------------------------------------------------------------------------- layout
+
+/// A navigation bar for a stack of pages: `pages` the titles one a line, `depth` the page shown (from 0). It
+/// shows that page's title and, past the first, ‹ with the page before. Event: chosen(key) for ‹, the depth to go
+/// back to in Event.index.
+pub fn Ui.nav_stack(mut u: Ui, key: str, pages: str, depth: i64) {
+    let id = u.block(key, "navstack")
+    let ps = pages.split("\n")
+    let d = if depth < 0 { 0u64 } else if depth.to_u64() >= ps.len() { ps.len() - 1 } else { depth.to_u64() }
+    u.values.insert(id, "${d}")
+    u.ops.nav_bar(u.parent, id, FLOW, FLOW, -1.0, 48.0, ps[d], if d > 0 { ps[d - 1].clone() } else { "" }, "",
+                  u.theme.bg, u.theme.raised, u.theme.fg, u.theme.accent, 14.0)
+}
+
+/// A sidebar and the content beside it; on a narrow screen (under 600 points) the sidebar hides and a ☰ button
+/// over the content opens it as a drawer (the Ui remembers it; a press beside the drawer closes it).
+pub fn Ui.sidebar_layout(mut u: Ui, key: str, width: f32, side: |mut Ui| -> (), main: |mut Ui| -> ()) {
+    let id = u.block(key, "sidebar")
+    let narrow = u.w < 600.0
+    let open = (u.memo.lookup("sidebar:${key}") ?? "") == "1"
+    u.ops.place(u.parent, id, "view", FLOW, FLOW, -1.0, -1.0)
+    u.ops.style(id, "flexDirection", if narrow { "column" } else { "row" })
+    // flex 1 (basis 0): the layout takes the room left, and a scroll in it scrolls (flexGrow alone would keep
+    // the content's whole height)
+    u.ops.style(id, "flex", "1")
+    let saved = u.parent
+    let field = u.theme.field.clone()
+    if !narrow {
+        let a = u.block("", "col")
+        u.ops.place(id, a, "view", FLOW, FLOW, width, -1.0)
+        u.ops.style(a, "backgroundColor", field)
+        u.ops.style(a, "padding", "10")
+        u.ops.style(a, "gap", "6")
+        u.parent = a
+        side(mut u)
+        u.ops.place(id, id + 4, "view", FLOW, FLOW, 1.0, -1.0)
+        u.ops.style(id + 4, "backgroundColor", u.theme.raised)
+        let b = u.block("", "col")
+        u.ops.place(id, b, "view", FLOW, FLOW, -1.0, -1.0)
+        u.ops.style(b, "flex", "1")
+        u.parent = b
+        main(mut u)
+        u.parent = saved
+        return
+    }
+    u.ops.place(id, id + 1, "view", FLOW, FLOW, -1.0, 44.0)
+    u.ops.style(id + 1, "flexDirection", "row")
+    u.ops.style(id + 1, "alignItems", "center")
+    u.ops.style(id + 1, "paddingLeft", "6")
+    u.ops.create(id + 2, "view")
+    u.ops.style(id + 2, "width", "40")
+    u.ops.style(id + 2, "height", "40")
+    u.ops.style(id + 2, "justifyContent", "center")
+    u.ops.style(id + 2, "alignItems", "center")
+    u.ops.prop(id + 2, "$$press", "1")
+    u.ops.add(id + 1, id + 2)
+    u.ops.icon(id + 2, id + 3, "cell:menu", 22.0, u.theme.fg)
+    let b = u.block("", "col")
+    u.ops.place(id, b, "view", FLOW, FLOW, -1.0, -1.0)
+    u.ops.style(b, "flex", "1")
+    u.parent = b
+    main(mut u)
+    if open {
+        u.ops.create(id + 5, "view")
+        for s in ["left", "top", "right", "bottom"] { u.ops.style(id + 5, s, "0") }
+        u.ops.style(id + 5, "position", "absolute")
+        u.ops.style(id + 5, "backgroundColor", "#0000008c")
+        u.ops.prop(id + 5, "$$press", "1")
+        u.ops.add(id, id + 5)
+        let a = u.block("", "col")
+        u.ops.create(a, "view")
+        u.ops.style(a, "position", "absolute")
+        u.ops.style(a, "left", "0")
+        u.ops.style(a, "top", "0")
+        u.ops.style(a, "bottom", "0")
+        u.ops.style(a, "width", "${width}")
+        u.ops.style(a, "backgroundColor", field)
+        u.ops.style(a, "padding", "10")
+        u.ops.style(a, "gap", "6")
+        u.ops.prop(a, "$$press", "1")
+        u.ops.add(id, a)
+        u.parent = a
+        let from = u.next * 1000
+        side(mut u)
+        // a press on anything in the drawer closes it (Ui.press_closes)
+        u.values.insert(id, "${key}\t${from}\t${u.next * 1000}")
+    }
+    u.parent = saved
+}
+
+/// Closes an open sidebar drawer when the press is on a component inside it (Ui.event_of_press calls it).
+pub fn Ui.press_closes(mut u: Ui, k: u64) {
+    let shut = Vec.new<str>()
+    for b in u.kinds.keys_view() {
+        if (u.kinds.lookup(b) ?? "") != "sidebar" { continue }
+        let r = (u.values.lookup(b) ?? "").split("\t")
+        if r.len() != 3 { continue }
+        let from = std.num.parse_u64(r[1]) ?? 0
+        let to = std.num.parse_u64(r[2]) ?? 0
+        if k >= from && k < to { shut.push(r[0].clone()) }
+    }
+    for key in shut { u.memo.insert("sidebar:${key}", "0") }
+}
+
+/// A grid: what `body` writes goes into rows of `columns` cells of equal width (the last row filled out).
+pub fn Ui.grid(mut u: Ui, columns: i64, gap: f32, body: |mut Ui| -> ()) {
+    let id = u.block("", "grid")
+    let cols = if columns < 1 { 1u64 } else { columns.to_u64() }
+    u.ops.place(u.parent, id, "view", FLOW, FLOW, -1.0, -1.0)
+    u.ops.style(id, "gap", "${gap}")
+    let start = u.ops.out.len()
+    let saved = u.parent
+    u.parent = id
+    body(mut u)
+    u.parent = saved
+    // the children body added to the grid go into cells, a row of `cols` cells at a time
+    let written = u.ops.out[start..u.ops.out.len()].clone()
+    let head = "a\t${id}\t"
+    let kids = Vec.new<str>()
+    let rest = ""
+    for l in written.split("\n") {
+        if l == "" { continue }
+        if l.starts_with(head) && kids.len() < 400 {
+            let f = l.split("\t")
+            if f.len() >= 3 { kids.push(f[2].clone()); continue }
+        }
+        rest.push(l)
+        rest.push("\n")
+    }
+    let o = FormOps {}
+    o.out = u.ops.out[0..start].clone()
+    let rows = (kids.len() + cols - 1) / cols
+    for r in 0..rows {
+        let rid = id + 1 + r
+        o.create(rid, "view")
+        o.style(rid, "flexDirection", "row")
+        o.style(rid, "gap", "${gap}")
+        o.add(id, rid)
+        for c in 0..cols {
+            let i = r * cols + c
+            let cid = id + 500 + i
+            o.create(cid, "view")
+            o.style(cid, "flex", "1")
+            o.add(rid, cid)
+        }
+    }
+    o.out.push(rest)
+    for i in 0..kids.len() { o.line("a\t${id + 500 + i}\t${kids[i]}\t0") }
+    u.ops.out = o.out.clone()
+}
+
+/// A card: a picture on top (`media`, "" none), title and subtitle, text and action buttons (one a line, the
+/// last the main one). Event: chosen(key), the action in Event.index.
+pub fn Ui.content_card(mut u: Ui, key: str, title: str, subtitle: str, media: str, text: str, actions: str) {
+    let id = u.block(key, "card")
+    u.ops.content_card(u.parent, id, FLOW, FLOW, -1.0, -1.0, title, subtitle, media, text, actions, u.theme.field,
+                       u.theme.raised, u.theme.fg, u.theme.muted, u.theme.accent, u.theme.on_accent, 13.0)
+}
+
+/// A hero banner: a big title and text over the accent colour or a picture (`picture`, "" none), and a button
+/// (`button`, "" none). Event: pressed(key) for the button.
+pub fn Ui.hero(mut u: Ui, key: str, title: str, text: str, button: str, picture: str) {
+    let id = u.block(key, "button")
+    u.ops.hero(u.parent, id, FLOW, FLOW, -1.0, -1.0, title, text, button, picture,
+               mix_colour(u.theme.accent, "#000000", 0.75), "#ffffff", "#ffffff", u.theme.accent, 13.0)
+    // the button is the only press: in white with the accent text
+}
+
+// ---------------------------------------------------------------------------------------------- events
+
+/// Kinds whose edits are decoded here (Ui.event_of_edit asks).
+pub fn edit3_kind(kind: str) -> bool { kind == "range" || kind == "emoji" }
+
+/// What typed text (or a slider move) in part `part` of component block `k` means.
+pub fn Ui.event_of_edit3(u: Ui, k: u64, part: u64, key: str, kind: str, move text: str) -> Event {
+    if kind == "emoji" { return Event { kind: "search", key: key.clone(), text } }
+    if kind == "range" {
+        let r = u.values.lookup(k) ?? "0..0"
+        let v = (std.num.parse_f64(text.trim()) ?? 0.0).to_f32()
+        return Event { kind: "change", key: key.clone(), text: range_move(range_lo(r), range_hi(r), part, v) }
+    }
+    Event { kind: "change", key: key.clone(), text }
+}
+
+/// Presses on the components above (Event {} when the part means nothing).
+fn Ui.event_of_part3(mut u: Ui, k: u64, part: u64, key: str, kind: str) -> Event {
+    if kind == "dtable" {
+        let v = (u.values.lookup(k) ?? "-1 0 0 ").split(" ")
+        let sort = std.num.parse_i64(v[0]) ?? -1
+        let desc = v.len() > 1 && v[1] == "1"
+        let n = if v.len() > 2 { std.num.parse_u64(v[2]) ?? 0 } else { 0 }
+        let checked = if v.len() > 3 { v[3].clone() } else { "" }
+        if part >= 10 && part < 60 {
+            let c = ((part - 10) / 6).to_i64()
+            return Event { kind: "sort", key: key.clone(), index: c, text: sort_turn(c, sort, desc) }
+        }
+        if part == 2 || part == 3 {
+            return Event { kind: "change", key: key.clone(), text: if count_marked(checked) >= n { "" } else { all_rows(n) } }
+        }
+        if part >= 100 {
+            let i = (part - 100) / 20
+            let sub = (part - 100) % 20
+            if sub == 1 || sub == 2 { return Event { kind: "change", key: key.clone(), text: tree_toggle(checked, i) } }
+            return Event { kind: "choose", key: key.clone(), index: i.to_i64() }
+        }
+    }
+    if kind == "ttable" && part >= 100 {
+        let i = (part - 100) / 12
+        if (part - 100) % 12 == 3 || (part - 100) % 12 == 2 {
+            let mk = "tree:${key}"
+            let now = u.memo.lookup(mk) ?? ""
+            u.memo.insert(mk, tree_toggle(now, i))
+            return Event {}
+        }
+        return Event { kind: "choose", key: key.clone(), index: i.to_i64() }
+    }
+    if kind == "listview" && part >= 10 { return Event { kind: "choose", key: key.clone(), index: ((part - 10) / 14).to_i64() } }
+    if kind == "drange" {
+        let mk = "month:${key}"
+        let value = u.values.lookup(k) ?? ""
+        let month = u.memo.lookup(mk) ?? ""
+        if part == 2 || part == 6 {
+            u.memo.insert(mk, month_step(month, range_start(value), if part == 2 { -1 } else { 1 }))
+            return Event {}
+        }
+        let day = date_of_part(month, range_start(value), part)
+        if day != "" { return Event { kind: "change", key: key.clone(), text: range_pick(value, day) } }
+    }
+    if kind == "emoji" {
+        if part >= 10 && part < 40 { return Event { kind: "choose", key: key.clone(), index: ((part - 10) / 4).to_i64() } }
+        if part == 55 || part == 56 { return Event { kind: "search", key: key.clone(), text: "" } }
+        if part >= 100 {
+            let g = (part - 100) / 3
+            return Event { kind: "change", key: key.clone(), text: emoji_at(g), index: g.to_i64() }
+        }
+    }
+    if kind == "titlebar" && part >= 10 { return Event { kind: "choose", key: key.clone(), index: ((part - 10) / 10).to_i64() } }
+    if kind == "menubar" {
+        let menus = u.values.lookup(k) ?? ""
+        let (open, sub, chosen) = menubar_press(menus, memo_i64(u, "menubar:${key}", -1), memo_i64(u, "menusub:${key}", -1), part)
+        u.memo.insert("menubar:${key}", "${open}")
+        u.memo.insert("menusub:${key}", "${sub}")
+        if chosen >= 0 { return Event { kind: "choose", key: key.clone(), index: chosen, text: menu_path(menus, chosen.to_u64()) } }
+        return Event {}
+    }
+    if kind == "ctxmenu" {
+        let items = u.values.lookup(k) ?? ""
+        let (open, sub, chosen) = context_press(items, memo_i64(u, "ctxsub:${key}", -1), part)
+        u.memo.insert("ctxsub:${key}", "${sub}")
+        if !open {
+            return Event { kind: "choose", key: key.clone(), index: if chosen >= 0 { chosen } else { -1 },
+                           text: if chosen >= 0 { menu_path(items, chosen.to_u64()) } else { "" } }
+        }
+        return Event {}
+    }
+    if kind == "splitbtn" {
+        if part == 1 || part == 2 { u.open = without(u.open, key); return Event { kind: "press", key: key.clone() } }
+        if part == 5 || part == 6 {
+            if has(u.open, key) { u.open = without(u.open, key) } else { u.open.push(key.clone()) }
+            return Event {}
+        }
+        if part >= 10 {
+            u.open = without(u.open, key)
+            return Event { kind: "choose", key: key.clone(), index: ((part - 10) / 10).to_i64() }
+        }
+    }
+    if kind == "tags" {
+        if part == 5 || part == 6 { return Event { kind: "press", key: key.clone() } }
+        if part >= 100 && (part - 100) % 6 >= 3 { return Event { kind: "choose", key: key.clone(), index: ((part - 100) / 6).to_i64() } }
+    }
+    if kind == "navstack" && (part == 1 || part == 2 || part == 4) {
+        let d = std.num.parse_i64(u.values.lookup(k) ?? "0") ?? 0
+        return Event { kind: "choose", key: key.clone(), index: if d > 0 { d - 1 } else { 0 } }
+    }
+    if kind == "sidebar" {
+        if part == 2 || part == 3 {
+            let mk = "sidebar:${key}"
+            let now = (u.memo.lookup(mk) ?? "") == "1"
+            u.memo.insert(mk, if now { "0" } else { "1" })
+            return Event {}
+        }
+        if part == 5 { u.memo.insert("sidebar:${key}", "0"); return Event {} }
+    }
+    if kind == "card" && part >= 10 { return Event { kind: "choose", key: key.clone(), index: ((part - 10) / 10).to_i64() } }
+    u.event_of_part4(k, part, key, kind)
+}

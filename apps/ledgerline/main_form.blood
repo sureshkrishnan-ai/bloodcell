@@ -1,0 +1,699 @@
+namespace ledgerline
+
+// Ledgerline's form unit: MainForm (main_form.form) is the screen, drawn in the designer; this file is its code.
+// The market and the account are market.blood (unchanged); `refresh` copies them onto the form's controls after
+// every event, as a view would. The row and news "slots" are fixed controls (Delphi style): the code fills them.
+
+/// Your own data for MainForm: the form keeps it in `frmMain.data`.
+@derive(std.Json) pub struct MainFormData {
+    m: Market = first_market()
+    a: Account = Account {}
+    /// the symbol shown (an index into the market)
+    sel: i64 = 8
+    /// the chart range: 0 1D .. 4 1Y
+    range: i64 = 0
+    /// the list beside the chart: 0 watchlist, 1 all, 2 movers
+    list: i64 = 0
+    q: str = ""
+    buy: bool = true
+    limit: bool = false
+    qty: f64 = 10.0
+    at: str = ""
+    /// under the chart: 0 positions, 1 orders
+    bottom: i64 = 0
+    err: str = ""
+    toast_age: i64 = 0
+    paused: bool = false
+    /// the local time when the session started (seconds since 1970; 0: the session starts at 09:30)
+    start: i64 = 0
+    /// where the account is kept ("" nowhere: the web and Android keep it while the app runs)
+    dir: str = ""
+}
+
+const RANGES: str = "1D\n1W\n1M\n6M\n1Y"
+/// the generic look's light colours (apps/common/GENERIC_LOOK.md): green for gains, red only for losses and errors
+const GREEN: str = "#1a7f37"
+const RED: str = "#d70015"
+/// the watchlist's row slots and the news cards on the form
+const ROWS: u64 = 12
+const NEWS: u64 = 4
+
+pub fn first_market() -> Market { new_market(20261224) }
+
+fn up_colour(v: f64) -> str { if v < 0.0 { RED } else { GREEN } }
+fn up_kind(v: f64) -> str { if v < 0.0 { "error" } else { "success" } }
+fn signed(v: f64) -> str { "${if v < 0.0 { "" } else { "+" }}${fixed(v, 2)}" }
+fn abs(v: f64) -> f64 { if v < 0.0 { -v } else { v } }
+
+fn MainFormData.cur_quote(d: MainFormData) -> Quote { d.m.quotes[(d.sel % d.m.quotes.len().to_i64()).to_u64()].clone() }
+
+/// The time of day the session has reached ("HH:MM:SS").
+fn MainFormData.clock(d: MainFormData, ticks: i64) -> str {
+    let base = if d.start > 0 { d.start - day_of_secs(d.start) * 86400 } else { 9 * 3600 + 30 * 60 }
+    let t = (base + ticks) % 86400
+    let sec = t % 60
+    "${hhmm(t / 60)}:${if sec < 10 { "0" } else { "" }}${sec}"
+}
+
+/// "2m ago" for a headline.
+fn ago(now: i64, at: i64) -> str {
+    let d = now - at
+    if d < 60 { return "just now" }
+    if d < 3600 { return "${d / 60}m ago" }
+    "${d / 3600}h ago"
+}
+
+/// The symbols the list shows, by index into the market.
+fn MainFormData.listed(d: MainFormData) -> Vec<u64> {
+    let out = Vec.new<u64>()
+    let ql = d.q.trim().lower()
+    for i in 0..d.m.quotes.len() {
+        let q = d.m.quotes[i].clone()
+        if ql != "" && !q.sym.lower().contains(ql) && !q.name.lower().contains(ql) { continue }
+        if d.list == 0 && ql == "" && !d.a.is_starred(q.sym) { continue }
+        out.push(i)
+    }
+    if d.list == 2 {
+        // movers: the largest moves first (either way)
+        let sorted = Vec.new<u64>()
+        for i in out {
+            let c = abs(change_of(d.m.quotes[i]))
+            let at = sorted.len()
+            for k in 0..sorted.len() { if c > abs(change_of(d.m.quotes[sorted[k]])) { at = k; break } }
+            let next = Vec.new<u64>()
+            for k in 0..sorted.len() { if k == at { next.push(i) }; next.push(sorted[k]) }
+            if at == sorted.len() { next.push(i) }
+            sorted = next
+        }
+        return sorted
+    }
+    out
+}
+
+fn range_name(r: i64) -> str {
+    if r == 0 { "Today, live" } else if r == 1 { "Past week" } else if r == 2 { "Past month" } else if r == 3 { "Past six months" } else { "Past year" }
+}
+
+fn range_labels(r: i64) -> Vec<str> {
+    if r == 0 { return ["−4 min", "−3 min", "−2 min", "−1 min", "now"] }
+    if r == 1 { return ["Mon", "Tue", "Wed", "Thu", "Fri"] }
+    if r == 2 { return ["4 wk ago", "3 wk", "2 wk", "1 wk", "today"] }
+    if r == 3 { return ["Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] }
+    ["Jan", "Mar", "May", "Jul", "Sep", "Dec"]
+}
+
+/// The range's change in percent (from yesterday's close for 1D, else from the range's first price).
+fn MainFormData.range_change(d: MainFormData) -> f64 {
+    let q = d.cur_quote()
+    let v = history(q, d.range)
+    let base = if d.range == 0 || v.len() == 0 { q.prev } else { v[0] }
+    if base == 0.0 { 0.0 } else { (q.last - base) / base * 100.0 }
+}
+
+/// The price chart the canvas draws: the line, the area under it, the prices at the right, yesterday's close dashed.
+fn MainFormData.chart(d: MainFormData, w: f32, height: f32) -> str {
+    let q = d.cur_quote()
+    let v = history(q, d.range)
+    let chg = d.range_change()
+    let (lo0, hi0) = range_of(v)
+    let lo = if d.range == 0 && q.prev < lo0 { q.prev } else { lo0 }
+    let hi = if d.range == 0 && q.prev > hi0 { q.prev } else { hi0 }
+    let pad = (hi - lo) * 0.08 + 0.01
+    let p = cell.Paint.new(w, height)
+    let x1 = w - 64.0
+    plot_grid(mut p, lo - pad, hi + pad, 8.0, 10.0, x1, height - 26.0, 4, "#e5e5ea", "#636366", 2)
+    if d.range == 0 {
+        // yesterday's close
+        let f = ((q.prev - (lo - pad)) / (hi - lo + 2.0 * pad)).to_f32()
+        let y = height - 26.0 - (height - 36.0) * f
+        for k in 0..((x1 - 8.0) / 14.0).to_u64() {
+            let x = 8.0 + k.to_f32() * 14.0
+            p.line(x, y, x + 8.0, y, "#aeaeb2", 1.0)
+        }
+    }
+    let colour = up_colour(chg)
+    plot_series(mut p, v, lo - pad, hi + pad, 8.0, 10.0, x1, height - 26.0, colour, if chg < 0.0 { "#fde2e2" } else { "#ddf1e3" }, 2.0)
+    if v.len() > 1 {
+        let f = ((q.last - (lo - pad)) / (hi - lo + 2.0 * pad)).to_f32()
+        let y = height - 26.0 - (height - 36.0) * f
+        p.fill_circle(x1, y, 4.0, colour)
+    }
+    let labels = range_labels(d.range)
+    for i in 0..labels.len() {
+        let x = 8.0 + (x1 - 8.0) * i.to_f32() / (labels.len() - 1).to_f32()
+        p.text(if i == labels.len() - 1 { x - 40.0 } else { x }, height - 18.0, labels[i], "#636366", 11.0)
+    }
+    p.ops()
+}
+
+fn MainFormData.position_rows(d: MainFormData) -> str {
+    let rows = ""
+    for p in d.a.positions {
+        let last = d.m.price_of(p.sym)
+        let gain = p.qty * (last - p.cost)
+        let g = if p.cost == 0.0 { 0.0 } else { (last - p.cost) / p.cost * 100.0 }
+        if rows != "" { rows.push("\n") }
+        rows.push("${p.sym}\t${fixed(p.qty, 0)}\t${fixed(p.cost, 2)}\t${fixed(last, 2)}\t${fixed(p.qty * last, 2)}\t${signed(gain)}\t${pct(g)}")
+    }
+    rows
+}
+
+fn MainFormData.order_rows(d: MainFormData) -> str {
+    let rows = ""
+    let n: i64 = 0
+    for o in d.a.orders {
+        if n >= 50 { break }
+        n = n + 1
+        if rows != "" { rows.push("\n") }
+        let price = if o.status == "Filled" { fixed(o.price, 2) } else if o.limit { "≤ ${fixed(o.at, 2)}" } else { "market" }
+        let price2 = if o.status != "Filled" && o.limit && !o.buy { "≥ ${fixed(o.at, 2)}" } else { price }
+        rows.push("${o.time}\t${if o.buy { "Buy" } else { "Sell" }}\t${o.sym}\t${fixed(o.qty, 0)}\t${if o.limit { "Limit" } else { "Market" }}\t${price2}\t${o.status}${if o.note != "" { " · ${o.note}" } else { "" }}")
+    }
+    rows
+}
+
+/// One watchlist row slot as the form shows it.
+struct RowView {
+    shown: bool = false
+    sym: str = ""
+    name: str = ""
+    spark: str = ""
+    colour: str = ""
+    px: str = ""
+    chg: str = ""
+    kind: str = "success"
+    bg: str = ""
+}
+
+fn MainFormData.row_view(d: MainFormData, rows: Vec<u64>, k: u64) -> RowView {
+    if k >= rows.len() { return RowView {} }
+    let i = rows[k]
+    let q = d.m.quotes[i].clone()
+    let c = change_of(q)
+    RowView { shown: true, sym: q.sym.clone(), name: q.name.clone(), spark: csv(thin(q.day, 40)), colour: up_colour(c),
+              px: fixed(q.last, 2), chg: pct(c), kind: up_kind(c), bg: if i.to_i64() == d.sel { "#e8e8ed" } else { "" } }
+}
+
+/// One news card as the form shows it.
+struct NewsView {
+    shown: bool = false
+    sym: str = ""
+    kind: str = "success"
+    ago: str = ""
+    text: str = ""
+}
+
+fn MainFormData.news_view(d: MainFormData, k: u64) -> NewsView {
+    if k >= d.m.news.len() { return NewsView {} }
+    let h = d.m.news[k].clone()
+    NewsView { shown: true, sym: h.sym.clone(), kind: if h.up { "success" } else { "error" }, ago: ago(d.m.ticks, h.at), text: h.text.clone() }
+}
+
+// ---------------------------------------------------------------------------------------------- the form
+
+/// Copies the market and the account onto the form's controls (after every event).
+fn refresh(mut frmMain: MainForm) {
+    let d = frmMain.data.clone()
+    let q = d.cur_quote()
+    let c = change_of(q)
+    // the bar over everything
+    let day = d.a.day_change(d.m)
+    frmMain.lbl_clock = d.clock(d.m.ticks)
+    frmMain.sbg_live = if d.paused { "Paused" } else { "Live · simulated" }
+    frmMain.sbg_live_kind = if d.paused { "warning" } else { "success" }
+    frmMain.lbl_value = "$$${fixed(d.a.cash + d.a.invested(d.m), 2)}"
+    frmMain.lbl_day = signed(day)
+    frmMain.lbl_day_color = up_colour(day)
+    frmMain.lbl_cash = "$$${fixed(d.a.cash, 2)}"
+    // the list
+    let rows = d.listed()
+    frmMain.seg_list = d.list
+    frmMain.sch_q = d.q.clone()
+    frmMain.emp_list_visible = rows.len() == 0
+    frmMain.emp_list = if d.q != "" { "No matches" } else { "Your watchlist is empty" }
+    frmMain.emp_list_text = if d.q != "" { "No symbol or company has “${d.q}” in it." } else { "Star a symbol (Ctrl D) to keep it here." }
+
+    let r0 = d.row_view(rows, 0)
+    frmMain.pnl_row0_visible = r0.shown; frmMain.pnl_row0_color = r0.bg.clone(); frmMain.lbl_sym0 = r0.sym.clone(); frmMain.lbl_name0 = r0.name.clone()
+    frmMain.spk_row0 = r0.spark.clone(); frmMain.spk_row0_color = r0.colour.clone(); frmMain.lbl_px0 = r0.px.clone(); frmMain.sbg_chg0 = r0.chg.clone(); frmMain.sbg_chg0_kind = r0.kind.clone()
+    let r1 = d.row_view(rows, 1)
+    frmMain.pnl_row1_visible = r1.shown; frmMain.pnl_row1_color = r1.bg.clone(); frmMain.lbl_sym1 = r1.sym.clone(); frmMain.lbl_name1 = r1.name.clone()
+    frmMain.spk_row1 = r1.spark.clone(); frmMain.spk_row1_color = r1.colour.clone(); frmMain.lbl_px1 = r1.px.clone(); frmMain.sbg_chg1 = r1.chg.clone(); frmMain.sbg_chg1_kind = r1.kind.clone()
+    let r2 = d.row_view(rows, 2)
+    frmMain.pnl_row2_visible = r2.shown; frmMain.pnl_row2_color = r2.bg.clone(); frmMain.lbl_sym2 = r2.sym.clone(); frmMain.lbl_name2 = r2.name.clone()
+    frmMain.spk_row2 = r2.spark.clone(); frmMain.spk_row2_color = r2.colour.clone(); frmMain.lbl_px2 = r2.px.clone(); frmMain.sbg_chg2 = r2.chg.clone(); frmMain.sbg_chg2_kind = r2.kind.clone()
+    let r3 = d.row_view(rows, 3)
+    frmMain.pnl_row3_visible = r3.shown; frmMain.pnl_row3_color = r3.bg.clone(); frmMain.lbl_sym3 = r3.sym.clone(); frmMain.lbl_name3 = r3.name.clone()
+    frmMain.spk_row3 = r3.spark.clone(); frmMain.spk_row3_color = r3.colour.clone(); frmMain.lbl_px3 = r3.px.clone(); frmMain.sbg_chg3 = r3.chg.clone(); frmMain.sbg_chg3_kind = r3.kind.clone()
+    let r4 = d.row_view(rows, 4)
+    frmMain.pnl_row4_visible = r4.shown; frmMain.pnl_row4_color = r4.bg.clone(); frmMain.lbl_sym4 = r4.sym.clone(); frmMain.lbl_name4 = r4.name.clone()
+    frmMain.spk_row4 = r4.spark.clone(); frmMain.spk_row4_color = r4.colour.clone(); frmMain.lbl_px4 = r4.px.clone(); frmMain.sbg_chg4 = r4.chg.clone(); frmMain.sbg_chg4_kind = r4.kind.clone()
+    let r5 = d.row_view(rows, 5)
+    frmMain.pnl_row5_visible = r5.shown; frmMain.pnl_row5_color = r5.bg.clone(); frmMain.lbl_sym5 = r5.sym.clone(); frmMain.lbl_name5 = r5.name.clone()
+    frmMain.spk_row5 = r5.spark.clone(); frmMain.spk_row5_color = r5.colour.clone(); frmMain.lbl_px5 = r5.px.clone(); frmMain.sbg_chg5 = r5.chg.clone(); frmMain.sbg_chg5_kind = r5.kind.clone()
+    let r6 = d.row_view(rows, 6)
+    frmMain.pnl_row6_visible = r6.shown; frmMain.pnl_row6_color = r6.bg.clone(); frmMain.lbl_sym6 = r6.sym.clone(); frmMain.lbl_name6 = r6.name.clone()
+    frmMain.spk_row6 = r6.spark.clone(); frmMain.spk_row6_color = r6.colour.clone(); frmMain.lbl_px6 = r6.px.clone(); frmMain.sbg_chg6 = r6.chg.clone(); frmMain.sbg_chg6_kind = r6.kind.clone()
+    let r7 = d.row_view(rows, 7)
+    frmMain.pnl_row7_visible = r7.shown; frmMain.pnl_row7_color = r7.bg.clone(); frmMain.lbl_sym7 = r7.sym.clone(); frmMain.lbl_name7 = r7.name.clone()
+    frmMain.spk_row7 = r7.spark.clone(); frmMain.spk_row7_color = r7.colour.clone(); frmMain.lbl_px7 = r7.px.clone(); frmMain.sbg_chg7 = r7.chg.clone(); frmMain.sbg_chg7_kind = r7.kind.clone()
+    let r8 = d.row_view(rows, 8)
+    frmMain.pnl_row8_visible = r8.shown; frmMain.pnl_row8_color = r8.bg.clone(); frmMain.lbl_sym8 = r8.sym.clone(); frmMain.lbl_name8 = r8.name.clone()
+    frmMain.spk_row8 = r8.spark.clone(); frmMain.spk_row8_color = r8.colour.clone(); frmMain.lbl_px8 = r8.px.clone(); frmMain.sbg_chg8 = r8.chg.clone(); frmMain.sbg_chg8_kind = r8.kind.clone()
+    let r9 = d.row_view(rows, 9)
+    frmMain.pnl_row9_visible = r9.shown; frmMain.pnl_row9_color = r9.bg.clone(); frmMain.lbl_sym9 = r9.sym.clone(); frmMain.lbl_name9 = r9.name.clone()
+    frmMain.spk_row9 = r9.spark.clone(); frmMain.spk_row9_color = r9.colour.clone(); frmMain.lbl_px9 = r9.px.clone(); frmMain.sbg_chg9 = r9.chg.clone(); frmMain.sbg_chg9_kind = r9.kind.clone()
+    let r10 = d.row_view(rows, 10)
+    frmMain.pnl_row10_visible = r10.shown; frmMain.pnl_row10_color = r10.bg.clone(); frmMain.lbl_sym10 = r10.sym.clone(); frmMain.lbl_name10 = r10.name.clone()
+    frmMain.spk_row10 = r10.spark.clone(); frmMain.spk_row10_color = r10.colour.clone(); frmMain.lbl_px10 = r10.px.clone(); frmMain.sbg_chg10 = r10.chg.clone(); frmMain.sbg_chg10_kind = r10.kind.clone()
+    let r11 = d.row_view(rows, 11)
+    frmMain.pnl_row11_visible = r11.shown; frmMain.pnl_row11_color = r11.bg.clone(); frmMain.lbl_sym11 = r11.sym.clone(); frmMain.lbl_name11 = r11.name.clone()
+    frmMain.spk_row11 = r11.spark.clone(); frmMain.spk_row11_color = r11.colour.clone(); frmMain.lbl_px11 = r11.px.clone(); frmMain.sbg_chg11 = r11.chg.clone(); frmMain.sbg_chg11_kind = r11.kind.clone()
+    // the symbol
+    frmMain.av_sym = q.sym.clone()
+    frmMain.lbl_sym = q.sym.clone()
+    frmMain.lbl_sector = q.sector.clone()
+    frmMain.lbl_name = q.name.clone()
+    frmMain.lbl_price = "$$${fixed(q.last, 2)}"
+    frmMain.lbl_change = "${signed(q.last - q.prev)}  (${pct(c)}) today"
+    frmMain.lbl_change_color = up_colour(c)
+    frmMain.tgl_star = d.a.is_starred(q.sym)
+    frmMain.tgl_star_caption = if frmMain.tgl_star { "★ Watching" } else { "☆ Watch" }
+    let rc = d.range_change()
+    frmMain.seg_range = d.range
+    frmMain.lbl_range = range_name(d.range)
+    frmMain.sbg_range = pct(rc)
+    frmMain.sbg_range_kind = up_kind(rc)
+    frmMain.cv_chart = d.chart(624.0, 300.0)
+    let held = d.a.held(q.sym)
+    frmMain.lbl_stat0 = fixed(q.open, 2)
+    frmMain.lbl_stat1 = fixed(q.high, 2)
+    frmMain.lbl_stat2 = fixed(q.low, 2)
+    frmMain.lbl_stat3 = fixed(q.prev, 2)
+    frmMain.lbl_stat4 = grouped(q.volume.to_i64())
+    frmMain.lbl_stat5 = if held > 0.0 { "${fixed(held, 0)} @ ${fixed(d.a.cost_of(q.sym), 2)}" } else { "—" }
+    // positions and orders
+    let open = d.a.open_orders().len()
+    frmMain.tab_book = d.bottom
+    frmMain.tab_book_items = "Positions (${d.a.positions.len()})\nOrders${if open > 0 { " · ${open} open" } else { "" }}"
+    frmMain.dg_pos_visible = d.bottom == 0
+    frmMain.dg_orders_visible = d.bottom == 1
+    let pos = d.position_rows()
+    frmMain.dg_pos_rows = if frmMain.dg_pos_sort >= 0 { cell.sort_rows(pos, frmMain.dg_pos_sort, frmMain.dg_pos_desc) } else { pos }
+    let ords = d.order_rows()
+    frmMain.dg_orders_rows = if frmMain.dg_orders_sort >= 0 { cell.sort_rows(ords, frmMain.dg_orders_sort, frmMain.dg_orders_desc) } else { ords }
+    let un = d.a.unrealized(d.m)
+    frmMain.lbl_book = if d.bottom == 0 { "Unrealised ${signed(un)}    Realised ${signed(d.a.realized)}    Invested $$${fixed(d.a.invested(d.m), 2)}" }
+        else if open > 0 { "${open} open" } else { "" }
+    frmMain.btn_cancel_all_visible = d.bottom == 1 && open > 0
+    // the ticket
+    let price = if d.limit { numf(d.at, 0.0) } else { market_price(q.last, d.buy) }
+    let total = price * d.qty
+    frmMain.lbl_order = "Order · ${q.sym}"
+    frmMain.lbl_last = fixed(q.last, 2)
+    frmMain.seg_side = if d.buy { 0 } else { 1 }
+    frmMain.seg_type = if d.limit { 1 } else { 0 }
+    frmMain.num_qty = d.qty
+    frmMain.chp_q1 = d.qty == 1.0
+    frmMain.chp_q10 = d.qty == 10.0
+    frmMain.chp_q50 = d.qty == 50.0
+    frmMain.chp_q100 = d.qty == 100.0
+    frmMain.chp_max = false
+    frmMain.lbl_limit_visible = d.limit
+    frmMain.txt_at_visible = d.limit
+    frmMain.txt_at = d.at.clone()
+    frmMain.lbl_est_cap = if d.buy { "Estimated cost" } else { "Estimated proceeds" }
+    frmMain.lbl_est = "$$${fixed(total, 2)}"
+    frmMain.lbl_after_cap = if d.buy { "Cash after" } else { "Shares after" }
+    frmMain.lbl_after = if d.buy { "$$${fixed(d.a.cash - total, 2)}" } else { fixed(clamp(d.a.held(q.sym) - d.qty, 0.0, 1.0e12), 0) }
+    frmMain.btn_place = "${if d.buy { "Buy" } else { "Sell" }} ${fixed(d.qty, 0)} ${q.sym}"
+    frmMain.lbl_err = d.err.clone()
+    // the news
+
+    let n0 = d.news_view(0)
+    frmMain.pnl_news0_visible = n0.shown; frmMain.sbg_news0 = n0.sym.clone(); frmMain.sbg_news0_kind = n0.kind.clone(); frmMain.lbl_ago0 = n0.ago.clone(); frmMain.lbl_head0 = n0.text.clone()
+    let n1 = d.news_view(1)
+    frmMain.pnl_news1_visible = n1.shown; frmMain.sbg_news1 = n1.sym.clone(); frmMain.sbg_news1_kind = n1.kind.clone(); frmMain.lbl_ago1 = n1.ago.clone(); frmMain.lbl_head1 = n1.text.clone()
+    let n2 = d.news_view(2)
+    frmMain.pnl_news2_visible = n2.shown; frmMain.sbg_news2 = n2.sym.clone(); frmMain.sbg_news2_kind = n2.kind.clone(); frmMain.lbl_ago2 = n2.ago.clone(); frmMain.lbl_head2 = n2.text.clone()
+    let n3 = d.news_view(3)
+    frmMain.pnl_news3_visible = n3.shown; frmMain.sbg_news3 = n3.sym.clone(); frmMain.sbg_news3_kind = n3.kind.clone(); frmMain.lbl_ago3 = n3.ago.clone(); frmMain.lbl_head3 = n3.text.clone()
+    // the account is kept (the desktop host writes the file when it changes)
+    if d.dir != "" { frmMain.save_file("${d.dir}/account.json", std.json.encode(d.a)) }
+}
+
+/// Says something in the toast for a few seconds.
+fn say(mut frmMain: MainForm, text: str) {
+    frmMain.tst_msg = text.clone()
+    frmMain.tst_msg_shown = text != ""
+    frmMain.data.toast_age = 0
+}
+
+/// Picks the symbol on row slot `k` of the list.
+fn pick_row(mut frmMain: MainForm, k: u64) {
+    let rows = frmMain.data.listed()
+    if k < rows.len() { frmMain.data.sel = rows[k].to_i64(); frmMain.data.err = "" }
+    refresh(mut frmMain)
+}
+
+/// Picks the symbol of news card `k`.
+fn pick_news(mut frmMain: MainForm, k: u64) {
+    if k < frmMain.data.m.news.len() {
+        let i = frmMain.data.m.index_of(frmMain.data.m.news[k].sym)
+        if i >= 0 { frmMain.data.sel = i; frmMain.data.err = "" }
+    }
+    refresh(mut frmMain)
+}
+
+/// Moves the selection within the list shown (or to its first symbol when the selection is not in it).
+fn step_row(mut frmMain: MainForm, by: i64) {
+    let rows = frmMain.data.listed()
+    let at: i64 = -1
+    for k in 0..rows.len() { if rows[k].to_i64() == frmMain.data.sel { at = k.to_i64() } }
+    if rows.len() > 0 && at >= 0 {
+        let to = at + by
+        if to >= 0 && to < rows.len().to_i64() { frmMain.data.sel = rows[to.to_u64()].to_i64() }
+    } else if rows.len() > 0 {
+        frmMain.data.sel = rows[0].to_i64()
+    }
+    frmMain.data.err = ""
+    refresh(mut frmMain)
+}
+
+fn set_qty(mut frmMain: MainForm, qty: f64) {
+    frmMain.data.qty = if qty < 0.0 { 0.0 } else { qty }
+    frmMain.data.err = ""
+    refresh(mut frmMain)
+}
+
+fn set_range(mut frmMain: MainForm, r: i64) {
+    frmMain.data.range = r
+    refresh(mut frmMain)
+}
+
+fn set_side(mut frmMain: MainForm, buy: bool) {
+    frmMain.data.buy = buy
+    frmMain.data.err = ""
+    refresh(mut frmMain)
+}
+
+// ---------------------------------------------------------------------------------------------- handlers
+
+/// MainForm.on_create
+fn main_form_create(mut frmMain: MainForm) {
+    let items = ""
+    for q in frmMain.data.m.quotes {
+        if items != "" { items.push("\n") }
+        items.push("${q.sym} · ${q.name}")
+    }
+    frmMain.cmd_pal_items = items
+    refresh(mut frmMain)
+}
+
+/// tmr_market.on_timer: the market moves a second, limit orders fill, the toast fades.
+fn tmr_market_timer(mut frmMain: MainForm) {
+    if frmMain.tst_msg_shown {
+        frmMain.data.toast_age = frmMain.data.toast_age + 1
+        if frmMain.data.toast_age > 3 { frmMain.tst_msg_shown = false }
+    }
+    if !frmMain.data.paused {
+        frmMain.data.m.tick()
+        let said = frmMain.data.a.match_orders(frmMain.data.m)
+        if said != "" { say(mut frmMain, said) }
+    }
+    refresh(mut frmMain)
+}
+
+/// btn_search.on_click
+fn btn_search_click(mut frmMain: MainForm) {
+    frmMain.cmd_pal = true
+    frmMain.cmd_pal_query = ""
+}
+
+/// sch_q.on_change
+fn sch_q_change(mut frmMain: MainForm) {
+    frmMain.data.q = frmMain.sch_q.clone()
+    refresh(mut frmMain)
+}
+
+/// seg_list.on_change
+fn seg_list_change(mut frmMain: MainForm) {
+    frmMain.data.list = frmMain.seg_list
+    refresh(mut frmMain)
+}
+
+/// emp_list.on_click: clears the search, or shows every symbol
+fn emp_list_click(mut frmMain: MainForm) {
+    if frmMain.data.q != "" { frmMain.data.q = "" } else { frmMain.data.list = 1 }
+    refresh(mut frmMain)
+}
+
+/// pnl_row0.on_click
+fn pnl_row0_click(mut frmMain: MainForm) { pick_row(mut frmMain, 0) }
+
+/// pnl_row1.on_click
+fn pnl_row1_click(mut frmMain: MainForm) { pick_row(mut frmMain, 1) }
+
+/// pnl_row2.on_click
+fn pnl_row2_click(mut frmMain: MainForm) { pick_row(mut frmMain, 2) }
+
+/// pnl_row3.on_click
+fn pnl_row3_click(mut frmMain: MainForm) { pick_row(mut frmMain, 3) }
+
+/// pnl_row4.on_click
+fn pnl_row4_click(mut frmMain: MainForm) { pick_row(mut frmMain, 4) }
+
+/// pnl_row5.on_click
+fn pnl_row5_click(mut frmMain: MainForm) { pick_row(mut frmMain, 5) }
+
+/// pnl_row6.on_click
+fn pnl_row6_click(mut frmMain: MainForm) { pick_row(mut frmMain, 6) }
+
+/// pnl_row7.on_click
+fn pnl_row7_click(mut frmMain: MainForm) { pick_row(mut frmMain, 7) }
+
+/// pnl_row8.on_click
+fn pnl_row8_click(mut frmMain: MainForm) { pick_row(mut frmMain, 8) }
+
+/// pnl_row9.on_click
+fn pnl_row9_click(mut frmMain: MainForm) { pick_row(mut frmMain, 9) }
+
+/// pnl_row10.on_click
+fn pnl_row10_click(mut frmMain: MainForm) { pick_row(mut frmMain, 10) }
+
+/// pnl_row11.on_click
+fn pnl_row11_click(mut frmMain: MainForm) { pick_row(mut frmMain, 11) }
+
+/// pnl_news0.on_click
+fn pnl_news0_click(mut frmMain: MainForm) { pick_news(mut frmMain, 0) }
+
+/// pnl_news1.on_click
+fn pnl_news1_click(mut frmMain: MainForm) { pick_news(mut frmMain, 1) }
+
+/// pnl_news2.on_click
+fn pnl_news2_click(mut frmMain: MainForm) { pick_news(mut frmMain, 2) }
+
+/// pnl_news3.on_click
+fn pnl_news3_click(mut frmMain: MainForm) { pick_news(mut frmMain, 3) }
+
+/// tgl_star.on_toggle
+fn tgl_star_toggle(mut frmMain: MainForm) { act_star_execute(mut frmMain) }
+
+/// seg_range.on_change
+fn seg_range_change(mut frmMain: MainForm) { set_range(mut frmMain, frmMain.seg_range) }
+
+/// tab_book.on_change
+fn tab_book_change(mut frmMain: MainForm) {
+    frmMain.data.bottom = frmMain.tab_book
+    refresh(mut frmMain)
+}
+
+/// dg_pos.on_choose: the position's symbol is shown
+fn dg_pos_choose(mut frmMain: MainForm) {
+    let rows = frmMain.dg_pos_rows.split("\n")
+    if frmMain.dg_pos >= 0 && frmMain.dg_pos.to_u64() < rows.len() {
+        let i = frmMain.data.m.index_of(rows[frmMain.dg_pos.to_u64()].split("\t")[0])
+        if i >= 0 { frmMain.data.sel = i }
+    }
+    refresh(mut frmMain)
+}
+
+/// btn_cancel_all.on_click
+fn btn_cancel_all_click(mut frmMain: MainForm) {
+    let n: i64 = 0
+    for o in frmMain.data.a.open_orders() { if frmMain.data.a.cancel(o.id) { n = n + 1 } }
+    say(mut frmMain, "${n} order${if n == 1 { "" } else { "s" }} cancelled")
+    refresh(mut frmMain)
+}
+
+/// seg_side.on_change
+fn seg_side_change(mut frmMain: MainForm) { set_side(mut frmMain, frmMain.seg_side == 0) }
+
+/// seg_type.on_change
+fn seg_type_change(mut frmMain: MainForm) {
+    frmMain.data.limit = frmMain.seg_type == 1
+    if frmMain.data.limit && frmMain.data.at == "" { frmMain.data.at = fixed_plain(frmMain.data.cur_quote().last) }
+    frmMain.data.err = ""
+    refresh(mut frmMain)
+}
+
+/// num_qty.on_change
+fn num_qty_change(mut frmMain: MainForm) { set_qty(mut frmMain, frmMain.num_qty) }
+
+/// chp_q1.on_toggle
+fn chp_q1_toggle(mut frmMain: MainForm) { set_qty(mut frmMain, 1.0) }
+
+/// chp_q10.on_toggle
+fn chp_q10_toggle(mut frmMain: MainForm) { set_qty(mut frmMain, 10.0) }
+
+/// chp_q50.on_toggle
+fn chp_q50_toggle(mut frmMain: MainForm) { set_qty(mut frmMain, 50.0) }
+
+/// chp_q100.on_toggle
+fn chp_q100_toggle(mut frmMain: MainForm) { set_qty(mut frmMain, 100.0) }
+
+/// chp_max.on_toggle: as many as the cash buys, or all you hold
+fn chp_max_toggle(mut frmMain: MainForm) {
+    let q = frmMain.data.cur_quote()
+    let n = if frmMain.data.buy { (frmMain.data.a.cash / market_price(q.last, true)).to_i64().to_f64() } else { frmMain.data.a.held(q.sym) }
+    set_qty(mut frmMain, n)
+}
+
+/// txt_at.on_change
+fn txt_at_change(mut frmMain: MainForm) {
+    frmMain.data.at = frmMain.txt_at.clone()
+    frmMain.data.err = ""
+    refresh(mut frmMain)
+}
+
+/// btn_place.on_click
+fn btn_place_click(mut frmMain: MainForm) { act_place_execute(mut frmMain) }
+
+/// cmd_pal.on_choose: the palette's line is the symbol's index
+fn cmd_pal_choose(mut frmMain: MainForm) {
+    if frmMain.cmd_pal_choice >= 0 && frmMain.cmd_pal_choice < frmMain.data.m.quotes.len().to_i64() {
+        frmMain.data.sel = frmMain.cmd_pal_choice
+        frmMain.data.err = ""
+    }
+    refresh(mut frmMain)
+}
+
+// ---- keys (the form's Actions)
+
+/// act_next.on_execute (Down)
+fn act_next_execute(mut frmMain: MainForm) { step_row(mut frmMain, 1) }
+
+/// act_prev.on_execute (Up)
+fn act_prev_execute(mut frmMain: MainForm) { step_row(mut frmMain, -1) }
+
+/// act_buy.on_execute (Ctrl B)
+fn act_buy_execute(mut frmMain: MainForm) { set_side(mut frmMain, true) }
+
+/// act_sell.on_execute (Ctrl E)
+fn act_sell_execute(mut frmMain: MainForm) { set_side(mut frmMain, false) }
+
+/// act_place.on_execute (Ctrl Enter): places the ticket's order
+fn act_place_execute(mut frmMain: MainForm) {
+    let q = frmMain.data.cur_quote()
+    let at = numf(frmMain.data.at, 0.0)
+    let time = frmMain.data.clock(frmMain.data.m.ticks)
+    let d = frmMain.data.clone()
+    let said = frmMain.data.a.place(d.m, q.sym, d.buy, d.qty, d.limit, at, time)
+    if said.starts_with("Bought") || said.starts_with("Sold") || said.starts_with("Limit order") {
+        frmMain.data.err = ""
+        say(mut frmMain, said)
+    } else {
+        frmMain.data.err = said.clone()
+    }
+    refresh(mut frmMain)
+}
+
+/// act_palette.on_execute (Ctrl K)
+fn act_palette_execute(mut frmMain: MainForm) { btn_search_click(mut frmMain) }
+
+/// act_star.on_execute (Ctrl D): watch / unwatch the symbol
+fn act_star_execute(mut frmMain: MainForm) {
+    let sym = frmMain.data.cur_quote().sym
+    frmMain.data.a.toggle_star(sym)
+    say(mut frmMain, if frmMain.data.a.is_starred(sym) { "${sym} added to the watchlist" } else { "${sym} removed from the watchlist" })
+    refresh(mut frmMain)
+}
+
+/// act_pause.on_execute (Ctrl P)
+fn act_pause_execute(mut frmMain: MainForm) {
+    frmMain.data.paused = !frmMain.data.paused
+    say(mut frmMain, if frmMain.data.paused { "Market paused" } else { "Market running" })
+    refresh(mut frmMain)
+}
+
+/// act_range1.on_execute (Ctrl 1)
+fn act_range1_execute(mut frmMain: MainForm) { set_range(mut frmMain, 0) }
+
+/// act_range2.on_execute (Ctrl 2)
+fn act_range2_execute(mut frmMain: MainForm) { set_range(mut frmMain, 1) }
+
+/// act_range3.on_execute (Ctrl 3)
+fn act_range3_execute(mut frmMain: MainForm) { set_range(mut frmMain, 2) }
+
+/// act_range4.on_execute (Ctrl 4)
+fn act_range4_execute(mut frmMain: MainForm) { set_range(mut frmMain, 3) }
+
+/// act_range5.on_execute (Ctrl 5)
+fn act_range5_execute(mut frmMain: MainForm) { set_range(mut frmMain, 4) }
+
+/// act_help.on_execute (F1)
+fn act_help_execute(mut frmMain: MainForm) { frmMain.dlg_help = true }
+
+/// act_escape.on_execute (Esc): closes the palette and the help, clears the error
+fn act_escape_execute(mut frmMain: MainForm) {
+    frmMain.cmd_pal = false
+    frmMain.dlg_help = false
+    frmMain.data.err = ""
+    refresh(mut frmMain)
+}
+
+// ---------------------------------------------------------------------------------------------- tests
+
+test "the list shows the watchlist, all symbols, or the movers in order" {
+    let d = MainFormData {}
+    assert d.listed().len() == 6
+    d.list = 1
+    assert d.listed().len() == 12
+    d.q = "cloud"
+    assert d.listed().len() == 1 && d.m.quotes[d.listed()[0]].sym == "KITE"
+    d.q = ""
+    d.list = 2
+    let v = d.listed()
+    for k in 1..v.len() { assert abs(change_of(d.m.quotes[v[k - 1]])) >= abs(change_of(d.m.quotes[v[k]])) }
+}
+
+test "the form shows the list in its row slots and the chosen symbol" {
+    let f = main_form_new()
+    assert f.pnl_row5_visible && !f.pnl_row6_visible && f.lbl_sym0 == "AURA" && f.lbl_sym == "IRIS"
+    assert f.pnl_row3_color == "#e8e8ed" && f.pnl_row0_color == ""
+    f.seg_list = 1
+    seg_list_change(mut f)
+    assert f.pnl_row11_visible && f.lbl_sym11 == "MOSS"
+    pnl_row0_click(mut f)
+    assert f.lbl_sym == "AURA" && f.lbl_order == "Order · AURA"
+}
+
+test "keys move the selection, a press places an order and the toast says so" {
+    let f = main_form_new()
+    f.data.list = 1
+    f.data.sel = 0
+    act_next_execute(mut f)
+    assert f.data.sel == 1
+    act_prev_execute(mut f)
+    act_prev_execute(mut f)
+    assert f.data.sel == 0
+    act_place_execute(mut f)
+    assert f.tst_msg.starts_with("Bought 10 AURA") && f.tst_msg_shown && f.data.a.held("AURA") == 10.0
+    assert f.tab_book_items.starts_with("Positions (1)") && f.dg_pos_rows.starts_with("AURA\t10")
+    act_sell_execute(mut f)
+    chp_q50_toggle(mut f)
+    btn_place_click(mut f)
+    assert f.data.err == "You hold 10 AURA" && f.lbl_err == "You hold 10 AURA"
+    f.data.start = 9 * 3600 + 45 * 60
+    assert f.data.clock(0) == "09:45:00"
+}

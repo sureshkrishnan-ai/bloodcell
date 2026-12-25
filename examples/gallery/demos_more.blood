@@ -1,0 +1,306 @@
+namespace cell_gallery
+
+// More entries: calendars, charts, cards, menus and the other extra components, each in sections.
+
+const NOTES_MD: str = "# Gallery 0.1\nThe first release of the **Gallery**: every Bloodcell component with a live demo.\n## What's new\n- A sidebar with search on wide windows\n- A list that pushes pages on phones\n- Four small apps: Stocks, Photos, Notes and Settings\n> Written once in Blood; runs on Linux, Android, Windows, macOS and the web.\n## Build it\n1. `blood pkg lock`\n2. `blood build --release`\n3. Run `cell_gallery`"
+const FILES2: str = "Documents\t\t3 items\n  Taxes 2026.pdf\t240 KB\tPDF\n  Letters\t\t2 items\n    To the bank.txt\t2 KB\tText\n    Thanks.txt\t1 KB\tText\nPictures\t\t2 items\n  Lake.png\t3.1 MB\tPicture\n  Snow.png\t2.4 MB\tPicture\nMusic\t\t1 item\n  Playlist.m3u\t4 KB\tPlaylist"
+const LISTV: str = "#Account\n@Ada Lovelace\tAda Lovelace\tProfile, sign-in, devices\t\ncell:star\tFavourites\t\t12\n#General\ncell:clock\tScreen time\tThis week\t3 h 20 min\ncell:calendar\tCalendars\t\t4\ncell:folder\tStorage\t\t12.4 GB\ncell:info\tAbout\t\tv0.1"
+const CITIES: str = "Amsterdam\nAthens\nBangalore\nBerlin\nBoston\nChennai\nDublin\nHelsinki\nKyoto\nLisbon\nMadrid\nMumbai\nNairobi\nOslo\nParis\nPrague\nRome\nSeoul\nTokyo\nVienna"
+
+fn more_demo(s: Gallery, mut ui: cell.Ui, n: str) -> bool {
+    if n == "Calendar" {
+        sec(mut ui, "A month", "Press a day; the arrows change the month", { mut ui =>
+            ui.calendar("cal", s.mo.cal)
+            ui.caption("Picked ${s.mo.cal}")
+        })
+    } else if n == "TimeField" {
+        sec(mut ui, "Alarm", "Hours and minutes stepped apart", { mut ui =>
+            ui.time_field("alarm", s.mo.alarm)
+            ui.caption("Wakes you at ${s.mo.alarm} on weekdays")
+        })
+    } else if n == "DateRange" {
+        sec(mut ui, "A trip", "The first day, then the last", { mut ui =>
+            ui.date_range("trip", s.mo.trip)
+            ui.caption(if cell.range_end(s.mo.trip) == "" { "From ${cell.range_start(s.mo.trip)}: now pick the last day" } else { "Trip: ${cell.range_start(s.mo.trip)} to ${cell.range_end(s.mo.trip)}" })
+        })
+    } else if n == "Rating" {
+        sec(mut ui, "A review", "Five stars, press one", { mut ui =>
+            ui.label("How was your stay at the Lake Cabin?")
+            ui.rating("stars", s.mo.stars, 5)
+            ui.caption(if s.mo.stars >= 5 { "Wonderful" } else if s.mo.stars == 4 { "Very good" } else if s.mo.stars == 3 { "Good" } else if s.mo.stars == 2 { "Not great" } else { "Poor" })
+        })
+    } else if n == "Steps" {
+        sec(mut ui, "Checkout", "Done up to the current step", { mut ui =>
+            ui.steps("step", "Cart\nAddress\nPayment\nDone", s.mo.step)
+            if s.mo.step == 0 { ui.label("2 items · $$48.00") }
+            else if s.mo.step == 1 { ui.text_box("st_addr", "12 Lake Road", "Address") }
+            else if s.mo.step == 2 { ui.label("Card ending 4242") }
+            else { ui.alert("success", "Order placed", "It arrives on Saturday.") }
+            ui.row(cell.Layout { gap: 8.0 }) { mut ui =>
+                ui.button("st_back", "Back")
+                ui.primary("st_next", if s.mo.step >= 2 { "Place order" } else { "Continue" })
+            }
+        })
+    } else if n == "Timeline" {
+        sec(mut ui, "A parcel", "Event by event", { mut ui =>
+            ui.timeline("Mon 09:10\tOrder placed\nMon 16:45\tPacked at the warehouse\nTue 07:30\tLeft the sorting centre\nTue 11:05\tOut for delivery\nTue 13:20\tDelivered to the front door")
+        })
+    } else if n == "Stat" {
+        sec(mut ui, "This month", "A value and its change", { mut ui =>
+            ui.row(cell.Layout { gap: 10.0 }) { mut ui =>
+                ui.stat("Revenue", "$$48.2k", "+12%")
+                ui.stat("Orders", "1,284", "+4%")
+                ui.stat("Returns", "37", "−3%")
+            }
+        })
+        sec(mut ui, "The site", "Up is good, down is not always bad", { mut ui =>
+            ui.row(cell.Layout { gap: 10.0 }) { mut ui =>
+                ui.stat("Visitors", "9,410", "+21%")
+                ui.stat("Bounce", "38%", "−2%")
+            }
+        })
+    } else if n == "Alert" {
+        sec(mut ui, "Good news", "Info and success", { mut ui =>
+            ui.alert("info", "Update ready", "Version 0.2 installs when you restart.")
+            ui.alert("success", "Backup done", "1,204 files were copied to the drive.")
+        })
+        sec(mut ui, "Bad news", "Warning and error", { mut ui =>
+            ui.alert("warning", "Disk almost full", "2 GB left; empty the bin to free 6 GB.")
+            ui.alert("error", "Could not send", "The mail server did not answer. Try again in a minute.")
+        })
+    } else if n == "Badge" {
+        sec(mut ui, "Counts", "Beside what they count", { mut ui =>
+            ui.row(cell.Layout { gap: 14.0, align: "center" }) { mut ui =>
+                ui.label("Inbox")
+                ui.badge("12")
+                ui.label("Updates")
+                ui.badge("3")
+                ui.label("Mentions")
+                ui.badge("99+")
+            }
+        })
+        sec(mut ui, "Status", "Solid, soft, outline and dot", { mut ui =>
+            ui.row(cell.Layout { gap: 6.0, cls: "flex-wrap" }) { mut ui =>
+                ui.status_badge("Paid", "success", "solid")
+                ui.status_badge("Pending", "warning", "soft")
+                ui.status_badge("Failed", "error", "outline")
+                ui.status_badge("Online", "success", "dot")
+                ui.status_badge("Draft", "neutral", "soft")
+                ui.status_badge("Beta", "info", "outline")
+            }
+        })
+    } else if n == "Chip" {
+        sec(mut ui, "Restaurants", "Filters that are on or off", { mut ui =>
+            ui.row(cell.Layout { gap: 8.0 }) { mut ui =>
+                ui.chip("c_veg", "Vegetarian", s.mo.c_veg)
+                ui.chip("c_fast", "Under 30 min", s.mo.c_fast)
+                ui.chip("c_open", "Open now", s.mo.c_open)
+            }
+            let n_on: i64 = (if s.mo.c_veg { 1 } else { 0 }) + (if s.mo.c_fast { 1 } else { 0 }) + (if s.mo.c_open { 1 } else { 0 })
+            ui.caption("${24 - n_on * 6} restaurants match")
+        })
+    } else if n == "TagInput" {
+        sec(mut ui, "Tags", "End one with a comma; × removes it", { mut ui =>
+            ui.tag_input("tags", s.mo.tags, s.mo.draft, "Add a tag, end it with a comma")
+            ui.caption("${if s.mo.tags == "" { 0u64 } else { s.mo.tags.split("\n").len() }} tags")
+        })
+    } else if n == "Skeleton" {
+        sec(mut ui, "A feed loading", "A spinner and grey bars", { mut ui =>
+            ui.row(cell.Layout { gap: 12.0, align: "center" }) { mut ui =>
+                ui.spinner()
+                ui.caption("Loading your feed…")
+            }
+            ui.row(cell.Layout { gap: 12.0, align: "center" }) { mut ui =>
+                ui.avatar("Loading", 40.0)
+                ui.col(cell.Layout { gap: 0.0, grow: true }) { mut ui => ui.skeleton(2) }
+            }
+        })
+        sec(mut ui, "A paragraph", "Four lines", { mut ui => ui.skeleton(4) })
+    } else if n == "EmptyState" {
+        sec(mut ui, "No projects yet", "What to do next", { mut ui =>
+            ui.empty_state("es_add", "cell:folder", "No projects yet", "Projects you create or join show here.", "New project")
+            if s.said != "" { ui.caption(s.said) }
+        })
+    } else if n == "Breadcrumb" {
+        sec(mut ui, "A folder path", "Press a part to go there", { mut ui =>
+            ui.breadcrumb("crumb", "Home\nDocuments\nTaxes\n2026")
+            ui.caption("You are in: ${field("Home\tDocuments\tTaxes\t2026", s.mo.crumb.to_u64())}")
+        })
+    } else if n == "MenuBar" {
+        sec(mut ui, "This window's menus", "The bar at the top is the demo", { mut ui =>
+            ui.label("Open File ▸ Recent for a sub-menu. Items show their shortcuts; Print is disabled.")
+            if s.said != "" { ui.alert("info", "Chosen", s.said) }
+        })
+    } else if n == "ContextMenu" {
+        sec(mut ui, "A file", "Its menu at the pointer", { mut ui =>
+            ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+                tinted(mut ui, "cell:file", 22.0, k_ink2(ui.theme.dark))
+                ui.label("budget.ods")
+                ui.spacer()
+                ui.primary("ctx_open", "Show its menu")
+            }
+            if s.said != "" { ui.caption(s.said) }
+        })
+    } else if n == "SplitButton" {
+        sec(mut ui, "Save", "And the other ways to save", { mut ui =>
+            ui.row(cell.Layout {}) { mut ui => ui.split_button("save", "Save", "Save as…\nSave a copy\nExport as PDF") }
+            if s.said != "" { ui.caption(s.said) }
+        })
+    } else if n == "TitleBar" {
+        sec(mut ui, "A window", "Title, minimise, maximise and close", { mut ui =>
+            ui.col(cell.Layout { bg: k_panel(ui.theme.dark), radius: 10.0 }) { mut ui =>
+                ui.title_bar("win", "cell:file", "trip.md — Notes")
+                ui.col(cell.Layout { pad: 14.0 }) { mut ui => ui.skeleton(3) }
+            }
+            if s.said != "" { ui.caption(s.said) }
+        })
+    } else if n == "ListView" {
+        sec(mut ui, "Settings rows", "Icons, avatars, values and sections", { mut ui => ui.list_view("lv", LISTV, s.mo.ltsel, -1.0) })
+    } else if n == "TreeTable" {
+        sec(mut ui, "Files", "Folders with sizes and kinds in columns", { mut ui =>
+            ui.tree_table("files", "Name:3\tSize:1\tKind:1", FILES2, s.mo.ltsel, 260.0)
+        })
+    } else if n == "Charts" {
+        charts(s, mut ui)
+    } else if n == "Card/Hero/Grid" {
+        sec(mut ui, "A banner", "A picture with a title and a button", { mut ui =>
+            ui.hero("hero", "Winter at the lake", "Cabins, trails and hot drinks: 20% off until January.", "See cabins", "asset:/night.png")
+            if s.said != "" { ui.caption(s.said) }
+        })
+        sec(mut ui, "Cards in a grid", "Media, a title, a line and an action", { mut ui =>
+            ui.grid(2, 10.0) { mut ui =>
+                ui.content_card("cg0", "Pine cabin", "Sleeps 4 · $$140", "asset:/picture.png", "By the water, with a wood stove.", "Book")
+                ui.content_card("cg1", "Hill house", "Sleeps 6 · $$210", "asset:/night.png", "Views over the valley.", "Book")
+            }
+        })
+    } else if n == "Markdown" {
+        sec(mut ui, "Release notes", "Headings, lists, quotes and code", { mut ui => ui.markdown(NOTES_MD, -1.0) })
+    } else if n == "Kbd" {
+        sec(mut ui, "Shortcuts", "Keys as they are printed", { mut ui =>
+            for row in ["Command palette\tCtrl\tK", "Save\tCtrl\tS", "Find\tCtrl\tF", "Close the tab\tCtrl\tW", "Full screen\tF11\t"] {
+                ui.row(cell.Layout { gap: 6.0, align: "center" }) { mut ui =>
+                    ui.label(field(row, 0))
+                    ui.spacer()
+                    ui.kbd(field(row, 1))
+                    if field(row, 2) != "" { ui.kbd(field(row, 2)) }
+                }
+            }
+        })
+    } else if n == "AvatarGroup" {
+        sec(mut ui, "Who is editing", "Three faces and the rest counted", { mut ui =>
+            ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+                tinted(mut ui, "cell:file", 20.0, k_ink2(ui.theme.dark))
+                ui.label("Roadmap 2027")
+                ui.spacer()
+                ui.avatar_group("Ada Lovelace\nAlan Turing\nGrace Hopper\nLinus Torvalds\nMargaret Hamilton\nKatherine Johnson", 3, 30.0)
+            }
+            ui.caption("6 people are editing")
+        })
+    } else if n == "Spinner" {
+        sec(mut ui, "Signing in", "A spinner beside what it waits for", { mut ui =>
+            ui.row(cell.Layout { gap: 12.0, align: "center" }) { mut ui =>
+                ui.spinner()
+                ui.label("Signing in…")
+            }
+        })
+        sec(mut ui, "A busy bar", "For a wait across the page", { mut ui => ui.busy_bar(s.phase) })
+    } else if n == "Segmented" {
+        sec(mut ui, "A calendar's views", "Day, Week, Month", { mut ui =>
+            ui.row(cell.Layout {}) { mut ui => ui.segmented("seg", "Day\nWeek\nMonth", s.mo.seg) }
+            if s.mo.seg == 0 { ui.timeline("09:00\tStand-up\n12:30\tLunch with Sam\n15:00\tDesign review") }
+            else if s.mo.seg == 1 { ui.bar_chart("3,5,2,6,4,1,0", "Mon\nTue\nWed\nThu\nFri\nSat\nSun", 160.0) }
+            else { ui.calendar("seg_cal", "2026-12-24") }
+        })
+    } else if n == "Password" {
+        sec(mut ui, "A new password", "How strong it is, as you type", { mut ui =>
+            ui.password("pw2", s.mo.pw2, "New password")
+            let len = s.mo.pw2.len()
+            ui.progress(if len >= 12 { 1.0 } else { len.to_f32() / 12.0 })
+            ui.caption(if len == 0 { "Use 12 characters or more" } else if len < 8 { "Weak" } else if len < 12 { "Fair" } else { "Strong" })
+        })
+    } else if n == "Search" {
+        sec(mut ui, "Cities", "The list follows the field", { mut ui =>
+            ui.search("search2", s.mo.search2, "Search cities")
+            let m = cell.matching(CITIES, s.mo.search2)
+            let all = CITIES.split("\n")
+            let items = ""
+            for i in m {
+                if items != "" { items.push("\n") }
+                items.push(all[i])
+            }
+            if m.len() == 0 { ui.empty_state("", "cell:search", "No city", "Nothing matches “${s.mo.search2}”.", "") }
+            else { ui.list("cities", items, -1, 220.0) }
+            ui.caption("${m.len()} of ${all.len()} cities")
+        })
+    } else if n == "TextArea" {
+        sec(mut ui, "Feedback", "Several lines, with a count", { mut ui =>
+            ui.text_area("feedback", s.mo.feedback, "Tell us what you think…", 160.0)
+            ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+                ui.caption("${s.mo.feedback.len()} / 500")
+                ui.spacer()
+                ui.primary("fb_send", "Send")
+            }
+        })
+    } else { return false }
+    true
+}
+
+// one kind at a time: every chart on one screen is more than the hosts draw in a frame
+fn charts(s: Gallery, mut ui: cell.Ui) {
+    let days = "Mon\nTue\nWed\nThu\nFri\nSat\nSun"
+    let titles = ["Visitors, this week and last", "Downloads by platform", "Where the money went", "Visits by device", "Sales and returns by month", "Orders by region, stacked", "Small lines beside a value"]
+    sec(mut ui, "Kind", "One chart at a time", { mut ui =>
+        ui.segmented("chart", "Line\nArea\nDonut\nPie\nScatter\nBars\nSparkline", s.mo.chart)
+    })
+    sec(mut ui, titles[s.mo.chart.to_u64() % 7].clone(), "Drawn from the numbers in the code", { mut ui =>
+        if s.mo.chart == 0 { ui.line_chart("12,19,7,15,22,18,25\n8,11,14,9,16,20,17", days, 240.0) }
+        else if s.mo.chart == 1 { ui.area_chart("4,6,9,7,12,15,14\n2,3,4,5,4,6,8", days, 240.0) }
+        else if s.mo.chart == 2 { ui.donut_chart("45,25,20,10", "Rent\nFood\nTravel\nOther", 180.0) }
+        else if s.mo.chart == 3 { ui.pie_chart("50,30,20", "Phone\nDesktop\nTablet", 180.0) }
+        else if s.mo.chart == 4 { ui.scatter_chart("1,2 2,3.5 3,3 4,5 5,4.2 6,6 7,6.5\n1,5 2,4 3,4.5 4,3 5,2.5 6,2 7,1", "Sales\nReturns", 240.0) }
+        else if s.mo.chart == 5 { ui.multi_bar_chart("5,7,4,8\n3,2,5,4\n2,3,1,2", "Q1\nQ2\nQ3\nQ4", "North\nSouth\nWest", true, 240.0) }
+        else {
+            ui.row(cell.Layout { gap: 12.0, align: "center" }) { mut ui =>
+                ui.label("CPU")
+                ui.sparkline("3,5,4,8,6,9,7,11,9,12", 140.0, 34.0)
+                ui.label("Memory")
+                ui.sparkline("9,8,8,7,9,6,5,6,4,3", 140.0, 34.0)
+            }
+        }
+    })
+}
+
+fn on_more(mut s: Gallery, e: cell.Event) {
+    if e.changed("cal") { s.mo.cal = e.text.clone() }
+    if e.changed("alarm") { s.mo.alarm = e.text.clone() }
+    if e.changed("trip") { s.mo.trip = e.text.clone() }
+    if e.chosen("stars") { s.mo.stars = e.index }
+    if e.chosen("step") { s.mo.step = e.index }
+    if e.pressed("st_next") { if s.mo.step < 3 { s.mo.step = s.mo.step + 1 } }
+    if e.pressed("st_back") { if s.mo.step > 0 { s.mo.step = s.mo.step - 1 } }
+    if e.pressed("c_veg") { s.mo.c_veg = !s.mo.c_veg }
+    if e.pressed("c_fast") { s.mo.c_fast = !s.mo.c_fast }
+    if e.pressed("c_open") { s.mo.c_open = !s.mo.c_open }
+    if e.changed("tags") {
+        if e.text.ends_with(",") { s.mo.tags = cell.tag_add(s.mo.tags, e.text); s.mo.draft = "" } else { s.mo.draft = e.text.clone() }
+    }
+    if e.pressed("tags") { s.mo.tags = cell.tag_add(s.mo.tags, s.mo.draft); s.mo.draft = "" }
+    if e.chosen("tags") { s.mo.tags = cell.tag_remove(s.mo.tags, e.index.to_u64()) }
+    if e.pressed("es_add") { s.said = "New project pressed" }
+    if e.chosen("crumb") { s.mo.crumb = e.index }
+    if e.chosen("mbar") { s.said = e.text.clone() }
+    if e.pressed("save") { s.said = "Saved" }
+    if e.chosen("save") { s.said = field("Saved as…\tSaved a copy\tExported as PDF", e.index.to_u64()) }
+    if e.chosen("win") { s.said = if e.index == 0 { "Minimise" } else if e.index == 1 { "Maximise" } else { "Close" } }
+    if e.chosen("lv") || e.chosen("files") { s.mo.ltsel = e.index }
+    if e.pressed("hero") { s.said = "See cabins pressed" }
+    if e.chosen("cg0") { s.said = "Booked the pine cabin" }
+    if e.chosen("cg1") { s.said = "Booked the hill house" }
+    if e.chosen("cg2") { s.said = "Booked the boat house" }
+    if e.chosen("seg") { s.mo.seg = e.index }
+    if e.chosen("chart") { s.mo.chart = e.index }
+    if e.changed("pw2") { s.mo.pw2 = e.text.clone() }
+    if e.changed("search2") { s.mo.search2 = e.text.clone() }
+    if e.changed("feedback") { s.mo.feedback = first(e.text, 500) }
+    if e.pressed("fb_send") { show_toast(mut s, "Thanks for your feedback"); s.mo.feedback = "" }
+}

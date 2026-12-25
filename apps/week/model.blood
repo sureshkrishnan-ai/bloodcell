@@ -1,0 +1,247 @@
+namespace week
+
+// Week's data: events on days, all-day or timed, in calendars, repeating, with reminders. Pure functions (tested
+// below): which events fall on a day, side-by-side lanes for overlapping ones, reminders that are due.
+
+@derive(std.Json)
+pub struct Ev {
+    id: i64 = 0
+    title: str = ""
+    /// the (first) day, days since 1970
+    day: i64 = 0
+    /// minutes into the day (-1: all day) and the end
+    start: i64 = 540
+    end: i64 = 600
+    /// an index into CALENDARS
+    cal: i64 = 0
+    /// minutes before the start to remind (-1: none)
+    remind: i64 = 10
+    /// 0 never, 1 every day, 2 every weekday, 3 every week, 4 every month, 5 every year
+    repeat: i64 = 0
+    place: str = ""
+    notes: str = ""
+}
+
+@derive(std.Json)
+pub struct Book {
+    evs: Vec<Ev> = Vec.new<Ev>()
+    next_id: i64 = 1
+    /// calendars hidden from the views (",1,3,")
+    hidden: str = ","
+}
+
+const CALENDARS: [str; 4] = ["Personal", "Work", "Family", "Holidays"]
+/// the calendars' colours mixed into the light and the dark background (event blocks)
+const CAL_TINTS_LIGHT: [str; 4] = ["#dcebfc", "#fde9d6", "#dcf1e2", "#efe2f7"]
+const CAL_TINTS_DARK: [str; 4] = ["#13294a", "#40300f", "#143a20", "#33204a"]
+const REPEATS: str = "Never\nEvery day\nEvery weekday\nEvery week\nEvery month\nEvery year"
+const REMINDS: str = "None\nAt the start\n5 minutes before\n15 minutes before\n30 minutes before\n1 hour before\n1 day before"
+const REMIND_MINS: [i64; 7] = [-1, 0, 5, 15, 30, 60, 1440]
+
+/// A calendar's colour (blue, orange, green, purple: the apps' chart colours) in the light or the dark theme.
+pub fn cal_colour(c: i64, dark: bool) -> str { series_colour(dark, c % 4) }
+pub fn cal_tint(c: i64, dark: bool) -> str { if dark { CAL_TINTS_DARK[(c % 4).to_u64()].clone() } else { CAL_TINTS_LIGHT[(c % 4).to_u64()].clone() } }
+pub fn cal_name(c: i64) -> str { CALENDARS[(c % 4).to_u64()].clone() }
+
+pub fn remind_index(m: i64) -> i64 {
+    for i in 0..7u64 { if REMIND_MINS[i] == m { return i.to_i64() } }
+    0
+}
+
+/// Does `e` happen on `day`?
+pub fn occurs_on(e: Ev, day: i64) -> bool {
+    if day < e.day { return false }
+    if e.repeat == 0 { return day == e.day }
+    if e.repeat == 1 { return true }
+    if e.repeat == 2 { return weekday(day) < 5 }
+    if e.repeat == 3 { return (day - e.day) % 7 == 0 }
+    let (_y0, m0, d0) = civil_from_days(e.day)
+    let (_y, m, d) = civil_from_days(day)
+    if e.repeat == 4 { return d == d0 }
+    m == m0 && d == d0
+}
+
+pub fn Book.visible(b: Book, e: Ev) -> bool { !b.hidden.contains(",${e.cal},") }
+
+/// The events on `day` (shown calendars), all-day ones first, then by start.
+pub fn Book.on_day(b: Book, day: i64) -> Vec<Ev> {
+    let out = Vec.new<Ev>()
+    for e in b.evs {
+        if !b.visible(e) || !occurs_on(e, day) { continue }
+        let at = out.len()
+        for k in 0..out.len() { if e.start < out[k].start || (e.start == out[k].start && e.end > out[k].end) { at = k; break } }
+        let next = Vec.new<Ev>()
+        for k in 0..out.len() { if k == at { next.push(e.clone()) }; next.push(out[k].clone()) }
+        if at == out.len() { next.push(e.clone()) }
+        out = next
+    }
+    out
+}
+
+pub fn Book.find(b: Book, id: i64) -> i64 {
+    for i in 0..b.evs.len() { if b.evs[i].id == id { return i.to_i64() } }
+    -1
+}
+
+pub fn Book.add(mut b: Book, e: Ev) -> i64 {
+    let n = e.clone()
+    n.id = b.next_id
+    b.next_id = b.next_id + 1
+    b.evs.push(n)
+    b.next_id - 1
+}
+
+pub fn Book.remove(mut b: Book, id: i64) {
+    let kept = Vec.new<Ev>()
+    for e in b.evs { if e.id != id { kept.push(e.clone()) } }
+    b.evs = kept
+}
+
+/// Side-by-side places for a day's timed events that overlap: (lane, lanes in its group) for each event of
+/// `evs` (all-day ones get (0, 1)).
+pub fn lanes(evs: Vec<Ev>) -> Vec<(i64, i64)> {
+    let lane = Vec.new<i64>()
+    let ends = Vec.new<i64>()
+    let group = Vec.new<i64>()
+    let g: i64 = 0
+    let group_end: i64 = -1
+    for e in evs {
+        if e.start < 0 { lane.push(0); group.push(-1); continue }
+        if e.start >= group_end { g = g + 1; ends = Vec.new<i64>() }
+        let l: i64 = -1
+        for k in 0..ends.len() { if ends[k] <= e.start { l = k.to_i64(); break } }
+        if l < 0 { ends.push(e.end); l = (ends.len() - 1).to_i64() } else { ends = set_at(ends, l.to_u64(), e.end) }
+        if e.end > group_end || e.start >= group_end { group_end = if e.start >= group_end { e.end } else { e.end } }
+        lane.push(l)
+        group.push(g)
+    }
+    // the lanes each group needs
+    let out = Vec.new<(i64, i64)>()
+    for i in 0..lane.len() {
+        if group[i] < 0 { out.push((0, 1)); continue }
+        let most: i64 = 0
+        for k in 0..lane.len() { if group[k] == group[i] && lane[k] + 1 > most { most = lane[k] + 1 } }
+        out.push((lane[i], most))
+    }
+    out
+}
+
+fn set_at(v: Vec<i64>, i: u64, x: i64) -> Vec<i64> {
+    let out = Vec.new<i64>()
+    for k in 0..v.len() { out.push(if k == i { x } else { v[k] }) }
+    out
+}
+
+/// Reminders due at local time `now` (seconds since 1970) that were not given yet (`given`: ",id@day,"): the
+/// events and the day of each.
+pub fn Book.due_reminders(b: Book, now: i64, given: str) -> Vec<(Ev, i64)> {
+    let out = Vec.new<(Ev, i64)>()
+    let today = day_of_secs(now)
+    for day in [today, today + 1] {
+        for e in b.on_day(day) {
+            if e.remind < 0 { continue }
+            let at = day * 86400 + (if e.start < 0 { 9 * 60 } else { e.start }) * 60 - e.remind * 60
+            // due in the last 10 minutes (a reminder is not given late when the app was closed for hours)
+            if at <= now && now - at < 600 && !given.contains(",${e.id}@${day},") { out.push((e.clone(), day)) }
+        }
+    }
+    out
+}
+
+/// "09:30 – 10:15", or "All day".
+pub fn span_text(e: Ev) -> str { if e.start < 0 { "All day" } else { "${hhmm(e.start)} – ${hhmm(e.end)}" } }
+
+/// The Monday of the week `day` is in.
+pub fn week_start(day: i64) -> i64 { day - weekday(day) }
+
+/// The first day shown on the month grid of `day`'s month (a Monday), and the month's first day.
+pub fn month_grid_start(day: i64) -> i64 {
+    let (y, m, _d) = civil_from_days(day)
+    week_start(days_from_civil(y, m, 1))
+}
+
+pub fn add_months(day: i64, n: i64) -> i64 {
+    let (y, m, d) = civil_from_days(day)
+    let mm = m - 1 + n
+    let ny = y + (if mm >= 0 { mm / 12 } else { (mm - 11) / 12 })
+    let nm = ((mm % 12) + 12) % 12 + 1
+    let dd = if d > days_in_month(ny, nm) { days_in_month(ny, nm) } else { d }
+    days_from_civil(ny, nm, dd)
+}
+
+pub fn sample_book(today: i64) -> Book {
+    let b = Book {}
+    let ws = week_start(today)
+    let _ = b.add(Ev { title: "Stand-up", day: ws - 7, start: 570, end: 585, cal: 1, repeat: 2, place: "Room 4 / video" })
+    let _ = b.add(Ev { title: "Gym", day: ws - 7, start: 420, end: 480, cal: 0, repeat: 3, remind: 30 })
+    let _ = b.add(Ev { title: "Gym", day: ws - 5, start: 420, end: 480, cal: 0, repeat: 3, remind: 30 })
+    let _ = b.add(Ev { title: "Project review", day: today, start: 600, end: 690, cal: 1, place: "Main hall", notes: "Bring the Q4 numbers." })
+    let _ = b.add(Ev { title: "Design sync", day: today, start: 630, end: 720, cal: 1 })
+    let _ = b.add(Ev { title: "Lunch with Sam", day: today, start: 750, end: 825, cal: 0, place: "Corner café" })
+    let _ = b.add(Ev { title: "Dentist", day: today + 1, start: 900, end: 945, cal: 0, remind: 60 })
+    let _ = b.add(Ev { title: "Family dinner", day: today + 2, start: 1110, end: 1230, cal: 2, place: "Mum's" })
+    let _ = b.add(Ev { title: "School concert", day: today + 6, start: 1020, end: 1110, cal: 2 })
+    let _ = b.add(Ev { title: "Quarterly planning", day: today + 8, start: 780, end: 960, cal: 1 })
+    let _ = b.add(Ev { title: "Trip to the lake", day: today + 10, start: -1, end: -1, cal: 0, remind: -1 })
+    let (y, _m, _d) = civil_from_days(today)
+    let _ = b.add(Ev { title: "New Year's Day", day: days_from_civil(y + 1, 1, 1), start: -1, end: -1, cal: 3, remind: -1, repeat: 5 })
+    let _ = b.add(Ev { title: "Christmas Day", day: days_from_civil(y, 12, 25), start: -1, end: -1, cal: 3, remind: -1, repeat: 5 })
+    b
+}
+
+test "repeats fall on the right days" {
+    let mon = days_from_civil(2026, 12, 21)
+    assert weekday(mon) == 0
+    let e = Ev { day: mon, repeat: 2 }
+    assert occurs_on(e, mon + 4) && !occurs_on(e, mon + 5) && occurs_on(e, mon + 7) && !occurs_on(e, mon - 1)
+    let w = Ev { day: mon, repeat: 3 }
+    assert occurs_on(w, mon + 14) && !occurs_on(w, mon + 15)
+    let m = Ev { day: days_from_civil(2026, 1, 31), repeat: 4 }
+    assert occurs_on(m, days_from_civil(2026, 3, 31)) && !occurs_on(m, days_from_civil(2026, 2, 28))
+    let y = Ev { day: days_from_civil(2020, 12, 25), repeat: 5 }
+    assert occurs_on(y, days_from_civil(2026, 12, 25)) && !occurs_on(y, days_from_civil(2026, 12, 24))
+}
+
+test "a day's events: all day first, then by time; hidden calendars stay out" {
+    let today = days_from_civil(2026, 12, 24)
+    let b = sample_book(today)
+    let v = b.on_day(today)
+    assert v[0].title == "Stand-up" && v[v.len() - 1].title == "Lunch with Sam"
+    let xmas = b.on_day(today + 1)
+    assert xmas[0].title == "Christmas Day"
+    b.hidden = ",3,"
+    assert b.on_day(today + 1)[0].title != "Christmas Day"
+}
+
+test "overlapping events share the width" {
+    let evs = Vec.new<Ev>()
+    evs.push(Ev { start: 600, end: 690 })
+    evs.push(Ev { start: 630, end: 720 })
+    evs.push(Ev { start: 700, end: 730 })
+    evs.push(Ev { start: 750, end: 800 })
+    let l = lanes(evs)
+    let (a0, n0) = l[0]
+    let (a1, n1) = l[1]
+    let (a2, _n2) = l[2]
+    let (a3, n3) = l[3]
+    assert a0 == 0 && n0 == 2 && a1 == 1 && n1 == 2 && a2 == 0 && a3 == 0 && n3 == 1
+}
+
+test "reminders come once, in time" {
+    let today = days_from_civil(2026, 12, 24)
+    let b = Book {}
+    let id = b.add(Ev { title: "Call", day: today, start: 600, end: 615, remind: 15 })
+    let at = today * 86400 + 585 * 60
+    assert b.due_reminders(at - 60, ",").len() == 0
+    let r = b.due_reminders(at + 30, ",")
+    assert r.len() == 1
+    assert b.due_reminders(at + 30, ",${id}@${today},").len() == 0
+    assert b.due_reminders(at + 3600, ",").len() == 0
+}
+
+test "months move and the grid starts on a Monday" {
+    let d = days_from_civil(2026, 1, 31)
+    assert iso(add_months(d, 1)) == "2026-02-28" && iso(add_months(d, -2)) == "2025-11-30" && iso(add_months(d, 11)) == "2026-12-31"
+    let g = month_grid_start(days_from_civil(2026, 12, 24))
+    assert weekday(g) == 0 && iso(g) == "2026-11-30"
+}

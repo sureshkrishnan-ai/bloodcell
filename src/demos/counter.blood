@@ -1,0 +1,22 @@
+namespace cell.counter
+
+@derive(Copy, Eq) enum Msg { Add, Reset }
+
+struct State { count: u64 = 0 }
+
+fn view(s: State, mut v: cell.View<Msg>) {
+    v.button("add", "Clicked ${s.count} times", .Add)
+    v.button("reset", "Reset", .Reset)
+}
+
+fn on(mut s: State, move msg: Msg) {
+    match msg {
+        .Add => s.count += 1
+        .Reset => s.count = 0
+    }
+}
+
+/// Runs this demo (the shell's GTK host must be provided: see demos.blood).
+pub fn run() -> u8 needs { cell.Gtk } {
+    cell.run_gtk("Bloodcell", 320, 200, State {}, view, on)
+}

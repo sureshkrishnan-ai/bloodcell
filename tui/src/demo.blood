@@ -1,0 +1,85 @@
+namespace celltui.demo
+
+// A small hand-written form (the same shape Bloodwork generates from a .form): `blood run` in this folder.
+
+pub struct Demo {
+    pub ui: celltui.Form
+    pub clicks: u64 = 0
+}
+pub fn demo_new() -> Demo {
+    let ui = celltui.Form.new("Bloodcell TUI demo",60,16)
+    let _ = ui.add(celltui.Control { name: "menu", kind: .MenuBar, w: 60, anchors: 7, text: "&File: &Hello|-|&Quit; &Help: &About" })
+    let _ = ui.add(celltui.Control { name: "title", kind: .BigText, x: 2, y: 2, w: 30, h: 3, text: "TUI" })
+    let _ = ui.add(celltui.Control { name: "name", kind: .Edit, x: 2, y: 6, w: 24, text2: "Your name" })
+    let _ = ui.add(celltui.Control { name: "hello", kind: .Button, x: 28, y: 6, w: 10, text: "Hello", flags: celltui.F_DEFAULT })
+    let _ = ui.add(celltui.Control { name: "agree", kind: .CheckBox, x: 2, y: 8, w: 20, text: "Dark theme", checked: true })
+    let _ = ui.add(celltui.Control { name: "level", kind: .Gauge, x: 2, y: 10, w: 36, h: 1, value: 40 })
+    let _ = ui.add(celltui.Control { name: "list", kind: .ListBox, x: 40, y: 2, w: 18, h: 10, text: "Fruit", items: ["Apple","Banana","Cherry"], index: 0 })
+    let _ = ui.add(celltui.Control { name: "status", kind: .StatusBar, y: 15, w: 60, anchors: 13, text: "Ready|Tab moves|Ctrl+Q quits" })
+    let _ = ui.add(celltui.Control { name: "tick", kind: .Timer, interval: 500, checked: true })
+    Demo { ui }
+}
+pub fn dispatch(mut d: Demo, e: celltui.Fired) {
+    match "${e.name}.${e.event}" {
+        "hello.on_click" => {
+            d.clicks += 1
+            let who = d.ui.text("name")
+            d.ui.set_text("status","Hello, ${if who.is_empty() { "world" } else { who }}! (${d.clicks})")
+            d.ui.toast("Hello!")
+        }
+        "agree.on_change" => d.ui.set_theme(if d.ui.checked("agree") { "dark" } else { "light" })
+        "tick.on_timer" => d.ui.set_value("level",(d.ui.value("level")+5)%101)
+        "menu.on_item" => { if e.arg == "Quit" { d.ui.close() } else { d.ui.toast(e.arg) } }
+        _ => {}
+    }
+}
+pub fn main() {
+    provide { std.sys.Host, std.os.Libc } {
+        run(mut demo_new()) catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("terminal I/O failed") }
+    }
+}
+pub fn run(mut d: Demo) needs { std.sys.Tty, std.sys.Stdio, std.os.Libc, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.os.from_raw(0)
+    defer { let _ = std.os.into_raw(move fd) }
+    let saved = std.sys.Tty.raw_mode(fd)?
+    defer { std.sys.Tty.restore(fd,saved) ?? () }
+    std.sys.Stdio.write_out(celltui.ENTER)?
+    defer { std.sys.Stdio.write_out(celltui.LEAVE) ?? () }
+    let t = batatui.Terminal {}
+    let redraw = true
+    let screen = batatui.Rect {}
+    loop {
+        let size = std.sys.Tty.winsize(fd)?
+        let next = batatui.rect(0,0,size.cols.to_u64(),size.rows.to_u64())
+        if next != screen { screen = next; redraw = true }
+        if d.ui.tick(std.sys.Clock.wall().ns.to_u64()) { redraw = true }
+        d.ui.refresh_files()
+        redraw = drain(mut d) || redraw
+        if d.ui.closed { return }
+        if redraw {
+            let fr = t.frame(screen)
+            d.ui.render(mut fr.buffer)
+            fr.cursor = d.ui.cursor
+            std.sys.Stdio.write_out(t.flush(move fr))?
+            redraw = false
+        }
+        for e in read_events_or_quit(d.ui.wait_ms())? {
+            if e is .Key("\x03") || e is .Key("\x04") { return }
+            if d.ui.handle(e) { redraw = true }
+        }
+    }
+}
+priv fn read_events_or_quit(wait: i32) -> Vec<batatui.Event> needs { std.sys.Stdio, std.os.Libc } fails { std.sys.IoError } {
+    celltui.read_events(wait)?
+}
+priv fn drain(mut d: Demo) -> bool {
+    if d.ui.fired.is_empty() { return false }
+    let k: u64 = 0
+    while k < d.ui.fired.len() {
+        let e = d.ui.fired[k].clone()
+        dispatch(mut d,e)
+        k += 1
+    }
+    d.ui.fired.clear()
+    true
+}

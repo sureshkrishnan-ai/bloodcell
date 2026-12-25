@@ -1,0 +1,179 @@
+namespace cell
+
+// Animated values for cell.Ui apps. Write the value you want and get back the value to draw this frame:
+//
+//   let x = ui.spring("drawer", if s.open { 0.0 } else { -280.0 }, cell.Spring.smooth())
+//   let a = ui.tween("hint", if s.busy { 1.0 } else { 0.0 }, 200.0, cell.Ease.OutCubic)
+//   let pop = ui.play("pop", cell.Timeline.from(0.8).spring_to(1.0, cell.Spring.bouncy()), s.added)
+//
+// The Ui keeps each value's motion between screens (its memo, by key). A new target starts from where the value
+// is AND how fast it moves, so a value sent somewhere else half way never jumps. While any value moves, the host
+// draws again every frame (and the app gets Event.frame); once all have arrived no more frames are asked for, so
+// a still app costs nothing.
+//
+// The clock: hosts with animation (the Linux GPU host, the effects web build) put the time in the memo ("@now",
+// microseconds) before each screen. Without it values arrive at once, as under reduced motion.
+
+/// The time of this screen in milliseconds (-1: this host gives no clock; values arrive at once).
+pub fn Ui.now_ms(u: Ui) -> f64 {
+    let us = std.num.parse_f64(u.memo.lookup("@now") ?? "") ?? -1.0
+    if us < 0.0 { -1.0 } else { us / 1000.0 }
+}
+
+/// The app's motion preferences (calm, speed, reduced): set them once per screen with Ui.motion_prefs, or let
+/// the host's (CELL_MOTION) stand.
+pub fn Ui.prefs(u: Ui) -> MotionPrefs { MotionPrefs.parse(u.memo.lookup("@motion") ?? "") }
+
+pub fn Ui.motion_prefs(mut u: Ui, p: MotionPrefs) { u.memo.insert("@motion", p.text()) }
+
+/// Asks the host for another frame (Event.frame comes next): for motion the app drives itself (a fling it steps,
+/// a clock face). Values from Ui.spring / tween / play ask by themselves while they move.
+pub fn Ui.animate(mut u: Ui) { u.memo.insert("@anim", "1") }
+
+/// True when something on this screen asked for another frame.
+pub fn Ui.animating(u: Ui) -> bool { (u.memo.lookup("@anim") ?? "") == "1" }
+
+/// A frame the host drew because something moves: Event.index is the time in ms.
+pub fn Event.frame(e: Event) -> bool { e.kind == "frame" }
+
+fn Ui.track_of(u: Ui, key: str) -> Option<Track> {
+    let s = u.memo.lookup("~a:${key}") ?? ""
+    if s == "" { return .None }
+    Track.decode(s)
+}
+
+fn Ui.keep_track(mut u: Ui, key: str, t: Track, now: f64) {
+    u.memo.insert("~a:${key}", t.encode())
+    if !t.settled(now) { u.animate() }
+}
+
+/// `target`, reached on spring `s`: the value to draw now. Interrupting (a new target before it arrived) keeps
+/// position and velocity.
+pub fn Ui.spring(mut u: Ui, key: str, target: f32, s: Spring) -> f32 { u.spring_v(key, target, s, 0.0) }
+
+/// Ui.spring that adds `velocity` (per second) when the target changes: a fling carries the speed the finger let
+/// go with into the spring.
+pub fn Ui.spring_v(mut u: Ui, key: str, target: f32, s: Spring, velocity: f32) -> f32 {
+    let now = u.now_ms()
+    let p = u.prefs()
+    if now < 0.0 || p.reduced {
+        u.memo.insert("~a:${key}", Track.rest(target).encode())
+        return target
+    }
+    let t = u.track_of(key) ?? Track.rest(target)
+    if t.to != target {
+        let pose = t.at(now)
+        t.go_from(now, pose.x, pose.v + velocity, target, p.spring(s))
+    }
+    u.keep_track(key, t, now)
+    t.value(now)
+}
+
+/// Ui.spring that starts at `from` the first time the key is seen (something arriving).
+pub fn Ui.spring_from(mut u: Ui, key: str, from: f32, target: f32, s: Spring) -> f32 {
+    if !u.memo.contains("~a:${key}") && u.now_ms() >= 0.0 && !u.prefs().reduced {
+        u.memo.insert("~a:${key}", Track.rest(from).encode())
+    }
+    u.spring(key, target, s)
+}
+
+/// `target`, reached in `ms` milliseconds along `ease`, from where the value is now.
+pub fn Ui.tween(mut u: Ui, key: str, target: f32, ms: f32, ease: Ease) -> f32 {
+    let now = u.now_ms()
+    let p = u.prefs()
+    let d = p.ms(ms)
+    if now < 0.0 || d <= 0.0 {
+        u.memo.insert("~a:${key}", Track.rest(target).encode())
+        return target
+    }
+    let t = u.track_of(key) ?? Track.rest(target)
+    if t.to != target { t.tween(now, target, d, ease) }
+    u.keep_track(key, t, now)
+    t.value(now)
+}
+
+/// An opacity (0..1) that fades to `target` in `ms`; under reduced motion the fade stays, kept short.
+pub fn Ui.fade(mut u: Ui, key: str, target: f32, ms: f32) -> f32 {
+    let now = u.now_ms()
+    let d = u.prefs().fade_ms(ms)
+    if now < 0.0 || d <= 0.0 { return target }
+    let t = u.track_of(key) ?? Track.rest(target)
+    if t.to != target { t.tween(now, target, d, Ease.InOutSine) }
+    u.keep_track(key, t, now)
+    t.value(now)
+}
+
+/// The value of timeline `tl` (motion preferences applied), started when `run` changed (count presses, or
+/// use an id): a sequence of steps, waits, springs. Several Ui.play calls with the same `run` run side by side.
+pub fn Ui.play(mut u: Ui, key: str, tl: Timeline, run: u64) -> f32 {
+    let now = u.now_ms()
+    let tp = tl.with_prefs(u.prefs())
+    if now < 0.0 { return tp.at(1000000000.0) }
+    let mk = "~p:${key}"
+    let was = (u.memo.lookup(mk) ?? "").split(" ")
+    let t0 = if was.len() == 2 && was[0] == "${run}" { std.num.parse_f64(was[1]) ?? now } else { now }
+    u.memo.insert(mk, "${run} ${t0}")
+    let t = (now - t0).to_f32()
+    if t < tp.duration() { u.animate() }
+    tp.at(t)
+}
+
+/// How fast the value under `key` moves now (per second; 0 at rest).
+pub fn Ui.velocity(u: Ui, key: str) -> f32 {
+    let now = u.now_ms()
+    match u.track_of(key) { .Some(t) => if now < 0.0 { 0.0 } else { t.at(now).v }, .None => 0.0 }
+}
+
+/// Puts the value under `key` at `x` with no motion (a drag: the value follows the finger).
+pub fn Ui.snap(mut u: Ui, key: str, x: f32) { u.memo.insert("~a:${key}", Track.rest(x).encode()) }
+
+/// A colour between `a` and `b` ("#rrggbb" or "#rrggbbaa") at `t` (0..1).
+pub fn blend(a: str, b: str, t_in: f32) -> str {
+    let t = if t_in < 0.0 { 0.0 } else if t_in > 1.0 { 1.0 } else { t_in }
+    let ca = hex_rgba(a)
+    let cb = hex_rgba(b)
+    let out = "#"
+    for i in 0..4 {
+        let v = mix(ca[i], cb[i], t)
+        out.push(hex2(v))
+    }
+    out
+}
+
+/// "#rgb", "#rrggbb" or "#rrggbbaa" as four 0..255 numbers (black when it cannot be read).
+pub fn hex_rgba(s: str) -> Vec<f32> {
+    let h = s.trim().replace("#", "")
+    let full = if h.len() == 3 { "${h[0..1]}${h[0..1]}${h[1..2]}${h[1..2]}${h[2..3]}${h[2..3]}" } else { h.clone() }
+    let out = Vec.new<f32>()
+    for i in 0..4 {
+        if full.len() >= 2 * i + 2 { out.push(hexv(full.byte(2 * i)) * 16.0 + hexv(full.byte(2 * i + 1))) }
+        else { out.push(if i == 3 { 255.0 } else { 0.0 }) }
+    }
+    out
+}
+
+fn hexv(c: u8) -> f32 {
+    if c >= 48u8 && c <= 57u8 { return (c - 48u8).to_f32() }
+    if c >= 97u8 && c <= 102u8 { return (c - 87u8).to_f32() }
+    if c >= 65u8 && c <= 70u8 { return (c - 55u8).to_f32() }
+    0.0
+}
+
+const HEXD: str = "0123456789abcdef"
+
+fn hex2(v_in: f32) -> str {
+    let v = if v_in < 0.0 { 0u64 } else if v_in > 255.0 { 255u64 } else { (v_in + 0.5).to_u64() }
+    "${HEXD[v / 16..v / 16 + 1]}${HEXD[v % 16..v % 16 + 1]}"
+}
+
+/// `c` ("#rrggbb") with alpha `a` (0..1) as "#rrggbbaa".
+pub fn with_alpha(c: str, a: f32) -> str {
+    let v = hex_rgba(c)
+    "#${hex2(v[0])}${hex2(v[1])}${hex2(v[2])}${hex2(a * 255.0)}"
+}
+
+/// Where the value under `key` is heading (`none` when the key has no value yet): to keep a value where it was
+/// sent last, e.g. while the pointer is away.
+pub fn Ui.target(u: Ui, key: str, none: f32) -> f32 {
+    match u.track_of(key) { .Some(t) => t.to, .None => none }
+}

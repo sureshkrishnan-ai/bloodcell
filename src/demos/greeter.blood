@@ -1,0 +1,26 @@
+namespace cell.greeter
+
+/// Text + TextField + Button: type a name, the greeting follows as you type; Clear empties the field.
+enum Msg { NameChanged(str), Clear }
+
+struct State { name: str = "" }
+
+fn view(s: State, mut v: cell.View<Msg>) {
+    v.text("title", "What is your name?")
+    v.text_field("name", s.name, "Type your name", |move t| Msg.NameChanged(move t))
+    let greeting = if s.name == "" { "Hello, stranger." } else { "Hello, ${s.name}! (${s.name.len()} letters)" }
+    v.text("greeting", greeting)
+    if s.name != "" { v.button("clear", "Clear", .Clear) }
+}
+
+fn on(mut s: State, move msg: Msg) {
+    match msg {
+        .NameChanged(t) => s.name = move t
+        .Clear => s.name = ""
+    }
+}
+
+/// Runs this demo (the shell's GTK host must be provided: see demos.blood).
+pub fn run() -> u8 needs { cell.Gtk } {
+    cell.run_gtk("Bloodcell: greeter", 360, 220, State {}, view, on)
+}

@@ -1,0 +1,20 @@
+# Blood's package store and build output
+.blood/
+*.o
+/cell-demos
+/cell-demos-arm64
+/build/
+platforms/android/blood/libcell.so
+/bjs/cell_js
+/tools/site/cell_site
+/examples/*/counter
+# what Bloodwork and apps/build.sh write into packages (builds, generated web/Android packages)
+.bloodwork/
+# the built docs site (the published copy is docs-site/)
+/site/out/
+# TSX bundles built from the sample apps
+apps/*/app.js
+# Python and editor leftovers
+__pycache__/
+*.pyc
+.DS_Store

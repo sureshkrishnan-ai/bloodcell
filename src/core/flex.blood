@@ -1,0 +1,480 @@
+namespace cell
+
+// Bloodcell's layout: one flexbox pass in the core (as NSH's core lays out with Taffy), so every host shows the
+// same boxes. Input: the element tree with its React-Native-style styles, the window size, and the host's text
+// widths (Metrics). Output: Frames: each element's box in window points (frames, by id) and a scroll view's
+// content size (content). Hosts only draw / place what the frames say.
+//
+// The rules are React Native's (Yoga): a view is a column unless flexDirection says row; alignItems defaults to
+// stretch; flexShrink defaults to 0; position: absolute takes the element out of the flow and puts it at
+// left / top / right / bottom inside its parent's border box; display: none takes no space.
+
+/// A box in window points.
+pub struct Frame {
+    x: f32 = 0.0
+    y: f32 = 0.0
+    w: f32 = 0.0
+    h: f32 = 0.0
+}
+
+/// The result of Tree.layout: frames and scroll content sizes, by element id.
+pub struct Frames {
+    frames: Vec<Frame> = Vec.new<Frame>()
+    content: Vec<Frame> = Vec.new<Frame>()
+    /// natural sizes measured during this pass, by "id room_w room_h": nested layouts ask for the same ones often
+    sizes: Map<str, Size2> = Map.new<str, Size2>()
+}
+
+pub struct Size2 {
+    w: f32 = 0.0
+    h: f32 = 0.0
+}
+
+/// "No limit" for an available width or height.
+pub const UNBOUNDED: f32 = 1000000000.0
+
+/// Text widths: the advance of each printable ASCII character at 1 pt, regular and semibold, measured once by
+/// the host with its real font (GPU host: ui.Window.measure_text; Android: Paint). Other characters use `avg`.
+/// Lines are `line` x the font size tall.
+pub struct Metrics {
+    adv: Vec<f32> = Vec.new<f32>()
+    adv_bold: Vec<f32> = Vec.new<f32>()
+    avg: f32 = 0.56
+    line: f32 = 1.3
+}
+
+/// Blood ui's own font (what the GPU host draws with): advance of characters 32..126 at 1 pt, measured with
+/// ui.Window.measure_text (10 copies at 100 pt), regular and semibold. Used when a host gives no table.
+const UI_ADV: [f32; 95] = [0.247, 0.298, 0.32, 0.6291, 0.5641, 0.7859, 0.6441, 0.2, 0.352, 0.352, 0.4809, 0.623, 0.2259, 0.417, 0.208, 0.3891, 0.6409, 0.413, 0.5591, 0.5441, 0.6209, 0.575, 0.5659, 0.537, 0.6141, 0.5659, 0.253, 0.2591, 0.623, 0.623, 0.623, 0.5041, 0.9891, 0.677, 0.6109, 0.7209, 0.688, 0.592, 0.543, 0.76, 0.7509, 0.2709, 0.515, 0.61, 0.52, 0.8459, 0.7741, 0.7759, 0.5791, 0.78, 0.6259, 0.6141, 0.552, 0.708, 0.693, 0.96, 0.6141, 0.6041, 0.6409, 0.3241, 0.3891, 0.3241, 0.5509, 0.438, 0.2209, 0.51, 0.5859, 0.5409, 0.5859, 0.5459, 0.3691, 0.587, 0.558, 0.232, 0.2691, 0.485, 0.22, 0.8509, 0.558, 0.58, 0.5909, 0.578, 0.338, 0.4659, 0.378, 0.558, 0.52, 0.7841, 0.475, 0.5259, 0.492, 0.385, 0.258, 0.385, 0.567]
+const UI_ADV_BOLD: [f32; 95] = [0.2409, 0.307, 0.3759, 0.63, 0.558, 0.802, 0.6459, 0.227, 0.37, 0.37, 0.485, 0.6291, 0.245, 0.4109, 0.232, 0.415, 0.645, 0.4191, 0.5709, 0.5509, 0.628, 0.578, 0.5741, 0.548, 0.613, 0.5741, 0.282, 0.287, 0.6291, 0.6291, 0.6291, 0.5091, 0.9909, 0.6991, 0.612, 0.723, 0.695, 0.59, 0.55, 0.75, 0.75, 0.282, 0.537, 0.6441, 0.53, 0.853, 0.7741, 0.783, 0.5941, 0.785, 0.637, 0.61, 0.572, 0.705, 0.7109, 0.975, 0.6541, 0.63, 0.635, 0.3359, 0.415, 0.3359, 0.5691, 0.4359, 0.247, 0.5241, 0.592, 0.5441, 0.5909, 0.5509, 0.3841, 0.5959, 0.565, 0.25, 0.282, 0.517, 0.2359, 0.8641, 0.5641, 0.5809, 0.597, 0.5859, 0.363, 0.4651, 0.393, 0.5641, 0.542, 0.815, 0.512, 0.5559, 0.483, 0.3909, 0.257, 0.3909, 0.628]
+
+fn Metrics.char_w(m: Metrics, b: u8, bold: bool) -> f32 {
+    if b >= 32u8 && b < 127u8 {
+        let i = (b - 32u8).to_u64()
+        if bold && m.adv_bold.len() == 95 { return m.adv_bold[i] }
+        if !bold && m.adv.len() == 95 { return m.adv[i] }
+        return if bold { UI_ADV_BOLD[i] } else { UI_ADV[i] }
+    }
+    m.avg
+}
+
+/// Measured widths (em) of symbols apps use, by code point, in Blood ui's font; other non-ASCII characters:
+/// 2-byte UTF-8 (accented Latin, Greek, Cyrillic) 0.6, longer (symbols, CJK, emoji) 1.0.
+const SYMBOLS: [u32; 13] = [0x232B, 0xD7, 0xF7, 0x2212, 0xB1, 0x2026, 0x25BE, 0x2713, 0x2022, 0x2192, 0xB0, 0xE9, 0x4E2D]
+const SYMBOL_W: [f32; 13] = [1.41, 0.623, 0.623, 0.623, 0.623, 0.613, 0.5, 0.84, 0.489, 0.743, 0.369, 0.547, 0.708]
+
+fn symbol_w(cp: u32, bytes: u64) -> f32 {
+    for i in 0..13 { if SYMBOLS[i] == cp { return SYMBOL_W[i] } }
+    if bytes == 2 { 0.6 } else { 1.0 }
+}
+
+/// The width of `text` in one line at `size` points.
+pub fn Metrics.width(m: Metrics, text: str, size: f32, bold: bool) -> f32 {
+    let w: f32 = 0.0
+    let i: u64 = 0
+    let n = text.len()
+    while i < n {
+        let b = text.byte(i)
+        if b < 128u8 { w = w + m.char_w(b, bold); i = i + 1; continue }
+        // a UTF-8 character: its length from the lead byte, its code point from the bytes
+        let len: u64 = if b >= 240u8 { 4 } else if b >= 224u8 { 3 } else if b >= 192u8 { 2 } else { 1 }
+        let cp: u32 = if len == 2 { (b & 31u8).to_u32() } else if len == 3 { (b & 15u8).to_u32() } else { (b & 7u8).to_u32() }
+        let j: u64 = 1
+        while j < len && i + j < n { cp = cp * 64 + (text.byte(i + j) & 63u8).to_u32(); j = j + 1 }
+        w = w + symbol_w(cp, len)
+        i = i + len
+    }
+    w * size
+}
+
+/// The size of `text` wrapped at `max_w` (words kept whole; "\n" breaks a line).
+pub fn Metrics.wrap(m: Metrics, text: str, size: f32, bold: bool, max_w: f32) -> Size2 {
+    let widest: f32 = 0.0
+    let lines: u64 = 0
+    let space = m.char_w(32u8, bold) * size
+    for para in text.split("\n") {
+        let line_w: f32 = 0.0
+        let words: u64 = 0
+        lines = lines + 1
+        for word in para.split(" ") {
+            let ww = m.width(word, size, bold)
+            let with = if words == 0 { ww } else { line_w + space + ww }
+            if words > 0 && with > max_w {
+                if line_w > widest { widest = line_w }
+                lines = lines + 1
+                line_w = ww
+            } else {
+                line_w = with
+            }
+            words = words + 1
+        }
+        if line_w > widest { widest = line_w }
+    }
+    Size2 { w: widest, h: lines.to_f32() * m.line * size }
+}
+
+/// The size of monospace `text` (code, a terminal): every character 0.6 em wide, long lines broken anywhere.
+pub fn Metrics.wrap_mono(m: Metrics, text: str, size: f32, max_w: f32) -> Size2 {
+    let cw = 0.6 * size
+    let per = if max_w >= UNBOUNDED { 1000000u64 } else { let n = (max_w / cw).to_u64(); if n < 1 { 1u64 } else { n } }
+    let widest: u64 = 0
+    let lines: u64 = 0
+    for para in text.split("\n") {
+        let n = para.char_count()
+        let rows = if n == 0 { 1u64 } else { (n + per - 1) / per }
+        lines = lines + rows
+        let w = if n > per { per } else { n }
+        if w > widest { widest = w }
+    }
+    Size2 { w: widest.to_f32() * cw, h: lines.to_f32() * m.line * size }
+}
+
+// ------------------------------------------------------------------------------------------------ helpers
+
+fn bold_face(face: u8) -> bool { face == FACE_MEDIUM || face == FACE_SEMIBOLD || face == FACE_BOLD }
+
+/// The text an element shows: its #text children (and nested text spans), joined.
+pub fn Tree.text_of(t: Tree, id: u64) -> str {
+    if t.elems[id].tag == "#text" { return t.elems[id].text.clone() }
+    let s = ""
+    for k in t.elems[id].kids { if t.elems[k].alive { s.push(t.text_of(k)) } }
+    s
+}
+
+fn Tree.in_flow(t: Tree, id: u64) -> Vec<u64> {
+    let out = Vec.new<u64>()
+    for k in t.elems[id].kids {
+        let e = t.elems[k]
+        if e.alive && e.tag != "#text" && e.tag != "#slot" && !e.look.hidden && !e.look.absolute { out.push(k) }
+    }
+    out
+}
+
+fn resolve(l: Len, room: f32) -> f32 {
+    match l {
+        .Pt(n) => n
+        .Full => if room >= UNBOUNDED { -1.0 } else { room }
+        .Pct(p) => if room >= UNBOUNDED { -1.0 } else { room * p }
+        .Auto => -1.0
+    }
+}
+
+fn clamp(v: f32, lo: f32, hi: f32) -> f32 {
+    let a = if hi > 0.0 && v > hi { hi } else { v }
+    if a < lo { lo } else { a }
+}
+
+/// Elements that draw their own inside (their children, if any, are not laid out).
+fn is_leaf(tag: str) -> bool {
+    tag == "text" || tag == "input" || tag == "textarea" || tag == "code" || tag == "image" || tag == "plot" || is_widget(tag)
+}
+
+/// The native widgets: hosts draw them (GPU) or map them to the platform's own (Android Switch, CheckBox, ...).
+pub fn is_widget(tag: str) -> bool {
+    tag == "checkbox" || tag == "radio" || tag == "switch" || tag == "slider" || tag == "progress" || tag == "spinner"
+}
+
+// ------------------------------------------------------------------------------------------------ measuring
+
+/// An element's natural size (border box, margins not included) when it may use up to `room_w` x `room_h`.
+pub fn Tree.natural(t: Tree, id: u64, room_w: f32, room_h: f32, m: Metrics) -> Size2 {
+    let scratch = Frames {}
+    t.nat(mut scratch, id, room_w, room_h, m)
+}
+
+/// natural, remembered for the rest of the layout pass.
+fn Tree.nat(t: Tree, mut lay: Frames, id: u64, room_w: f32, room_h: f32, m: Metrics) -> Size2 {
+    let key = "${id} ${room_w} ${room_h}"
+    if lay.sizes.lookup(key) is .Some(s) { return s }
+    let s = t.measure(mut lay, id, room_w, room_h, m)
+    lay.sizes.insert(key, s.clone())
+    s
+}
+
+fn Tree.measure(t: Tree, mut lay: Frames, id: u64, room_w: f32, room_h: f32, m: Metrics) -> Size2 {
+    let e = t.elems[id]
+    let l = e.look
+    let fixed_w = resolve(l.w, room_w)
+    let fixed_h = resolve(l.h, room_h)
+    let pw = l.pad.left + l.pad.right + 2.0 * l.border_w
+    let ph = l.pad.top + l.pad.bottom + 2.0 * l.border_w
+    let content = if e.tag == "text" {
+        let limit = if fixed_w >= 0.0 { fixed_w - pw } else { room_w - pw }
+        let s0 = if l.face == FACE_MONO { m.wrap_mono(t.text_of(id), l.font, if limit > 0.0 { limit } else { UNBOUNDED }) }
+                 else { m.wrap(t.text_of(id), l.font, bold_face(l.face), if limit > 0.0 { limit } else { UNBOUNDED }) }
+        // 1 pt of slack: the table has no kerning, and a host wraps text that is a fraction too wide
+        Size2 { w: s0.w + 1.0, h: s0.h }
+    } else if e.tag == "input" {
+        Size2 { w: 160.0, h: l.font * m.line }
+    } else if e.tag == "textarea" {
+        let lines = t.elems[id].props.lookup("value") ?? ""
+        let n = lines.split("\n").len().to_f32()
+        Size2 { w: 200.0, h: (if n < 3.0 { 3.0 } else { n }) * l.font * 1.6 }
+    } else if e.tag == "code" {
+        let lines = t.elems[id].props.lookup("value") ?? ""
+        let n = lines.split("\n").len().to_f32()
+        Size2 { w: 320.0, h: (if n < 4.0 { 4.0 } else { n }) * l.font * 1.6 }
+    } else if e.tag == "image" {
+        if is_picture(t.elems[id].props.lookup("src") ?? "") { Size2 { w: 64.0, h: 64.0 } } else { Size2 { w: 16.0, h: 16.0 } }
+    } else if e.tag == "spinner" {
+        Size2 { w: 24.0, h: 24.0 }
+    } else if e.tag == "plot" {
+        Size2 { w: 200.0, h: 120.0 }
+    } else if e.tag == "checkbox" || e.tag == "radio" {
+        Size2 { w: 20.0, h: 20.0 }
+    } else if e.tag == "switch" {
+        Size2 { w: 40.0, h: 24.0 }
+    } else if e.tag == "slider" {
+        Size2 { w: 160.0, h: 28.0 }
+    } else if e.tag == "progress" {
+        Size2 { w: 160.0, h: 6.0 }
+    } else {
+        t.flow_size(mut lay, id, if fixed_w >= 0.0 { fixed_w - pw } else { room_w - pw }, m)
+    }
+    let w = if fixed_w >= 0.0 { fixed_w } else { content.w + pw }
+    let h = if fixed_h >= 0.0 { fixed_h } else if e.tag == "input" && content.h + ph < 34.0 { 34.0 } else { content.h + ph }
+    Size2 { w: clamp(w, l.min_w, l.max_w), h: clamp(h, l.min_h, l.max_h) }
+}
+
+/// The size a container's flow children need (content box), with `room_w` across.
+fn Tree.flow_size(t: Tree, mut lay: Frames, id: u64, room_w: f32, m: Metrics) -> Size2 {
+    let l = t.elems[id].look
+    let scroll = t.elems[id].tag == "scroll"
+    let row = if scroll { l.content_row } else { l.row }
+    let wraps = if scroll { l.content_wrap } else { l.wrap }
+    let gap = if t.elems[id].tag == "scroll" && l.content_gap > 0.0 { l.content_gap } else { l.gap }
+    let kids = t.in_flow(id)
+    if row && !wraps && room_w < UNBOUNDED && kids.len() > 0 { return t.row_size(mut lay, kids, room_w, gap, m) }
+    let main: f32 = 0.0
+    let cross: f32 = 0.0
+    let line_main: f32 = 0.0
+    let line_cross: f32 = 0.0
+    let n: u64 = 0
+    for k in kids {
+        let kl = t.elems[k].look
+        let s = t.nat(mut lay, k, if row { UNBOUNDED } else { room_w }, UNBOUNDED, m)
+        let km = (if row { s.w + kl.margin.left + kl.margin.right } else { s.h + kl.margin.top + kl.margin.bottom })
+        let kc = (if row { s.h + kl.margin.top + kl.margin.bottom } else { s.w + kl.margin.left + kl.margin.right })
+        if row && wraps && n > 0 && line_main + gap + km > room_w {
+            if line_main > main { main = line_main }
+            cross = cross + line_cross + gap
+            line_main = km
+            line_cross = kc
+        } else {
+            line_main = if n == 0 { km } else { line_main + gap + km }
+            if kc > line_cross { line_cross = kc }
+        }
+        n = n + 1
+    }
+    if line_main > main { main = line_main }
+    cross = cross + line_cross
+    if row { Size2 { w: main, h: cross } } else { Size2 { w: cross, h: main } }
+}
+
+/// A one-line row's size with `room_w` across: the children that grow share what the others leave, and each is
+/// as tall as it is at the width it gets (text in a growing column wraps there, not on one long line).
+fn Tree.row_size(t: Tree, mut lay: Frames, kids: Vec<u64>, room_w: f32, gap: f32, m: Metrics) -> Size2 {
+    let fixed: f32 = 0.0
+    let grow: f32 = 0.0
+    for k in kids {
+        let kl = t.elems[k].look
+        let mx = kl.margin.left + kl.margin.right
+        if kl.flex > 0.0 { grow = grow + kl.flex; fixed = fixed + mx; continue }
+        let s = t.nat(mut lay, k, UNBOUNDED, UNBOUNDED, m)
+        fixed = fixed + s.w + mx
+    }
+    fixed = fixed + gap * (kids.len() - 1).to_f32()
+    let free = if room_w > fixed { room_w - fixed } else { 0.0 }
+    let cross: f32 = 0.0
+    let want = fixed                 // the width it would like: the growing children at their own widths
+    for k in kids {
+        let kl = t.elems[k].look
+        let w = if kl.flex > 0.0 && grow > 0.0 { free * kl.flex / grow } else { UNBOUNDED }
+        let s = t.nat(mut lay, k, w, UNBOUNDED, m)
+        if kl.flex > 0.0 { want = want + t.nat(mut lay, k, UNBOUNDED, UNBOUNDED, m).w }
+        let kc = s.h + kl.margin.top + kl.margin.bottom
+        if kc > cross { cross = kc }
+    }
+    Size2 { w: if want < room_w { want } else { room_w }, h: cross }
+}
+
+// ------------------------------------------------------------------------------------------------ placing
+
+/// Lays out the whole tree in a window of `w` x `h` points.
+pub fn Tree.layout(t: Tree, w: f32, h: f32, m: Metrics) -> Frames {
+    let lay = Frames {}
+    for _ in 0..t.elems.len() { lay.frames.push(Frame {}); lay.content.push(Frame {}) }
+    if t.root == 0 || t.root >= t.elems.len() { return lay }
+    t.arrange(mut lay, t.root, Frame { x: 0.0, y: 0.0, w, h }, m)
+    lay
+}
+
+fn Tree.arrange(t: Tree, mut lay: Frames, id: u64, f: Frame, m: Metrics) {
+    lay.frames[id] = f.clone()
+    let e = t.elems[id]
+    if is_leaf(e.tag) { return }
+    let l = e.look
+    let inner = Frame {
+        x: f.x + l.pad.left + l.border_w, y: f.y + l.pad.top + l.border_w
+        w: f.w - l.pad.left - l.pad.right - 2.0 * l.border_w, h: f.h - l.pad.top - l.pad.bottom - 2.0 * l.border_w
+    }
+    if e.tag == "scroll" {
+        // the content: laid out with no limit along the scroll axis (vertical, or horizontal with the prop
+        // horizontal); contentStyle gives its direction, wrapping, padding and gap; frames in content space
+        let horiz = get(e.props, "horizontal") == "true"
+        let row = l.content_row
+        let cp = l.content_pad
+        let room_w = if horiz { UNBOUNDED } else { inner.w - cp.left - cp.right }
+        let need = t.flow_size(mut lay, id, room_w, m)
+        let cw = if horiz { need.w + cp.left + cp.right } else { inner.w }
+        let ch = if horiz { inner.h } else { need.h + cp.top + cp.bottom }
+        lay.content[id] = Frame { x: inner.x, y: inner.y, w: if cw > inner.w { cw } else { inner.w }, h: if ch > inner.h { ch } else { inner.h } }
+        let box = Frame { x: inner.x + cp.left, y: inner.y + cp.top, w: (if horiz { need.w } else { room_w }), h: (if horiz { inner.h - cp.top - cp.bottom } else { need.h }) }
+        t.flow(mut lay, id, box, row, if l.content_gap > 0.0 { l.content_gap } else { l.gap }, l.content_wrap, l.content_align, l.content_stretch, Justify.Start, m)
+    } else {
+        t.flow(mut lay, id, inner, l.row, l.gap, l.wrap, l.align, l.stretch, l.justify, m)
+    }
+    // absolutely placed children: inside this element's border box
+    let pad_box = Frame { x: f.x + l.border_w, y: f.y + l.border_w, w: f.w - 2.0 * l.border_w, h: f.h - 2.0 * l.border_w }
+    for k in t.elems[id].kids {
+        let ke = t.elems[k]
+        if !ke.alive || ke.tag == "#text" || ke.look.hidden || !ke.look.absolute { continue }
+        let kl = ke.look
+        let nat = t.nat(mut lay, k, pad_box.w, pad_box.h, m)
+        let kw = if resolve(kl.w, pad_box.w) >= 0.0 { resolve(kl.w, pad_box.w) }
+                 else if kl.left >= 0.0 && kl.right >= 0.0 { pad_box.w - kl.left - kl.right } else { nat.w }
+        let kh = if resolve(kl.h, pad_box.h) >= 0.0 { resolve(kl.h, pad_box.h) }
+                 else if kl.top >= 0.0 && kl.bottom >= 0.0 { pad_box.h - kl.top - kl.bottom } else { nat.h }
+        let kx = if kl.left >= 0.0 { pad_box.x + kl.left } else if kl.right >= 0.0 { pad_box.x + pad_box.w - kl.right - kw } else { inner.x }
+        let ky = if kl.top >= 0.0 { pad_box.y + kl.top } else if kl.bottom >= 0.0 { pad_box.y + pad_box.h - kl.bottom - kh } else { inner.y }
+        t.arrange(mut lay, k, Frame { x: kx + kl.margin.left, y: ky + kl.margin.top, w: kw, h: kh }, m)
+    }
+}
+
+/// One flex container's flow children inside `box` (content box), on one line or wrapped.
+fn Tree.flow(t: Tree, mut lay: Frames, id: u64, box: Frame, row: bool, gap: f32, wrap: bool, align: Align, stretch: bool,
+             justify: Justify, m: Metrics) {
+    let kids = t.in_flow(id)
+    if kids.len() == 0 { return }
+    let main_room = if row { box.w } else { box.h }
+    let cross_room = if row { box.h } else { box.w }
+    // base sizes along the main axis
+    let bases = Vec.new<f32>()
+    for k in kids {
+        let kl = t.elems[k].look
+        let fixed = resolve(if row { kl.w } else { kl.h }, main_room)
+        let b = if kl.basis >= 0.0 { kl.basis } else if fixed >= 0.0 { fixed } else {
+            let s = t.nat(mut lay, k, if row { box.w } else { cross_room }, if row { cross_room } else { UNBOUNDED }, m)
+            if row { s.w } else { s.h }
+        }
+        bases.push(clamp(b, if row { kl.min_w } else { kl.min_h }, if row { kl.max_w } else { kl.max_h }))
+    }
+    // lines
+    let lines = Vec.new<Vec<u64>>()
+    let cur = Vec.new<u64>()
+    let used: f32 = 0.0
+    for i in 0..kids.len() {
+        let kl = t.elems[kids[i]].look
+        let outer = bases[i] + (if row { kl.margin.left + kl.margin.right } else { kl.margin.top + kl.margin.bottom })
+        if wrap && cur.len() > 0 && used + gap + outer > main_room {
+            lines.push(move cur)
+            cur = Vec.new<u64>()
+            used = 0.0
+        }
+        used = if cur.len() == 0 { outer } else { used + gap + outer }
+        cur.push(i)
+    }
+    lines.push(move cur)
+    let line_y: f32 = 0.0
+    for line in lines {
+        // grow / shrink
+        let sizes = Vec.new<f32>()
+        let total: f32 = 0.0
+        let grow: f32 = 0.0
+        let shrink: f32 = 0.0
+        for i in line {
+            let kl = t.elems[kids[i]].look
+            sizes.push(bases[i])
+            total = total + bases[i] + (if row { kl.margin.left + kl.margin.right } else { kl.margin.top + kl.margin.bottom })
+            grow = grow + kl.flex
+            shrink = shrink + kl.shrink * bases[i]
+        }
+        total = total + gap * (line.len() - 1).to_f32()
+        let free = main_room - total
+        if main_room < UNBOUNDED && free > 0.0 && grow > 0.0 {
+            for j in 0..line.len() { sizes[j] = sizes[j] + free * t.elems[kids[line[j]]].look.flex / grow }
+        } else if main_room < UNBOUNDED && free < 0.0 && shrink > 0.0 {
+            for j in 0..line.len() {
+                let kl = t.elems[kids[line[j]]].look
+                let cut = (0.0 - free) * kl.shrink * bases[line[j]] / shrink
+                sizes[j] = clamp(sizes[j] - cut, if row { kl.min_w } else { kl.min_h }, 0.0)
+            }
+        }
+        let after: f32 = 0.0
+        for j in 0..line.len() {
+            let kl = t.elems[kids[line[j]]].look
+            after = after + sizes[j] + (if row { kl.margin.left + kl.margin.right } else { kl.margin.top + kl.margin.bottom })
+        }
+        after = after + gap * (line.len() - 1).to_f32()
+        let left = if main_room < UNBOUNDED && main_room > after { main_room - after } else { 0.0 }
+        let n = line.len().to_f32()
+        let start = match justify {
+            .Center => left / 2.0
+            .End => left
+            .SpaceAround => left / n / 2.0
+            .SpaceEvenly => left / (n + 1.0)
+            _ => 0.0
+        }
+        let between = match justify {
+            .SpaceBetween => if n > 1.0 { left / (n - 1.0) } else { 0.0 }
+            .SpaceAround => left / n
+            .SpaceEvenly => left / (n + 1.0)
+            _ => 0.0
+        }
+        // cross sizes (a single line has the whole cross room)
+        let crosses = Vec.new<f32>()
+        let line_cross: f32 = 0.0
+        for j in 0..line.len() {
+            let k = kids[line[j]]
+            let kl = t.elems[k].look
+            let fixed = resolve(if row { kl.h } else { kl.w }, cross_room)
+            let own_align = if kl.self_align != "" { kl.self_align } else { kl.align_items }
+            let _ = own_align
+            let sa = kl.self_align
+            let stretches = fixed < 0.0 && (if sa != "" { sa == "stretch" } else { stretch })
+            let c = if fixed >= 0.0 { fixed } else {
+                let s = t.nat(mut lay, k, if row { sizes[j] } else { cross_room }, if row { UNBOUNDED } else { sizes[j] }, m)
+                if row { s.h } else { s.w }
+            }
+            let margins = if row { kl.margin.top + kl.margin.bottom } else { kl.margin.left + kl.margin.right }
+            crosses.push(if stretches { -1.0 } else { c })
+            if c + margins > line_cross { line_cross = c + margins }
+        }
+        let room = if lines.len() == 1 && cross_room < UNBOUNDED { cross_room } else { line_cross }
+        // place
+        let pos = start
+        for j in 0..line.len() {
+            let k = kids[line[j]]
+            let kl = t.elems[k].look
+            let m_lead = if row { kl.margin.left } else { kl.margin.top }
+            let m_trail = if row { kl.margin.right } else { kl.margin.bottom }
+            let c_lead = if row { kl.margin.top } else { kl.margin.left }
+            let c_trail = if row { kl.margin.bottom } else { kl.margin.right }
+            let c = if crosses[j] < 0.0 { room - c_lead - c_trail } else { crosses[j] }
+            let sa = kl.self_align
+            let a = if sa == "center" { Align.Center } else if sa == "flex-end" || sa == "end" { Align.End }
+                    else if sa == "flex-start" || sa == "start" { Align.Start } else { align }
+            let cpos = match a {
+                .Center => (room - c - c_lead - c_trail) / 2.0 + c_lead
+                .End => room - c - c_trail
+                _ => c_lead
+            }
+            let main_at = pos + m_lead
+            let fr = if row { Frame { x: box.x + main_at, y: box.y + line_y + cpos, w: sizes[j], h: c } }
+                     else { Frame { x: box.x + line_y + cpos, y: box.y + main_at, w: c, h: sizes[j] } }
+            t.arrange(mut lay, k, fr, m)
+            pos = main_at + sizes[j] + m_trail + gap + between
+        }
+        line_y = line_y + room + gap
+    }
+}

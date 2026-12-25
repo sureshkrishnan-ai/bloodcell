@@ -1,0 +1,221 @@
+namespace weather
+
+// Weather's forecasts: SIMULATED. A place's climate (from its latitude and a few numbers) and smooth noise per
+// day and hour give temperatures, skies, rain, wind and humidity that look like a real forecast and stay the
+// same for the same place and day. Bloodcell apps do not fetch from the network yet (a request would block the
+// screen); when they do, this file is what a real forecast replaces.
+
+@derive(std.Json)
+pub struct Place {
+    name: str = ""
+    country: str = ""
+    lat: f64 = 0.0
+    /// the year's mean temperature (°C), half the summer-winter swing, and how wet (0..1)
+    mean: f64 = 12.0
+    swing: f64 = 9.0
+    wet: f64 = 0.5
+}
+
+@derive(std.Json)
+pub struct Hour {
+    /// hour of the day 0..23
+    h: i64 = 0
+    temp: f64 = 0.0
+    /// 0 clear, 1 partly cloudy, 2 cloudy, 3 rain, 4 thunderstorms, 5 snow, 6 fog
+    sky: i64 = 0
+    rain: i64 = 0
+    wind: f64 = 0.0
+    humid: i64 = 0
+}
+
+@derive(std.Json)
+pub struct Day {
+    day: i64 = 0
+    lo: f64 = 0.0
+    hi: f64 = 0.0
+    sky: i64 = 0
+    rain: i64 = 0
+}
+
+/// Places you can add (made-up climates for real cities, near enough for a demo).
+const CITIES: str = "Reykjavík\tIceland\t64.1\t5.0\t6.0\t0.7\nOslo\tNorway\t59.9\t6.5\t10.0\t0.55\nEdinburgh\tUnited Kingdom\t55.9\t9.5\t6.0\t0.7\nLondon\tUnited Kingdom\t51.5\t11.5\t7.0\t0.55\nAmsterdam\tNetherlands\t52.4\t10.5\t7.0\t0.6\nParis\tFrance\t48.9\t12.5\t8.0\t0.5\nBerlin\tGermany\t52.5\t10.0\t9.5\t0.45\nMadrid\tSpain\t40.4\t15.0\t10.0\t0.25\nRome\tItaly\t41.9\t16.0\t8.5\t0.35\nAthens\tGreece\t38.0\t18.5\t8.5\t0.25\nIstanbul\tTürkiye\t41.0\t15.0\t9.0\t0.45\nCairo\tEgypt\t30.0\t22.5\t7.0\t0.02\nNairobi\tKenya\t-1.3\t19.0\t1.5\t0.5\nCape Town\tSouth Africa\t-33.9\t17.0\t4.5\t0.35\nDubai\tUnited Arab Emirates\t25.2\t28.0\t7.5\t0.03\nMumbai\tIndia\t19.1\t27.5\t2.5\t0.6\nChennai\tIndia\t13.1\t29.0\t3.0\t0.5\nDelhi\tIndia\t28.6\t25.0\t9.0\t0.3\nSingapore\tSingapore\t1.3\t27.5\t0.8\t0.8\nBangkok\tThailand\t13.8\t28.5\t2.0\t0.55\nTokyo\tJapan\t35.7\t16.0\t10.0\t0.55\nSeoul\tSouth Korea\t37.6\t12.5\t14.0\t0.45\nBeijing\tChina\t39.9\t12.5\t15.0\t0.3\nSydney\tAustralia\t-33.9\t18.0\t5.0\t0.45\nAuckland\tNew Zealand\t-36.8\t15.5\t4.5\t0.6\nHonolulu\tUnited States\t21.3\t25.5\t2.0\t0.4\nVancouver\tCanada\t49.3\t10.5\t7.5\t0.7\nSan Francisco\tUnited States\t37.8\t14.5\t3.5\t0.35\nLos Angeles\tUnited States\t34.1\t18.5\t4.0\t0.15\nDenver\tUnited States\t39.7\t10.5\t11.0\t0.3\nChicago\tUnited States\t41.9\t10.0\t14.0\t0.5\nToronto\tCanada\t43.7\t9.0\t14.0\t0.5\nBoston\tUnited States\t42.4\t11.0\t12.5\t0.55\nNew York\tUnited States\t40.7\t13.0\t12.0\t0.5\nMiami\tUnited States\t25.8\t25.5\t4.0\t0.6\nMexico City\tMexico\t19.4\t16.5\t3.0\t0.4\nBogotá\tColombia\t4.7\t14.0\t0.6\t0.7\nLima\tPeru\t-12.0\t19.5\t3.5\t0.05\nSão Paulo\tBrazil\t-23.6\t20.0\t3.5\t0.6\nBuenos Aires\tArgentina\t-34.6\t17.5\t6.0\t0.45"
+
+pub fn cities() -> Vec<Place> {
+    let out = Vec.new<Place>()
+    for l in CITIES.split("\n") {
+        let f = l.split("\t")
+        if f.len() < 6 { continue }
+        out.push(Place { name: f[0].clone(), country: f[1].clone(), lat: numf(f[2], 0.0), mean: numf(f[3], 12.0), swing: numf(f[4], 8.0), wet: numf(f[5], 0.5) })
+    }
+    out
+}
+
+pub fn city(name: str) -> Place {
+    for p in cities() { if p.name == name { return p.clone() } }
+    Place { name: name.clone() }
+}
+
+fn hash(s: str, n: i64) -> u64 {
+    let h = 1469598103934665603u64 ^ std.u64.wrapping_mul(n.to_u64(), 0x9e3779b97f4a7c15u64)
+    for i in 0..s.len() { h = std.u64.wrapping_mul(h ^ s.byte(i).to_u64(), 1099511628211u64) }
+    rnd_next(rnd_next(h))
+}
+
+/// Noise in 0..1 that changes smoothly from one step to the next (`k` steps, `per` steps a knot).
+fn smooth(s: str, salt: i64, k: i64, per: i64) -> f64 {
+    let a = if k >= 0 { k / per } else { (k - per + 1) / per }
+    let t = (k - a * per).to_f64() / per.to_f64()
+    let v0 = rnd_unit(hash(s, a * 31 + salt))
+    let v1 = rnd_unit(hash(s, (a + 1) * 31 + salt))
+    let e = t * t * (3.0 - 2.0 * t)
+    v0 + (v1 - v0) * e
+}
+
+fn day_of_year(day: i64) -> i64 {
+    let (y, _m, _d) = civil_from_days(day)
+    day - days_from_civil(y, 1, 1)
+}
+
+/// The weather at hour `h` of `day` at `p`.
+pub fn hour_at(p: Place, day: i64, h: i64) -> Hour {
+    let doy = day_of_year(day).to_f64()
+    // the warmest day: late July in the north, late January in the south
+    let peak = if p.lat >= 0.0 { 200.0 } else { 20.0 }
+    let season = (2.0 * 3.141592653589793 * (doy - peak) / 365.25)
+    let base = p.mean + p.swing * cos(season)
+    let k = day * 24 + h
+    let front = smooth(p.name, 1, k, 30)          // fronts come and go over a day or two
+    let cloud = clamp(front * 0.8 + smooth(p.name, 2, k, 5) * 0.35 + p.wet * 0.25 - 0.2, 0.0, 1.0)
+    let daily = -cos(2.0 * 3.141592653589793 * (h.to_f64() - 3.0) / 24.0)   // coldest about 3:00, warmest 15:00
+    let temp = base + (front - 0.5) * 7.0 + daily * (4.5 - cloud * 2.5)
+    let wet_now = cloud * (0.5 + p.wet)
+    let rain = clamp((wet_now - 0.45) * 160.0, 0.0, 100.0).to_i64()
+    let sky = if rain >= 55 && temp <= 1.0 { 5 } else if rain >= 75 && temp > 18.0 { 4 } else if rain >= 55 { 3 }
+        else if cloud > 0.72 { 2 } else if cloud > 0.4 { 1 } else if cloud < 0.12 && p.wet > 0.55 && (h < 8 || h > 21) { 6 } else { 0 }
+    let wind = 4.0 + smooth(p.name, 3, k, 9) * 26.0 + (if sky >= 3 { 8.0 } else { 0.0 })
+    let humid = clamp(35.0 + cloud * 45.0 + p.wet * 20.0 - daily * 8.0, 10.0, 100.0).to_i64()
+    Hour { h, temp, sky, rain, wind, humid }
+}
+
+/// A day's low, high, its sky (the worst of the daytime) and the chance of rain.
+pub fn day_at(p: Place, day: i64) -> Day {
+    let lo = 1000.0
+    let hi = -1000.0
+    let rain: i64 = 0
+    let sky: i64 = 0
+    for h in 0i64..24 {
+        let x = hour_at(p, day, h)
+        if x.temp < lo { lo = x.temp }
+        if x.temp > hi { hi = x.temp }
+        if x.rain > rain { rain = x.rain }
+        if h >= 8 && h <= 20 && rank(x.sky) > rank(sky) { sky = x.sky }
+    }
+    Day { day, lo, hi, sky, rain }
+}
+
+fn rank(s: i64) -> i64 { if s == 6 { 1 } else if s == 0 { 0 } else { s + 1 } }
+
+pub fn sky_name(s: i64) -> str {
+    if s == 0 { "Clear" } else if s == 1 { "Partly cloudy" } else if s == 2 { "Cloudy" } else if s == 3 { "Rain" }
+    else if s == 4 { "Thunderstorms" } else if s == 5 { "Snow" } else { "Fog" }
+}
+
+pub fn sky_icon(s: i64, night: bool) -> str {
+    if s == 0 { if night { "cell:moon" } else { "cell:sun" } } else if s == 1 { "cell:cloud" } else if s == 2 { "cell:cloud" }
+    else if s == 3 { "cell:rain" } else if s == 4 { "cell:storm" } else if s == 5 { "cell:snow" } else { "cell:wind" }
+}
+
+/// The sky's icon colour on the dark or the light theme (the light one's deeper, so it shows on white).
+pub fn sky_colour(s: i64, night: bool, dark: bool) -> str {
+    if dark {
+        if s == 0 { if night { "#c7c7ff" } else { "#ffd60a" } } else if s <= 2 { "#c8ccd4" } else if s == 3 { "#64d2ff" }
+        else if s == 4 { "#bf5af2" } else if s == 5 { "#ffffff" } else { "#a0a4ac" }
+    } else {
+        if s == 0 { if night { "#5e5ce6" } else { "#e08e00" } } else if s <= 2 { "#8e8e93" } else if s == 3 { "#0071e3" }
+        else if s == 4 { "#8944ab" } else if s == 5 { "#3a9fd6" } else { "#8e8e93" }
+    }
+}
+
+/// Sunrise and sunset (minutes of the day, about) from the latitude and the day of the year.
+pub fn sun_times(p: Place, day: i64) -> (i64, i64) {
+    let doy = day_of_year(day).to_f64()
+    let decl = 23.44 * sin(2.0 * 3.141592653589793 * (284.0 + doy) / 365.0)
+    let r = 3.141592653589793 / 180.0
+    let x = -tan(p.lat * r) * tan(decl * r)
+    let ha = if x <= -1.0 { 180.0 } else if x >= 1.0 { 0.0 } else { acos(x) / r }
+    let half = (ha / 15.0 * 60.0).to_i64()
+    (720 - half, 720 + half)
+}
+
+pub fn temp_text(c: f64, fahrenheit: bool) -> str {
+    let v = if fahrenheit { c * 9.0 / 5.0 + 32.0 } else { c }
+    let r = if v < 0.0 { (v - 0.5).to_i64() } else { (v + 0.5).to_i64() }
+    "${r}°"
+}
+
+/// What the temperature feels like: colder in wind, warmer in damp heat.
+pub fn feels_like(x: Hour) -> f64 {
+    if x.temp <= 10.0 && x.wind > 5.0 { return x.temp - (x.wind - 5.0) * 0.18 }
+    if x.temp >= 26.0 && x.humid > 50 { return x.temp + (x.humid - 50).to_f64() * 0.08 }
+    x.temp
+}
+
+// small math (std.math has these; written here so the file stands alone on every target)
+fn cos(x: f64) -> f64 { sin(x + 1.5707963267948966) }
+fn sin(x0: f64) -> f64 {
+    let tau = 6.283185307179586
+    let x = x0 - (x0 / tau).to_i64().to_f64() * tau
+    let y0 = if x > 3.141592653589793 { x - tau } else if x < -3.141592653589793 { x + tau } else { x }
+    // sin(π − y) = sin(y): fold onto −π/2..π/2, where the series is good to 1e-9
+    let y = if y0 > 1.5707963267948966 { 3.141592653589793 - y0 } else if y0 < -1.5707963267948966 { -3.141592653589793 - y0 } else { y0 }
+    // Taylor to x^11
+    let y2 = y * y
+    y * (1.0 - y2 / 6.0 * (1.0 - y2 / 20.0 * (1.0 - y2 / 42.0 * (1.0 - y2 / 72.0 * (1.0 - y2 / 110.0)))))
+}
+fn tan(x: f64) -> f64 { sin(x) / cos(x) }
+fn acos(x: f64) -> f64 {
+    // bisection on cos over 0..π
+    let lo = 0.0
+    let hi = 3.141592653589793
+    for _ in 0..40 {
+        let mid = (lo + hi) / 2.0
+        if cos(mid) > x { lo = mid } else { hi = mid }
+    }
+    (lo + hi) / 2.0
+}
+
+test "the same place and day give the same weather; seasons turn" {
+    let p = city("Boston")
+    let jan = days_from_civil(2027, 1, 15)
+    let jul = days_from_civil(2027, 7, 15)
+    let a = hour_at(p, jan, 14)
+    let b = hour_at(p, jan, 14)
+    assert a.temp == b.temp && a.sky == b.sky
+    assert day_at(p, jul).hi > day_at(p, jan).hi + 10.0
+    let s = city("Sydney")
+    assert day_at(s, jan).hi > day_at(s, jul).hi
+    let d = day_at(p, jan)
+    assert d.lo <= d.hi && d.rain >= 0 && d.rain <= 100
+}
+
+test "afternoons are warmer than nights, mostly" {
+    let p = city("Madrid")
+    let warmer: i64 = 0
+    for k in 0i64..30 {
+        let day = days_from_civil(2027, 6, 1) + k
+        if hour_at(p, day, 15).temp > hour_at(p, day, 4).temp { warmer = warmer + 1 }
+    }
+    assert warmer >= 25
+}
+
+test "sun times, temperatures and math" {
+    let (rise, set) = sun_times(city("Oslo"), days_from_civil(2027, 6, 21))
+    assert set - rise > 17 * 60
+    let (r2, s2) = sun_times(city("Oslo"), days_from_civil(2027, 12, 21))
+    assert s2 - r2 < 7 * 60
+    let (r3, s3) = sun_times(city("Singapore"), days_from_civil(2027, 3, 1))
+    assert s3 - r3 > 11 * 60 + 30 && s3 - r3 < 12 * 60 + 30
+    assert temp_text(21.4, false) == "21°" && temp_text(-0.6, false) == "-1°" && temp_text(100.0, true) == "212°"
+    assert sin(3.141592653589793 / 2.0) > 0.9999 && cos(0.0) > 0.9999 && acos(0.0) > 1.5707 && acos(0.0) < 1.5709
+    assert cities().len() == 40
+}

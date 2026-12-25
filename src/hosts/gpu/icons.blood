@@ -1,0 +1,27 @@
+namespace cell
+
+// Drawing a parsed icon (src/core/icon.blood) on a GPU canvas.
+
+fn pt(x: f64, y: f64, sx: f32, sy: f32) -> ui.canvas.Pt { ui.canvas.Pt { x: x.to_f32() * sx, y: y.to_f32() * sy } }
+
+/// Draws `icon` into a `w` x `h` canvas in colour `ink`.
+pub fn draw_icon(mut c: ui.canvas.Ctx, icon: Icon, w: f32, h: f32, ink: ui.Color) {
+    let sx = w / icon.view_w
+    let sy = h / icon.view_h
+    let st = ui.canvas.StrokeStyle { width: icon.stroke * sx, ink }
+    let cur = ui.canvas.Pt { x: 0.0, y: 0.0 }
+    let start = cur
+    for cmd in icon.cmds {
+        match cmd {
+            .Move { x, y } => { cur = pt(x, y, sx, sy); start = cur }
+            .Line { x, y } => { let p = pt(x, y, sx, sy); c.line(cur, p, st); cur = p }
+            .Quad { cx, cy, x, y } => { let p = pt(x, y, sx, sy); c.quad_bezier(cur, pt(cx, cy, sx, sy), p, st); cur = p }
+            .Cubic { c1x, c1y, c2x, c2y, x, y } => {
+                let p = pt(x, y, sx, sy)
+                c.cubic_bezier(cur, pt(c1x, c1y, sx, sy), pt(c2x, c2y, sx, sy), p, st)
+                cur = p
+            }
+            .Close => { c.line(cur, start, st); cur = start }
+        }
+    }
+}

@@ -1,0 +1,207 @@
+namespace cell
+
+// cell.Ui calls for the components in src/forms/more2.blood, and what their presses mean.
+
+// ---------------------------------------------------------------------------------------------- charts
+
+/// A line chart: `series` one a line (comma-separated values), `labels` under it (one a line).
+pub fn Ui.line_chart(mut u: Ui, series: str, labels: str, height: f32) {
+    let id = u.block("", "chart")
+    u.ops.line_chart(u.parent, id, FLOW, FLOW, -1.0, height, series, labels, "", u.theme.raised, u.theme.muted, 14.0)
+}
+
+/// A donut chart with its legend: `values` comma-separated, `labels` one a line.
+pub fn Ui.donut_chart(mut u: Ui, values: str, labels: str, size: f32) {
+    let id = u.block("", "chart")
+    u.ops.donut_chart(u.parent, id, FLOW, FLOW, -1.0, size, values, labels, "", u.theme.fg, u.theme.muted, 14.0)
+}
+
+// ---------------------------------------------------------------------------------------------- sections and bars
+
+/// Sections that open and close: items one a line as "Title\tText", `open` the open one (-1: none).
+/// Event: chosen(key), the section pressed in Event.index (open it, or close it when it is open).
+pub fn Ui.accordion(mut u: Ui, key: str, items: str, open: i64) {
+    let id = u.block(key, "choice")
+    u.ops.accordion(u.parent, id, FLOW, FLOW, -1.0, -1.0, items, open, u.theme.field, u.theme.raised, u.theme.fg, u.theme.muted, 14.0)
+}
+
+/// Choices that can all be on; `selected` lists them (",0,2,"). Event: chosen(key), the item pressed
+/// (cell.tree_toggle(selected, index) flips it).
+pub fn Ui.toggle_group(mut u: Ui, key: str, items: str, selected: str) {
+    let id = u.block(key, "choice")
+    u.ops.toggle_group(u.parent, id, FLOW, FLOW, -1.0, 34.0, items, selected, u.theme.raised, u.theme.accent, u.theme.fg, u.theme.on_accent, 14.0)
+}
+
+/// A bar of tool buttons: "cell:icon", "cell:icon:Label" or text, one a line; "|" a separator.
+/// Event: chosen(key), the button's line in Event.index.
+pub fn Ui.toolbar(mut u: Ui, key: str, items: str) {
+    let id = u.block(key, "choice")
+    u.ops.toolbar(u.parent, id, FLOW, FLOW, -1.0, 40.0, items, u.theme.field, u.theme.raised, u.theme.fg, 14.0)
+}
+
+/// A title bar with ‹ `back` ("" for none) and action buttons (one a line, "cell:icon" or text).
+/// Event: chosen(key): Event.index -1 for back, else the action's line.
+pub fn Ui.nav_bar(mut u: Ui, key: str, title: str, back: str, actions: str) {
+    let id = u.block(key, "nav")
+    u.ops.nav_bar(u.parent, id, FLOW, FLOW, -1.0, 48.0, title, back, actions, u.theme.bg, u.theme.raised, u.theme.fg, u.theme.accent, 14.0)
+}
+
+// ---------------------------------------------------------------------------------------------- surfaces
+
+/// A popover card `w` wide while `open`. Event: pressed(key) when its × is pressed (close it).
+pub fn Ui.popover(mut u: Ui, key: str, open: bool, title: str, text: str, w: f32) {
+    let id = u.block(key, "popover")
+    u.ops.popover(u.parent, id, FLOW, FLOW, w, -1.0, open, title, text, u.theme.raised, u.theme.field, u.theme.fg, u.theme.muted, 14.0)
+}
+
+/// A sheet from the bottom of the screen while `open`, with buttons (one a line, the last the main one).
+/// Event: chosen(key): the button in Event.index, -1 when the dim above it was pressed (close it).
+/// Write it last in your view.
+pub fn Ui.sheet(mut u: Ui, key: str, open: bool, title: str, text: str, buttons: str) {
+    let id = u.block(key, "sheet")
+    u.ops.sheet(id, open, title, text, buttons, u.theme.raised, u.theme.fg, u.theme.muted, u.theme.field, u.theme.accent, u.theme.on_accent, 14.0)
+}
+
+/// A command palette while `open`: a search field and the items (one a line) that match it.
+/// Events: changed(key) with the query in Event.text; chosen(key) with the item's line in Event.index;
+/// pressed(key) when the dim was pressed (close it). Write it last in your view.
+pub fn Ui.command_palette(mut u: Ui, key: str, open: bool, query: str, items: str) {
+    let id = u.block(key, "command")
+    let w = if u.w - 40.0 < 460.0 { u.w - 40.0 } else { 460.0 }
+    u.ops.command_palette(id, w, open, query, items, u.theme.raised, u.theme.field, u.theme.fg, u.theme.muted, u.theme.accent, 14.0)
+}
+
+// ---------------------------------------------------------------------------------------------- pickers
+
+/// A field with suggestions: the items (one a line) that contain what is typed; ▾ opens the list.
+/// Events: changed(key) with the text in Event.text; chosen(key) with the item's line in Event.index.
+pub fn Ui.combobox(mut u: Ui, key: str, value: str, items: str, placeholder: str) {
+    let id = u.block(key, "combo")
+    // open while ▾ says so, and while what is typed is not yet one of the items (the suggestions follow the typing)
+    let exact = false
+    for it in items.split("\n") { if it == value { exact = true } }
+    let open = has(u.open, key) || (value != "" && !exact)
+    u.ops.combobox(u.parent, id, FLOW, FLOW, -1.0, 36.0, value, items, open, placeholder, u.theme.field, u.theme.fg, u.theme.muted, 14.0)
+}
+
+/// A colour ("#rrggbb"): swatches and a code field. Event: changed(key), the colour in Event.text.
+pub fn Ui.color_picker(mut u: Ui, key: str, value: str) {
+    let id = u.block(key, "color")
+    u.ops.color_picker(u.parent, id, FLOW, FLOW, -1.0, -1.0, value, u.theme.raised, u.theme.field, u.theme.fg, 14.0)
+}
+
+/// A one-time code of `length` characters. Event: changed(key), the code in Event.text (keep the first
+/// `length` characters).
+pub fn Ui.otp(mut u: Ui, key: str, value: str, length: i64) {
+    let id = u.block(key, "text")
+    u.ops.otp(u.parent, id, FLOW, FLOW, -1.0, 48.0, value, length, u.theme.field, u.theme.accent, u.theme.fg, 14.0)
+}
+
+// ---------------------------------------------------------------------------------------------- media and documents
+
+/// Pictures one at a time (one file or asset:/ name a line) with ‹ › and dots. Event: chosen(key), the picture
+/// to show in Event.index.
+pub fn Ui.carousel(mut u: Ui, key: str, items: str, index: i64, height: f32) {
+    let id = u.block(key, "carousel")
+    u.values.insert(id, "${index} ${items.split("\n").len()}")
+    u.ops.carousel(u.parent, id, FLOW, FLOW, -1.0, height, items, index, u.theme.accent, u.theme.muted)
+}
+
+/// A web page (Android: its own web view; Linux shows the address).
+pub fn Ui.web_view(mut u: Ui, url: str, height: f32) {
+    let id = u.block("", "web")
+    u.ops.web_view(u.parent, id, FLOW, FLOW, -1.0, height, url, u.theme.field, u.theme.muted)
+}
+
+/// A video with play controls (Android: its own player; Linux shows the name).
+pub fn Ui.video(mut u: Ui, src: str, height: f32) {
+    let id = u.block("", "video")
+    u.ops.video(u.parent, id, FLOW, FLOW, -1.0, height, src, "#000000", u.theme.muted)
+}
+
+/// Markdown text (headings, lists, quotes, code blocks, paragraphs); `height` > 0 makes it scroll.
+pub fn Ui.markdown(mut u: Ui, text: str, height: f32) {
+    let id = u.block("", "markdown")
+    u.ops.markdown(u.parent, id, FLOW, FLOW, -1.0, height, text, u.theme.fg, u.theme.muted, u.theme.field, u.theme.accent, 14.0)
+}
+
+/// Two texts compared line by line.
+pub fn Ui.diff_view(mut u: Ui, old: str, new: str, height: f32) {
+    let id = u.block("", "diff")
+    u.ops.diff_view(u.parent, id, FLOW, FLOW, -1.0, height, old, new, u.theme.field, u.theme.fg, u.theme.muted, 14.0)
+}
+
+// ---------------------------------------------------------------------------------------------- small pieces
+
+/// A number at a glance: caption, value, change ("+12%" green, "−3%" red).
+pub fn Ui.stat(mut u: Ui, caption: str, value: str, change: str) {
+    let id = u.block("", "stat")
+    u.ops.stat(u.parent, id, FLOW, FLOW, -1.0, -1.0, caption, value, change, u.theme.raised, u.theme.fg, u.theme.muted)
+}
+
+/// Events one a line ("When\tWhat") on a line with dots.
+pub fn Ui.timeline(mut u: Ui, items: str) {
+    let id = u.block("", "timeline")
+    u.ops.timeline(u.parent, id, FLOW, FLOW, -1.0, -1.0, items, u.theme.accent, u.theme.raised, u.theme.fg, u.theme.muted, 14.0)
+}
+
+/// An empty state: icon ("cell:folder"), title, text and a button ("" none). Event: pressed(key) for the button.
+pub fn Ui.empty_state(mut u: Ui, key: str, icon: str, title: str, text: str, button: str) {
+    let id = u.block(key, "empty")
+    u.ops.empty_state(u.parent, id, FLOW, FLOW, -1.0, -1.0, icon, title, text, button, u.theme.fg, u.theme.muted, u.theme.accent, u.theme.on_accent)
+}
+
+/// Grey bars where content will come.
+pub fn Ui.skeleton(mut u: Ui, lines: i64) {
+    let id = u.block("", "skeleton")
+    u.ops.skeleton(u.parent, id, FLOW, FLOW, -1.0, -1.0, lines, u.theme.raised)
+}
+
+/// A key on the keyboard ("Ctrl", "K").
+pub fn Ui.kbd(mut u: Ui, text: str) {
+    let id = u.block("", "kbd")
+    u.ops.kbd(u.parent, id, FLOW, FLOW, -1.0, 22.0, text, u.theme.field, u.theme.raised, u.theme.fg)
+}
+
+/// Overlapping avatars (names one a line), at most `limit`, then "+n".
+pub fn Ui.avatar_group(mut u: Ui, names: str, limit: i64, size: f32) {
+    let id = u.block("", "avatars")
+    u.ops.avatar_group(u.parent, id, FLOW, FLOW, -1.0, size, names, limit, u.theme.bg, "#ffffff")
+}
+
+// ---------------------------------------------------------------------------------------------- events
+
+/// Presses on the components above (Event {} when the part means nothing).
+fn Ui.event_of_part2(mut u: Ui, k: u64, part: u64, key: str, kind: str) -> Event {
+    if kind == "nav" {
+        if part == 1 { return Event { kind: "choose", key: key.clone(), index: -1 } }
+        if part >= 10 { return Event { kind: "choose", key: key.clone(), index: ((part - 10) / 10).to_i64() } }
+    }
+    if kind == "popover" && part == 5 { return Event { kind: "press", key: key.clone() } }
+    if kind == "sheet" {
+        if part == 1 { return Event { kind: "choose", key: key.clone(), index: -1 } }
+        if part >= 10 { return Event { kind: "choose", key: key.clone(), index: ((part - 10) / 10).to_i64() } }
+    }
+    if kind == "command" && part >= 10 { return Event { kind: "choose", key: key.clone(), index: ((part - 10) / 4).to_i64() } }
+    if kind == "combo" {
+        if part == 5 {
+            if has(u.open, key) { u.open = without(u.open, key) } else { u.open.push(key.clone()) }
+            return Event {}
+        }
+        if part >= 10 {
+            u.open = without(u.open, key)
+            return Event { kind: "choose", key: key.clone(), index: ((part - 10) / 4).to_i64() }
+        }
+    }
+    if kind == "color" && part >= 10 { return Event { kind: "change", key: key.clone(), text: swatch((part - 10) / 4) } }
+    if kind == "carousel" {
+        let v = (u.values.lookup(k) ?? "0 1").split(" ")
+        let cur = std.num.parse_i64(v[0]) ?? 0
+        let n = if v.len() > 1 { std.num.parse_i64(v[1]) ?? 1 } else { 1 }
+        let want = if part == 1 { cur - 1 } else if part == 3 { cur + 1 } else if part >= 10 { ((part - 10) / 4).to_i64() } else { cur }
+        // round the ends: ‹ on the first goes to the last
+        return Event { kind: "choose", key: key.clone(), index: ((want % n) + n) % n }
+    }
+    if kind == "empty" && part == 7 { return Event { kind: "press", key: key.clone() } }
+    u.event_of_part3(k, part, key, kind)
+}

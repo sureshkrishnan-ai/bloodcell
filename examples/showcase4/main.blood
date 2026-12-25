@@ -1,0 +1,197 @@
+namespace showcase4
+
+// Bloodcell's controls that need host features, in one app written with cell.Ui: drags (a dragger, resizable
+// panes, a drag-and-drop list), a canvas, hover cards and tooltips, a shortcut field, a virtual list of 10 000
+// rows, a terminal-style view, a code editor, a rich text editor and a dock.
+
+pub struct Showcase {
+    page: i64 = 0
+    said: str = "Ready"
+    // drag
+    box_x: f32 = 0.0
+    box_y: f32 = 0.0
+    held_x: f32 = 0.0
+    held_y: f32 = 0.0
+    ratio: f32 = 0.4
+    tasks: str = "Write the plan\nBuy milk\nCall the bank\nFix the bike\nRead a chapter"
+    binned: i64 = 0
+    // canvas
+    dots: str = ""
+    // keys
+    combo: str = "mod+shift+k"
+    // terminal
+    out: str = "\u{1b}[1mBloodcell terminal view\u{1b}[0m — type \u{1b}[32mhelp\u{1b}[0m"
+    cmd: str = ""
+    // code, rich text
+    code: str = "namespace demo\n\n// a counter\npub fn add(a: i64, b: i64) -> i64 {\n    let sum = a + b\n    if sum > 10 { return 10 }\n    sum\n}\n\npub fn hello() -> str { \"hi there\" }"
+    rich: str = "# Notes\nSome **bold** words and `code`.\n- one\n- two"
+    // dock
+    layout: str = "*Files,Search|*Editor,Preview|*Terminal"
+}
+
+const PAGES: str = "Drag\nCanvas\nHover\nList\nTerm\nCode\nDock"
+
+impl cell.App for Showcase {
+    fn view(s: Self, mut ui: cell.Ui) {
+        ui.col(cell.Layout { gap: 10.0, pad: 12.0, grow: true }) { mut ui =>
+            ui.segmented("page", PAGES, s.page)
+            ui.caption(s.said)
+            if s.page == 0 { drag_page(s, mut ui) }
+            else if s.page == 1 { canvas_page(s, mut ui) }
+            else if s.page == 2 { hover_page(s, mut ui) }
+            else if s.page == 3 { list_page(mut ui) }
+            else if s.page == 4 { ui.terminal("term", s.out, s.cmd, -1.0) }
+            else if s.page == 5 { code_page(s, mut ui) }
+            else { dock_page(s, mut ui) }
+        }
+    }
+
+    fn on(mut s: Self, e: cell.Event) {
+        if e.kind != "scroll" { s.said = "Event: ${e.kind} ${e.key} ${e.index} ${e.text}" }
+        if e.chosen("page") { s.page = e.index }
+        // drag
+        if e.dragged("box") {
+            let d = cell.drag_of(e.text)
+            if d.phase == "s" { s.held_x = s.box_x; s.held_y = s.box_y }
+            s.box_x = clamp(s.held_x + d.dx, 0.0, 240.0)
+            s.box_y = clamp(s.held_y + d.dy, 0.0, 60.0)
+        }
+        if e.changed("split") { s.ratio = (std.num.parse_f64(e.text) ?? 0.4).to_f32() }
+        if e.dropped("tasks") {
+            if e.text == "target" { s.tasks = cell.list_remove(s.tasks, e.index); s.binned = s.binned + 1 }
+            else { s.tasks = cell.list_move(s.tasks, e.index, std.num.parse_i64(e.text) ?? 0) }
+        }
+        // canvas
+        if e.tapped("paint") {
+            s.dots = if s.dots == "" { "${cell.tap_x(e.text)},${cell.tap_y(e.text)}" } else { "${s.dots};${cell.tap_x(e.text)},${cell.tap_y(e.text)}" }
+        }
+        if e.pressed("clear") { s.dots = "" }
+        // keys
+        if e.changed("combo") { s.combo = e.text.clone() }
+        // terminal
+        if e.changed("term") { s.cmd = e.text.clone() }
+        if e.submitted("term") {
+            s.out = if e.text.trim() == "clear" { "" } else { "${s.out}\n\u{1b}[36m$$\u{1b}[0m ${e.text}\n${answer(e.text.trim())}" }
+            s.cmd = ""
+        }
+        // code, rich text
+        if e.changed("code") { s.code = e.text.clone() }
+        if e.changed("rich") { s.rich = e.text.clone() }
+        // dock
+        if e.changed("dock") { s.layout = e.text.clone() }
+    }
+}
+
+fn clamp(x: f32, lo: f32, hi: f32) -> f32 { if x < lo { lo } else if x > hi { hi } else { x } }
+
+/// The terminal's pretend shell: a few commands, answered with colours.
+fn answer(cmd: str) -> str {
+    if cmd == "help" { return "commands: \u{1b}[33mhelp\u{1b}[0m, \u{1b}[33mls\u{1b}[0m, \u{1b}[33mcolors\u{1b}[0m, \u{1b}[33mecho\u{1b}[0m TEXT, \u{1b}[33mclear\u{1b}[0m" }
+    if cmd == "ls" { return "\u{1b}[34mDocuments\u{1b}[0m  \u{1b}[34mPictures\u{1b}[0m  notes.txt  \u{1b}[32mrun.sh\u{1b}[0m" }
+    if cmd == "colors" {
+        let s = ""
+        for c in 31..37u64 { s.push("\u{1b}[${c}m colour ${c} \u{1b}[0m") }
+        return s
+    }
+    if cmd.starts_with("echo ") { return cmd[5..cmd.len()].clone() }
+    if cmd == "" { return "" }
+    "\u{1b}[31m${cmd}: command not found\u{1b}[0m (this view runs no programs)"
+}
+
+fn drag_page(s: Showcase, mut ui: cell.Ui) {
+    ui.label("A box you drag (it reports how far it moved):")
+    ui.col(cell.Layout { height: 110.0, bg: "#1c1c1e", radius: 10.0 }) { mut ui =>
+        ui.col(cell.Layout { height: s.box_y + 1.0 }) { mut ui => ui.label("") }
+        ui.row(cell.Layout {}) { mut ui =>
+            ui.col(cell.Layout { width: s.box_x + 1.0, height: 1.0 }) { mut ui => ui.label("") }
+            ui.dragger("box", 90.0, 40.0) { mut ui => ui.label("Drag me") }
+        }
+    }
+    ui.label("Resizable panes (drag the line between them):")
+    ui.col(cell.Layout { height: 120.0, bg: "#1c1c1e", radius: 10.0 }) { mut ui =>
+        ui.resizable("split", s.ratio, { mut ui =>
+            ui.title("${(s.ratio * 100.0).to_i64()}%")
+            ui.caption("first pane")
+        }, { mut ui =>
+            ui.title("${((1.0 - s.ratio) * 100.0).to_i64()}%")
+            ui.caption("second pane")
+        })
+    }
+    ui.label("Drag rows to reorder them, or onto the bin (${s.binned} binned):")
+    ui.drag_list("tasks", s.tasks, "Drop here to remove")
+}
+
+fn canvas_page(s: Showcase, mut ui: cell.Ui) {
+    ui.label("A canvas drawn with cell.Paint; tap it to add dots:")
+    let p = cell.Paint.new(340.0, 260.0)
+    p.fill_rect(10.0, 10.0, 120.0, 70.0, "#0a84ff")
+    p.rect(10.0, 10.0, 120.0, 70.0, "#ffffff", 2.0)
+    p.fill_circle(210.0, 50.0, 40.0, "#30d158")
+    p.circle(210.0, 50.0, 46.0, "#ffd60a", 2.0)
+    p.pie(290.0, 60.0, 40.0, -90.0, 120.0, "#ff9f0a")
+    p.arc(290.0, 60.0, 46.0, 120.0, 270.0, "#bf5af2", 4.0)
+    p.fill_poly([30.0, 220.0, 80.0, 120.0, 130.0, 220.0], "#ff375f")
+    p.polyline([150.0, 200.0, 180.0, 140.0, 210.0, 190.0, 240.0, 130.0, 270.0, 170.0, 320.0, 120.0], "#64d2ff", 3.0)
+    p.line(10.0, 240.0, 330.0, 240.0, "#8e8e93", 1.0)
+    p.text(14.0, 30.0, "Fill", "#ffffff", 16.0)
+    p.text(150.0, 210.0, "line + text", "#d0d0d0", 13.0)
+    for d in s.dots.split(";") {
+        let xy = d.split(",")
+        if xy.len() != 2 { continue }
+        let x = (std.num.parse_f64(xy[0]) ?? 0.0).to_f32()
+        let y = (std.num.parse_f64(xy[1]) ?? 0.0).to_f32()
+        p.fill_circle(x, y, 6.0, "#dc1f3a")
+    }
+    ui.canvas("paint", 340.0, 260.0, p)
+    ui.button("clear", "Clear dots")
+}
+
+fn hover_page(s: Showcase, mut ui: cell.Ui) {
+    ui.label("Hover over these (on a phone: long-press):")
+    ui.hover_card("who", { mut ui =>
+        ui.link("ada", "@ada")
+    }, { mut ui =>
+        ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+            ui.avatar("Ada Lovelace", 40.0)
+            ui.col(cell.Layout { gap: 2.0 }) { mut ui =>
+                ui.label("Ada Lovelace")
+                ui.caption("Mathematician · London")
+            }
+        }
+        ui.caption("Wrote the first program, for the Analytical Engine.")
+    })
+    ui.hover_tip("tip", "Saves the document (Ctrl+S)", { mut ui => ui.button("save", "Save") })
+    ui.divider()
+    ui.label("A shortcut field: click it, then press a combination.")
+    ui.shortcut_input("combo", s.combo, "Click and press keys")
+    ui.caption("Recorded: ${if s.combo == "" { "nothing" } else { s.combo }}")
+}
+
+fn list_page(mut ui: cell.Ui) {
+    ui.label("10 000 rows; only those on the screen are made:")
+    ui.virtual_list("rows", 10000, 36.0, 420.0, |i, mut ui| {
+        ui.label("Row ${i + 1}")
+        ui.spacer()
+        ui.caption("#${i}")
+    })
+}
+
+fn code_page(s: Showcase, mut ui: cell.Ui) {
+    ui.label("Code editor (Blood colours):")
+    ui.code_editor("code", s.code, "blood", 230.0)
+    ui.label("Rich text (markdown underneath):")
+    ui.rich_editor("rich", s.rich, 200.0)
+}
+
+fn dock_page(s: Showcase, mut ui: cell.Ui) {
+    ui.caption("Drag a tab onto another group, or to the left / right edge to split it off. Tap opens.")
+    ui.dock("dock", s.layout, 360.0, |tab, mut ui| {
+        ui.title(tab)
+        ui.caption("The ${tab} tab's content.")
+    })
+    ui.caption("Layout: ${s.layout}")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs } { provide { ui.WindowHost } { cell.run("Showcase 4", 420.0, 760.0, Showcase {}) } }
+}

@@ -1,0 +1,5 @@
+148b86c (github.com/orhun/batatui), copied 2026-12-24 unchanged; examples/ and tools/ left out
+Local change: trait calls on generic receivers are written in full (batatui.Widget.draw(w, ..),
+batatui.Backend.present(mut sink, ..), batatui.Application.view(mut app, ..) ...). In a workspace that also
+holds Blood's ui package and Bloodcell, the short dot calls are refused as ambiguous (`ui.engine.Backend.present`,
+`cell.App.view`). Files: terminal.blood, backend.blood, event.blood, widget.blood.

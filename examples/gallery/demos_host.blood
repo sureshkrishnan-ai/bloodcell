@@ -1,0 +1,224 @@
+namespace cell_gallery
+
+// Entries whose components need host features: drags, a canvas, hover, recorded keys, a terminal, editors and a
+// dock (src/app/ui_more4.blood).
+
+@derive(std.Json)
+pub struct HostState {
+    box_x: f32 = 40.0
+    box_y: f32 = 30.0
+    held_x: f32 = 0.0
+    held_y: f32 = 0.0
+    ratio: f32 = 0.35
+    tasks: str = "Write the release notes\nFix the login bug\nReview Grace's patch\nBook the team lunch\nUpdate the icons"
+    done: str = ""
+    dots: str = ""
+    brush: i64 = 0
+    combo: str = "mod+shift+p"
+    out: str = "Welcome to the gallery's pretend shell. Type \u{1b}[33mhelp\u{1b}[0m."
+    cmd: str = ""
+    code: str = "namespace hello\n\n// A counter, written with cell.Ui\npub struct Counter {\n    count: i64 = 0\n}\n\nimpl cell.App for Counter {\n    fn view(s: Self, mut ui: cell.Ui) {\n        ui.title(\"$${s.count}\")\n        ui.button(\"plus\", \"+\")\n    }\n    fn on(mut s: Self, e: cell.Event) {\n        if e.pressed(\"plus\") { s.count = s.count + 1 }\n    }\n}"
+    rich: str = "# Meeting notes\nWe agreed on **three** things:\n- Ship the gallery\n- Write the guide\n- *Then* rest"
+    layout: str = "*Files,Search|*main.blood,demos.blood|*Problems,Output"
+}
+
+const BRUSHES: [str; 4] = ["#dc1f3a", "#0a84ff", "#30d158", "#ffd60a"]
+
+fn host_demo(s: Gallery, mut ui: cell.Ui, n: str) -> bool {
+    if n == "Canvas" {
+        sec(mut ui, "A landscape", "Drawn with cell.Paint; tap it to paint dots", { mut ui =>
+            let p = cell.Paint.new(420.0, 260.0)
+            p.fill_rect(0.0, 0.0, 420.0, 260.0, "#141416")
+            // a little landscape: sky, sun, hills, a house
+            p.fill_rect(0.0, 0.0, 420.0, 170.0, "#1d2a44")
+            p.fill_circle(330.0, 60.0, 30.0, "#ffd60a")
+            p.circle(330.0, 60.0, 38.0, "#ffd60a", 1.5)
+            p.fill_poly([0.0, 190.0, 120.0, 110.0, 240.0, 190.0], "#2f5d3a")
+            p.fill_poly([160.0, 190.0, 290.0, 120.0, 420.0, 190.0], "#264d31")
+            p.fill_rect(0.0, 190.0, 420.0, 70.0, "#3a2f24")
+            p.fill_rect(60.0, 150.0, 70.0, 50.0, "#d8c7a8")
+            p.fill_poly([52.0, 152.0, 95.0, 118.0, 138.0, 152.0], "#a33a2c")
+            p.fill_rect(85.0, 172.0, 18.0, 28.0, "#5a3b22")
+            p.polyline([180.0, 240.0, 230.0, 225.0, 280.0, 238.0, 330.0, 222.0, 400.0, 236.0], "#8e8e93", 2.0)
+            p.text(12.0, 24.0, "Evening", "#ffffff", 15.0)
+            for d in s.hs.dots.split(";") {
+                let f = d.split(",")
+                if f.len() != 3 { continue }
+                let c = std.num.parse_i64(f[2]) ?? 0
+                p.fill_circle((std.num.parse_f64(f[0]) ?? 0.0).to_f32(), (std.num.parse_f64(f[1]) ?? 0.0).to_f32(), 6.0, BRUSHES[(c % 4).to_u64()])
+            }
+            ui.canvas("paint", 420.0, 260.0, p)
+        })
+        sec(mut ui, "Brush", "The colour of the next dots", { mut ui =>
+            ui.row(cell.Layout { gap: 8.0, align: "center" }) { mut ui =>
+                ui.segmented("brush", "Red\nBlue\nGreen\nYellow", s.hs.brush)
+                ui.spacer()
+                ui.button("paint_clear", "Clear")
+            }
+        })
+    } else if n == "Drag and drop" {
+        sec(mut ui, "A box you drag", "It stays inside its area", { mut ui =>
+            ui.col(cell.Layout { height: 120.0, bg: k_panel(ui.theme.dark), radius: 10.0 }) { mut ui =>
+                ui.col(cell.Layout { height: s.hs.box_y + 1.0 }) { mut ui => ui.label("") }
+                ui.row(cell.Layout {}) { mut ui =>
+                    ui.col(cell.Layout { width: s.hs.box_x + 1.0, height: 1.0 }) { mut ui => ui.label("") }
+                    ui.dragger("box", 110.0, 40.0) { mut ui => ui.label("Drag me") }
+                }
+            }
+        })
+        sec(mut ui, "Tasks", "Drag to reorder, or onto Done", { mut ui =>
+            ui.drag_list("tasks", s.hs.tasks, "Drop here when it is done")
+            if s.hs.done != "" { ui.caption("Done: ${s.hs.done}") }
+        })
+    } else if n == "Dock" {
+        sec(mut ui, "An editor's panels", "Drag a tab onto a group, or to an edge to split it off", { mut ui =>
+            ui.dock("dock", s.hs.layout, 360.0, |tab, mut ui| { dock_tab(tab, mut ui) })
+            ui.caption("Layout: ${s.hs.layout}")
+        })
+    } else if n == "Editor" {
+        sec(mut ui, "Blood code", "Colours and line numbers", { mut ui =>
+            ui.code_editor("code", s.hs.code, "blood", 320.0)
+            ui.caption("${s.hs.code.split("\n").len()} lines")
+        })
+    } else if n == "RichEditor" {
+        sec(mut ui, "Meeting notes", "Stored as Markdown; Preview shows it formatted", { mut ui =>
+            ui.rich_editor("rich", s.hs.rich, 260.0)
+        })
+    } else if n == "HoverCard" {
+        sec(mut ui, "A review", "Rest the pointer on a name (on a phone: press and hold)", { mut ui =>
+            ui.row(cell.Layout { gap: 6.0, align: "center" }) { mut ui =>
+                ui.label("Reviewed by")
+                ui.hover_card("who", { mut ui => ui.link("ada", "@ada") }, { mut ui =>
+                    ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+                        ui.avatar("Ada Lovelace", 40.0)
+                        ui.col(cell.Layout { gap: 2.0 }) { mut ui =>
+                            ui.label("Ada Lovelace")
+                            ui.caption("Mathematician · London")
+                        }
+                    }
+                    ui.caption("Wrote the first program, for the Analytical Engine.")
+                })
+                ui.label("and")
+                ui.hover_card("who2", { mut ui => ui.link("grace", "@grace") }, { mut ui =>
+                    ui.row(cell.Layout { gap: 10.0, align: "center" }) { mut ui =>
+                        ui.avatar("Grace Hopper", 40.0)
+                        ui.col(cell.Layout { gap: 2.0 }) { mut ui =>
+                            ui.label("Grace Hopper")
+                            ui.caption("Rear admiral · compilers")
+                        }
+                    }
+                    ui.caption("Online now")
+                })
+            }
+        })
+    } else if n == "Resizable" {
+        sec(mut ui, "Two panes", "Drag the line between them", { mut ui =>
+            ui.col(cell.Layout { height: 220.0, bg: k_panel(ui.theme.dark), radius: 10.0 }) { mut ui =>
+                ui.resizable("split", s.hs.ratio, { mut ui =>
+                    ui.col(cell.Layout { gap: 6.0, pad: 12.0 }) { mut ui =>
+                        ui.caption("FOLDERS")
+                        ui.label("Inbox")
+                        ui.label("Drafts")
+                        ui.label("Archive")
+                    }
+                }, { mut ui =>
+                    ui.col(cell.Layout { gap: 6.0, pad: 12.0 }) { mut ui =>
+                        ui.label("The compiler works!")
+                        ui.caption("Drag the line between the panes.")
+                    }
+                })
+            }
+            ui.caption("Folders take ${(s.hs.ratio * 100.0).to_i64()} % of the width")
+        })
+    } else if n == "ShortcutInput" {
+        sec(mut ui, "Command palette", "Click the field, then press the keys", { mut ui =>
+            ui.shortcut_input("combo", s.hs.combo, "Press keys")
+            ui.caption("Recorded: ${if s.hs.combo == "" { "nothing" } else { s.hs.combo }} (Backspace clears it)")
+        })
+    } else if n == "Terminal" {
+        sec(mut ui, "A pretend shell", "Try help, ls, colors, date, echo hello", { mut ui =>
+            ui.terminal("term", s.hs.out, s.hs.cmd, 320.0)
+            ui.caption("It runs no programs.")
+        })
+    } else if n == "Tooltip" {
+        sec(mut ui, "Hints", "Rest the pointer on a button (on a phone: press and hold)", { mut ui =>
+            ui.row(cell.Layout { gap: 8.0 }) { mut ui =>
+                ui.hover_tip("tip0", "Bold · Ctrl+B", { mut ui => ui.button("tip0b", "B") })
+                ui.hover_tip("tip1", "Share with people or copy a link", { mut ui => ui.button("tip1b", "Share") })
+                ui.hover_tip("tip2", "Moves it to the bin", { mut ui => ui.button("tip2b", "Delete") })
+            }
+        })
+    } else { return false }
+    true
+}
+
+fn dock_tab(tab: str, mut ui: cell.Ui) {
+    if tab == "Files" {
+        ui.caption("examples/gallery")
+        for f in ["main.blood", "demos_comp.blood", "demos_more.blood", "README.md"] { ui.label(f) }
+    } else if tab == "Problems" {
+        ui.label("No problems")
+    } else if tab == "Output" {
+        ui.caption("ok: built cell_gallery")
+    } else if tab.ends_with(".blood") {
+        ui.caption(tab)
+        ui.label("namespace cell_gallery")
+        ui.skeleton(3)
+    } else {
+        ui.title(tab)
+        ui.caption("The ${tab} panel")
+    }
+}
+
+/// The pretend shell's answers, with colours.
+fn shell(cmd: str) -> str {
+    if cmd == "help" { return "commands: \u{1b}[33mhelp\u{1b}[0m, \u{1b}[33mls\u{1b}[0m, \u{1b}[33mcolors\u{1b}[0m, \u{1b}[33mdate\u{1b}[0m, \u{1b}[33mecho\u{1b}[0m TEXT, \u{1b}[33mclear\u{1b}[0m" }
+    if cmd == "ls" { return "\u{1b}[34massets\u{1b}[0m  \u{1b}[34mweb\u{1b}[0m  main.blood  demos_comp.blood  \u{1b}[32mREADME.md\u{1b}[0m" }
+    if cmd == "date" { return "Thu 24 Dec 2026" }
+    if cmd == "colors" {
+        let o = ""
+        for c in 31..37u64 { o.push("\u{1b}[${c}m colour ${c} \u{1b}[0m") }
+        return o
+    }
+    if cmd.starts_with("echo ") { return cmd[5..cmd.len()].clone() }
+    if cmd == "" { return "" }
+    "\u{1b}[31m${cmd}: command not found\u{1b}[0m"
+}
+
+fn on_host(mut s: Gallery, e: cell.Event) {
+    if e.tapped("paint") {
+        let d = "${cell.tap_x(e.text)},${cell.tap_y(e.text)},${s.hs.brush}"
+        s.hs.dots = if s.hs.dots == "" { d } else { "${s.hs.dots};${d}" }
+    }
+    if e.chosen("brush") { s.hs.brush = e.index }
+    if e.pressed("paint_clear") { s.hs.dots = "" }
+    if e.dragged("box") {
+        let d = cell.drag_of(e.text)
+        if d.phase == "s" { s.hs.held_x = s.hs.box_x; s.hs.held_y = s.hs.box_y }
+        s.hs.box_x = clamp32(s.hs.held_x + d.dx, 0.0, 300.0)
+        s.hs.box_y = clamp32(s.hs.held_y + d.dy, 0.0, 78.0)
+    }
+    if e.dropped("tasks") {
+        if e.text == "target" {
+            let rows = s.hs.tasks.split("\n")
+            if e.index >= 0 && e.index.to_u64() < rows.len() {
+                s.hs.done = if s.hs.done == "" { rows[e.index.to_u64()].clone() } else { "${s.hs.done}, ${rows[e.index.to_u64()]}" }
+            }
+            s.hs.tasks = cell.list_remove(s.hs.tasks, e.index)
+        } else {
+            s.hs.tasks = cell.list_move(s.hs.tasks, e.index, std.num.parse_i64(e.text) ?? 0)
+        }
+    }
+    if e.changed("dock") { s.hs.layout = e.text.clone() }
+    if e.changed("code") { s.hs.code = e.text.clone() }
+    if e.changed("rich") { s.hs.rich = e.text.clone() }
+    if e.changed("split") { s.hs.ratio = (std.num.parse_f64(e.text) ?? 0.35).to_f32() }
+    if e.changed("combo") { s.hs.combo = e.text.clone() }
+    if e.changed("term") { s.hs.cmd = e.text.clone() }
+    if e.submitted("term") {
+        s.hs.out = if e.text.trim() == "clear" { "" } else { "${s.hs.out}\n\u{1b}[36m$$\u{1b}[0m ${e.text}\n${shell(e.text.trim())}" }
+        s.hs.cmd = ""
+    }
+}
+
+fn clamp32(x: f32, lo: f32, hi: f32) -> f32 { if x < lo { lo } else if x > hi { hi } else { x } }

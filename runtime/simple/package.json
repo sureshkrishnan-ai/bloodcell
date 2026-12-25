@@ -1,0 +1,2 @@
+{ "name": "cell", "version": "0.1.0", "type": "module",
+  "exports": { ".": "./cell/index.js", "./base": "./cell/base.js", "./jsx-runtime": "./cell/jsx-runtime.js", "./jsx-dev-runtime": "./cell/jsx-dev-runtime.js" } }

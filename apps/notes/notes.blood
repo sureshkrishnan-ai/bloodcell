@@ -1,0 +1,280 @@
+namespace notes
+
+// Notes' data: a note is a Markdown file; its title is its first line. Pure functions (tested below).
+
+@derive(std.Json)
+pub struct Note {
+    /// the file's name in the notes folder ("Trip to the lake.md")
+    file: str = ""
+    body: str = ""
+    pinned: bool = false
+    /// local seconds since 1970 it was last changed
+    modified: i64 = 0
+}
+
+/// What the folder's .index.json keeps beside the files: pins and times.
+@derive(std.Json)
+pub struct Meta {
+    file: str = ""
+    pinned: bool = false
+    modified: i64 = 0
+}
+
+@derive(std.Json)
+pub struct Index {
+    notes: Vec<Meta> = Vec.new<Meta>()
+}
+
+/// A line without its Markdown marks at the start ("# ", "- ", "> ", "1. ", "- [ ] ").
+pub fn plain_line(l: str) -> str {
+    let t = l.trim()
+    let i = 0u64
+    while i < t.len() && (t.byte(i) == 35u8 || t.byte(i) == 62u8) { i = i + 1 }
+    let s = t[i..t.len()].trim().clone()
+    if s.starts_with("- [ ] ") || s.starts_with("- [x] ") { return s[6..s.len()].clone() }
+    if s.starts_with("- ") || s.starts_with("* ") { return s[2..s.len()].clone() }
+    s.replace("**", "").replace("`", "")
+}
+
+/// The note's title: its first line with words, without Markdown marks ("Untitled" when there is none).
+pub fn title_of(body: str) -> str {
+    for l in body.split("\n") {
+        let t = plain_line(l)
+        if t != "" { return if t.len() > 80 { t[0..80].clone() } else { t } }
+    }
+    "Untitled"
+}
+
+/// The first line with words after the title, for the list (at most 90 bytes, cut at a space).
+pub fn snippet_of(body: str) -> str {
+    let seen = false
+    for l in body.split("\n") {
+        let t = plain_line(l)
+        if t == "" { continue }
+        if !seen { seen = true; continue }
+        if t.len() <= 90 { return t }
+        let cut = 90u64
+        while cut > 40 && t.byte(cut) != 32u8 { cut = cut - 1 }
+        return "${t[0..cut]}…"
+    }
+    "No more text"
+}
+
+pub fn words_of(body: str) -> i64 {
+    let n: i64 = 0
+    for w in body.replace("\n", " ").replace("\t", " ").split(" ") {
+        let any = false
+        for i in 0..w.len() {
+            let b = w.byte(i)
+            if (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8) || b >= 128u8 { any = true; break }
+        }
+        if any { n = n + 1 }
+    }
+    n
+}
+
+/// a comes before b (byte order).
+pub fn before(a: str, b: str) -> bool {
+    let n = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..n {
+        if a.byte(i) != b.byte(i) { return a.byte(i) < b.byte(i) }
+    }
+    a.len() < b.len()
+}
+
+/// The #tags in the text, lower case, each once ("#trip", not a heading's "# ").
+pub fn tags_of(body: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    for l in body.split("\n") {
+        for w0 in l.replace("\t", " ").split(" ") {
+            let w = w0.trim()
+            if w.len() < 2 || w.byte(0) != 35u8 { continue }
+            let c = w.byte(1)
+            if !((c >= 97u8 && c <= 122u8) || (c >= 65u8 && c <= 90u8)) { continue }
+            let end = 1u64
+            while end < w.len() {
+                let b = w.byte(end)
+                if (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8 { end = end + 1 } else { break }
+            }
+            let t = w[1..end].lower()
+            let dup = false
+            for x in out { if x == t { dup = true } }
+            if !dup { out.push(t) }
+        }
+    }
+    out
+}
+
+/// A file name from a title: characters a file system dislikes become "-", at most 60 bytes, ".md" at the end.
+pub fn file_for(title: str) -> str {
+    let out = title.trim().replace("/", "-").replace("\\", "-").replace(":", "-").replace("*", "-").replace("?", "-").replace("\"", "-").replace("<", "-").replace(">", "-").replace("|", "-").replace("\t", " ").replace("\r", "")
+    if out.starts_with(".") { out = "-${out[1..out.len()]}" }
+    if out.len() > 60 {
+        // cut at a character's start (UTF-8 continuation bytes are 10xxxxxx)
+        let cut = 60u64
+        while cut > 0 && (out.byte(cut) & 192u8) == 128u8 { cut = cut - 1 }
+        out = out[0..cut].trim().clone()
+    }
+    if out == "" { "Untitled.md" } else { "${out}.md" }
+}
+
+/// `want` or "want 2.md", "want 3.md"... whichever no other note (but `self_i`) has.
+pub fn unique_file(notes: Vec<Note>, want: str, self_i: i64) -> str {
+    let stem = want[0..want.len() - 3].clone()
+    for n in 1..1000 {
+        let f = if n == 1 { want.clone() } else { "${stem} ${n}.md" }
+        let taken = false
+        for i in 0..notes.len() { if i.to_i64() != self_i && notes[i].file.lower() == f.lower() { taken = true } }
+        if !taken { return f }
+    }
+    want.clone()
+}
+
+/// The notes in the list's order (pinned first, then the latest changed), those that match the search and tag.
+pub fn listed(notes: Vec<Note>, q: str, tag: str) -> Vec<u64> {
+    let out = Vec.new<u64>()
+    let ql = q.trim().lower()
+    for i in 0..notes.len() {
+        let n = notes[i].clone()
+        if ql != "" && !n.body.lower().contains(ql) && !n.file.lower().contains(ql) { continue }
+        if tag != "" {
+            let has = false
+            for t in tags_of(n.body) { if t == tag { has = true } }
+            if !has { continue }
+        }
+        let at = out.len()
+        for k in 0..out.len() {
+            let o = notes[out[k]].clone()
+            if (n.pinned && !o.pinned) || (n.pinned == o.pinned && n.modified > o.modified) { at = k; break }
+        }
+        let next = Vec.new<u64>()
+        for k in 0..out.len() { if k == at { next.push(i) }; next.push(out[k]) }
+        if at == out.len() { next.push(i) }
+        out = next
+    }
+    out
+}
+
+/// Every tag in every note, sorted, each once.
+pub fn all_tags(notes: Vec<Note>) -> Vec<str> {
+    let out = Vec.new<str>()
+    for n in notes {
+        for t in tags_of(n.body) {
+            let at = out.len()
+            let dup = false
+            for k in 0..out.len() {
+                if out[k] == t { dup = true; break }
+                if before(t, out[k]) { at = k; break }
+            }
+            if dup { continue }
+            let next = Vec.new<str>()
+            for k in 0..out.len() { if k == at { next.push(t.clone()) }; next.push(out[k].clone()) }
+            if at == out.len() { next.push(t.clone()) }
+            out = next
+        }
+    }
+    out
+}
+
+/// How long ago, for the list ("Just now", "14:05", "Yesterday", "Mon", "3 Dec").
+pub fn when(now: i64, t: i64) -> str {
+    if t <= 0 { return "" }
+    if now > 0 && now - t < 60 && now >= t { return "Just now" }
+    let d = day_of_secs(t)
+    let today = if now > 0 { day_of_secs(now) } else { d }
+    if d == today { return hhmm(minute_of_secs(t)) }
+    if d == today - 1 { return "Yesterday" }
+    if today - d < 7 { return weekday_short(weekday(d)) }
+    let (y, m, dd) = civil_from_days(d)
+    let (ty, _m2, _d2) = civil_from_days(today)
+    if y == ty { "${dd} ${month_short(m)}" } else { "${dd} ${month_short(m)} ${y}" }
+}
+
+/// A checklist line flipped ("- [ ] x" <-> "- [x] x") at line `i` of the text.
+pub fn toggle_check(body: str, i: u64) -> str {
+    let lines = body.split("\n")
+    let out = ""
+    for k in 0..lines.len() {
+        if k > 0 { out.push("\n") }
+        let l = lines[k].clone()
+        if k == i && l.contains("- [ ] ") { out.push(l.replace("- [ ] ", "- [x] ")) }
+        else if k == i && l.contains("- [x] ") { out.push(l.replace("- [x] ", "- [ ] ")) }
+        else { out.push(l) }
+    }
+    out
+}
+
+/// The toolbar's actions on the last line: 0 bold, 1 italic, 2 heading, 3 list, 4 numbered, 5 checklist, 6 code.
+pub fn format_last(body: str, what: i64) -> str {
+    if what <= 4 { return cell.rich_apply(body, what) }
+    let lines = body.split("\n")
+    let last = lines[lines.len() - 1].trim().clone()
+    let head = ""
+    for i in 0..lines.len() - 1 { head.push(lines[i]); head.push("\n") }
+    if what == 5 { return if last == "" { "${head}- [ ] " } else if last.starts_with("- [ ] ") { "${body}\n- [ ] " } else { "${head}- [ ] ${last}" } }
+    if what == 6 { return if last == "" { "${head}```\n\n```" } else { "${head}`${last}`" } }
+    body.clone()
+}
+
+pub fn samples(now: i64) -> Vec<Note> {
+    let v = Vec.new<Note>()
+    v.push(Note { file: "Welcome to Notes.md", pinned: true, modified: now,
+        body: "# Welcome to Notes\nNotes are Markdown files in one folder: open them in any editor, sync them, keep them in Git.\n\n## What you can write\n- **Headings** with `#`\n- Lists with `-` or `1.`\n- Checklists: `- [ ]`\n- Quotes with `>` and code in back-ticks\n\n> Tag notes with words like #ideas and #home: the tags show in the sidebar.\n\n## Keys\n- Ctrl N: a new note\n- Ctrl 1 / 2 / 3: write, split, preview\n- Alt ↑ / Alt ↓: the note before / after\n- Ctrl Shift P: pin or unpin\n" })
+    v.push(Note { file: "Groceries.md", modified: now - 3600,
+        body: "# Groceries\n- [x] Milk\n- [ ] Bread\n- [ ] Apples (the red ones)\n- [ ] Coffee\n- [ ] Rice\n\nAbout $$30. #home" })
+    v.push(Note { file: "Garden plan.md", modified: now - 86400 * 2,
+        body: "# Garden plan\nSpring beds, from the fence to the path.\n\n1. Tomatoes along the fence\n2. Beans on the trellis\n3. Herbs by the door: basil, thyme, mint\n\n> Water in the morning; mulch after the first warm week.\n\n#home #ideas" })
+    v.push(Note { file: "Reading list.md", modified: now - 86400 * 9,
+        body: "# Reading list\n- The Left Hand of Darkness\n- A Pattern Language\n- The Design of Everyday Things\n- Gödel, Escher, Bach\n\n#books" })
+    v
+}
+
+test "titles, snippets and words come from the text" {
+    assert title_of("\n\n# Trip to the lake\nLeave at 9") == "Trip to the lake"
+    assert title_of("") == "Untitled" && title_of("- [ ] milk") == "milk"
+    assert snippet_of("# A\n\n> the **first** line") == "the first line"
+    assert snippet_of("# Only a title") == "No more text"
+    assert words_of("# Two words\n- and three more") == 5
+}
+
+test "tags are #words, not headings" {
+    let t = tags_of("# Heading\nSome #home and #Ideas, #home again; #2 no; #to-do")
+    assert t.len() == 3 && t[0] == "home" && t[1] == "ideas" && t[2] == "to-do"
+    let ns = samples(1000)
+    let tags = all_tags(ns)
+    assert tags.len() == 3 && tags[0] == "books" && tags[1] == "home" && tags[2] == "ideas"
+}
+
+test "file names are safe and unique" {
+    assert file_for("Plans: 2027/Q1?") == "Plans- 2027-Q1-.md"
+    assert file_for("  ") == "Untitled.md" && file_for(".hidden") == "-hidden.md"
+    let ns = samples(1000)
+    assert unique_file(ns, "Groceries.md", -1) == "Groceries 2.md"
+    assert unique_file(ns, "Groceries.md", 1) == "Groceries.md"
+}
+
+test "the list puts pins first, then the latest, and filters" {
+    let ns = samples(100000)
+    let v = listed(ns, "", "")
+    assert v.len() == 4 && v[0] == 0 && v[1] == 1 && v[3] == 3
+    assert listed(ns, "trellis", "").len() == 1
+    assert listed(ns, "", "home").len() == 3
+}
+
+test "checklists flip and the toolbar formats the last line" {
+    assert toggle_check("a\n- [ ] b", 1) == "a\n- [x] b"
+    assert toggle_check("- [x] b", 0) == "- [ ] b"
+    assert format_last("x\nmilk", 5) == "x\n- [ ] milk"
+    assert format_last("x\n", 5) == "x\n- [ ] "
+    assert format_last("call", 6) == "`call`"
+    assert format_last("hello", 0) == "**hello**"
+}
+
+test "times read as people say them" {
+    let now = days_from_civil(2026, 12, 24) * 86400 + 15 * 3600
+    assert when(now, now - 10) == "Just now"
+    assert when(now, now - 3600) == "14:00"
+    assert when(now, now - 86400) == "Yesterday"
+    assert when(now, now - 86400 * 3) == "Mon"
+    assert when(now, now - 86400 * 30) == "24 Nov"
+}
