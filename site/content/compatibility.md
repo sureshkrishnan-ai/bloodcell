@@ -14,7 +14,7 @@ practice and how changes are made.
 ## What may change before 1.0
 
 - Argument lists of `cell.Ui` calls (some take lists as `\n`-separated strings; typed lists may replace them).
-- The Blood version Bloodcell needs (it follows Blood's releases: today 0.0.22).
+- The Blood version Bloodcell needs (it follows Blood's releases: today 0.0.25).
 - The TSX runtime's module names, which follow the runtime it is compatible with.
 
 ## How changes are made

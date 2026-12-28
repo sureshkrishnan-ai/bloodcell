@@ -48,4 +48,4 @@ To build, yes: the `bloodcell` package compiles a small C part against GTK 4 hea
 draw.
 
 **Which Blood version?**
-Blood 0.0.22. On x86-64 the compiler needs AVX2, or runs under `qemu-x86_64 -cpu max`.
+Blood 0.0.25. On x86-64 the compiler needs AVX2, or runs under `qemu-x86_64 -cpu max`.
