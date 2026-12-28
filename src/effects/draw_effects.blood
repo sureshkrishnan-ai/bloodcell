@@ -319,16 +319,16 @@ pub fn fx_transition(s: str) -> ui.Transition {
     let n = s.trim()
     if n == "" { return ui.Transition.Inherit }
     if n == "none" { return ui.Transition.Snap }
-    if n == "snappy" { return ui.Transition.Curve(ui.motion.Spring { duration: 0.2, bounce: 0.0 }) }
-    if n == "bouncy" { return ui.Transition.Curve(ui.motion.Spring { duration: 0.45, bounce: 0.3 }) }
-    if n == "gentle" { return ui.Transition.Curve(ui.motion.Spring { duration: 0.6, bounce: 0.0 }) }
+    if n == "snappy" { return ui.Transition.Curve(motion.Spring { duration: 0.2, bounce: 0.0 }) }
+    if n == "bouncy" { return ui.Transition.Curve(motion.Spring { duration: 0.45, bounce: 0.3 }) }
+    if n == "gentle" { return ui.Transition.Curve(motion.Spring { duration: 0.6, bounce: 0.0 }) }
     if n.ends_with("ms") {
         let ms = fnum(n[0..n.len() - 2])
-        return ui.Transition.Curve(ui.motion.Spring { duration: if ms > 0.0 { ms / 1000.0 } else { 0.3 }, bounce: 0.0 })
+        return ui.Transition.Curve(motion.Spring { duration: if ms > 0.0 { ms / 1000.0 } else { 0.3 }, bounce: 0.0 })
     }
     if n.starts_with("spring(") {
         let p = n[7..n.len()].clone().replace(")", "").split(",")
-        if p.len() == 2 { return ui.Transition.Curve(ui.motion.Spring { duration: fnum(p[0]), bounce: fnum(p[1]) }) }
+        if p.len() == 2 { return ui.Transition.Curve(motion.Spring { duration: fnum(p[0]), bounce: fnum(p[1]) }) }
     }
-    ui.Transition.Curve(ui.motion.Spring { duration: 0.35, bounce: 0.0 })
+    ui.Transition.Curve(motion.Spring { duration: 0.35, bounce: 0.0 })
 }

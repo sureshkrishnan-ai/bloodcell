@@ -2,7 +2,7 @@
 
 ## What you need
 
-- **Blood 0.0.22** — the compiler and standard library ([blood-lang.org](https://blood-lang.org)). On x86-64 the
+- **Blood 0.0.25** — the compiler and standard library ([blood-lang.org](https://blood-lang.org)). On x86-64 the
   compiler needs a CPU with AVX2 (on older CPUs it runs under `qemu-x86_64 -cpu max`).
 - **A build machine running Linux** (the Blood toolchain and the scripts). From it you build for every platform:
   - **Linux:** Vulkan for the GPU host (any desktop; a headless box can use Mesa's software Vulkan, lavapipe).

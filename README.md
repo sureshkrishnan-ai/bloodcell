@@ -35,7 +35,7 @@ impl cell.App for Counter {
 
 ## Quick start
 
-You need Linux (x86-64), [Blood 0.0.22](https://github.com/anomalyco/blood/releases) (`blood` on `PATH`; on CPUs
+You need Linux (x86-64), [Blood 0.0.25](https://github.com/anomalyco/blood/releases) (`blood` on `PATH`; on CPUs
 without AVX2 run it under `qemu-x86_64 -cpu max`), clang, GTK 4 development files (`libgtk-4-dev`) and Vulkan.
 Blood's `ui` package draws with wgpu-native: see [Linux](site/content/linux.md#the-wgpu-toolchain-blood_cc) for
 `BLOOD_CC`.
